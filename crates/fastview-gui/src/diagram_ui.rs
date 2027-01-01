@@ -8,6 +8,7 @@
 //! page (`vector_page`, `plane_page`, `frequency_page`: the printed page and the copied picture, no input). They share
 //! a painter while they look alike; a window that gets a look of its own leaves the shared painter to the page.
 
+use crate::outline::Outline;
 use crate::app::{App, ChanKey, Doc, Pane, PaneId};
 use crate::diaginst::{Shown, VisorChoice};
 use crate::i18n::{tr, tr_args};
@@ -740,8 +741,8 @@ pub(crate) fn freq_bins(d: &Doc, samples: &[f64], who: Option<ChanKey>, own_rate
 /// `Doc::reflag_computed` builds it (gated on the record, never on
 /// the channel's kind; only the selected frequency channel itself is exempt).
 pub(crate) fn pending_corr(d: &Doc, j: usize) -> Option<fvb_core::freqcorr::FreqCorr<'_>> {
-    let rate = d.pending_of(j)?.pasted.rate;
-    fvb_core::freqcorr::of(&d.osc).filter(|_| fvb_core::freqcorr::selected_extra(&d.osc) != Some(j)).map(|c| c.at_rate(rate))
+    let rate = d.pending_of(j)?.pasted.sampled_at();
+    fvb_core::freqcorr::of(&d.osc).filter(|_| fvb_core::freqcorr::selected_extra(&d.osc) != Some(j)).map(|c| c.sampled_at(rate))
 }
 
 /// A pasted analog lane's bins in the frequency diagram: its own samples at
@@ -2207,8 +2208,7 @@ impl App {
             let lr = r(18, 90, 354, 222);
             let inner = lr.shrink(1.0);
             let p = ui.painter().clone();
-            p.rect_filled(lr, 0.0, crate::theme::WINDOW);
-            crate::dialogs::frame_outline(&p, lr);
+            p.boxed(lr, 0.0, crate::theme::WINDOW, egui::Stroke::new(1.0f32, crate::theme::BORDER));
             // At > 100 % the header and rows from the font's height (25 /
             // 17 px at 100 %), the columns at the base units.
             let by = crate::dpi::base_units().1 as f32;

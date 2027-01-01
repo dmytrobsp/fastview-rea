@@ -59,7 +59,7 @@ fn ascii_1991_stamps_of_a_32_bit_counter_rise() {
 
 #[test]
 fn binary_1991_stamps_past_31_bits_come_back() {
-    // No whole rate: the stamps time the record.
+    // No rate: the stamps time the record.
     let times: Vec<f64> = (0..10).map(|k| f64::from(k) * 600.0).collect();
     let (back, _, dat) = again(&stamped(1991, "BINARY", &times));
     assert_eq!(back.time, times);
@@ -95,7 +95,7 @@ fn ascii_stamps_past_their_10_characters_raise_timemult() {
     assert_eq!(back.time, rec.time);
 }
 
-/// The times read from a record of 1991 without a whole rate whose data file has these stamps, ASCII as they are or the low
+/// The times read from a record of 1991 without a rate whose data file has these stamps, ASCII as they are or the low
 /// 32 bits in BINARY (`us` are the µs).
 fn read_stamps(format: &str, us: &[i64]) -> Vec<f64> {
     let dat: Vec<u8> = if format == "ASCII" {
@@ -165,7 +165,7 @@ fn a_damaged_stamp_after_a_run_over_is_past_it_too() {
 }
 
 #[test]
-fn a_binary_1991_record_with_a_whole_rate_is_offered_however_long() {
+fn a_binary_1991_record_with_a_rate_is_offered_however_long() {
     // Forty minutes at 50 samples a second.
     let n = 50 * 2400 + 1;
     let dat: String = (0..n).map(|k| format!("{},{k},1,0\r\n", k + 1)).collect();
@@ -292,9 +292,9 @@ fn every_written_record_reads_back_with_its_times() {
                 let (back, ..) = again(&rec);
                 let what = format!("case {case}, {rev} {data:?}, {sections} sections, {n} samples to {}", rec.time[n - 1]);
                 assert_eq!(back.time, rec.written_times(), "{what}");
-                // (1991 has one rate for a binary record, and without one is not offered past 35 minutes.)
+                // (A binary record of 1991 without a rate is not offered past 35 minutes.)
                 let long = rec.time[n - 1] > 2147.48;
-                if !(rev == 1991 && data == DataFormat::Int16 && (sections > 0 || long)) {
+                if !(rev == 1991 && data == DataFormat::Int16 && sections == 0 && long) {
                     assert!(rec.times_kept(), "{what}");
                 }
                 // The same record as one file.

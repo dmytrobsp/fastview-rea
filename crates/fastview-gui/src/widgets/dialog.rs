@@ -1,7 +1,6 @@
 //! The dialog window in the flat look (`Dlg`) and the dialog manager's keyboard: the tab stops, the arrows' groups, the
 //! focus cues, a message box over a dialog, the attention a dialog calls for.
 
-use crate::outline::Outline;
 use crate::i18n::tr;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
@@ -52,16 +51,6 @@ use crate::theme::{BORDER, LINE, MUTED, PRESSED, SUNKEN, TEXT, WINDOW};
 /// The corner radius of a control (button, combo box, check box), scaled with the system's DPI.
 pub(super) fn radius() -> f32 {
     crate::dpi::s(crate::theme::RADIUS)
-}
-
-/// A 1 pt outline drawn inside `r` (a stroke is centred on the edge it follows).
-pub(super) fn outline(p: &egui::Painter, r: Rect, rounding: f32, c: Color32) {
-    p.outline(r, rounding, Stroke::new(1.0f32, c));
-}
-
-/// A list view's or a tree's frame: a 1 pt `border` outline inside `r`.
-pub fn frame_outline(p: &egui::Painter, r: Rect) {
-    outline(p, r, 0.0, BORDER);
 }
 
 /// The flash of `Forward::Flash` and of our dialog's `Forward::Attention`: how many times the title bar

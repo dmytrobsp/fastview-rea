@@ -45,10 +45,12 @@ fn panel_ground(ppp: f32, o: egui::Pos2, bottom: f32) -> egui::Shape {
     let div = o.x + s(7.0) + main_left_w() + s(1.0);
     let right = egui::Rect::from_min_max(egui::pos2(div, whole.top() + 1.0), egui::pos2(whole.right() - 1.0, whole.bottom() - 1.0));
     let r = crate::theme::RADIUS;
+    // The divider on the right column's first pixels, not across its edge.
+    let line = crate::oscgeom::px_snap(ppp, div, 1.0);
     egui::Shape::Vec(vec![
         egui::Shape::rect_filled(whole, r, p.window),
         egui::Shape::rect_filled(right, egui::Rounding { nw: 0.0, ne: r - 1.0, se: r - 1.0, sw: 0.0 }, p.sunken),
-        egui::Shape::line_segment([egui::pos2(div, whole.top() + 1.0), egui::pos2(div, whole.bottom() - 1.0)], egui::Stroke::new(1.0f32, p.line)),
+        egui::Shape::line_segment([egui::pos2(line, whole.top() + 1.0), egui::pos2(line, whole.bottom() - 1.0)], egui::Stroke::new(1.0f32, p.line)),
         crate::outline::shape(ppp, whole, r, egui::Color32::TRANSPARENT, egui::Stroke::new(1.0f32, p.line)),
     ])
 }

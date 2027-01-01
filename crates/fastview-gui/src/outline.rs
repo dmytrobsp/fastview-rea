@@ -1,7 +1,9 @@
 //! The chrome's outlines (#663): a rectangle's outline is its own outermost whole device pixels. egui strokes a rectangle
 //! outside its edges, so the stroked rectangle is the filled one shrunk by the pen, its edges on the pixel grid. Every
 //! framed box of the program's window is drawn by this, never by `rect_stroke` on a rectangle shrunk by half a point
-//! (two pixels at half contrast; a test forbids it). The printed page and the copied pictures are not drawn by this.
+//! (two pixels at half contrast; a test forbids it). A fill goes with its outline (`boxed`), or it shows round it. The
+//! printed page is not drawn by this; the copied picture of the view is, where it shows what the screen does (the lane
+//! header's markers).
 
 use eframe::egui::{self, pos2, Color32, Rect, Rounding, Shape, Stroke};
 

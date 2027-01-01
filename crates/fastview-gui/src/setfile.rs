@@ -2542,6 +2542,8 @@ mod own_set_tests;
 #[cfg(test)]
 mod pasted_tests;
 #[cfg(test)]
+mod times_1991_tests;
+#[cfg(test)]
 mod values_tests;
 #[cfg(test)]
 mod view_state_tests;

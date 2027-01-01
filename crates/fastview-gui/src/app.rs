@@ -1375,6 +1375,21 @@ impl Doc {
         self.flag_digital(false);
     }
 
+    /// Keeps the first `n` samples of the record and of what [`Doc::flag_channels`] made of it, for the formulas to be worked out
+    /// over these alone.
+    pub(crate) fn keep_beginning(&mut self, n: usize) {
+        for osc in [&mut self.osc, &mut self.flagged] {
+            osc.time.truncate(n);
+            osc.freq_track.truncate(n);
+            for c in &mut osc.analog {
+                c.samples.truncate(n);
+                c.missing.truncate(n);
+            }
+            osc.digital.iter_mut().for_each(|c| c.samples.truncate(n));
+        }
+        self.shown.iter_mut().flatten().for_each(|s| s.truncate(n));
+    }
+
     /// Analog channel `i`'s window of statistics and phasors: a period at its own rate
     /// when it has one, else the record's.
     pub fn period_of(&self, i: usize) -> usize {
@@ -1619,12 +1634,12 @@ impl Doc {
         let sign = if c.invert { -1.0 } else { 1.0 };
         if c.formula == crate::merge_ui::PENDING {
             // A pasted channel (bit 14) over its own samples: N from its own
-            // rate, which is the correction's too.
+            // rate; the correction counts with that of its file.
             let Some(p) = self.pending.iter().find(|p| p.lane == c.seq) else { return };
             match &p.pasted.channel {
                 Ok(a) => {
                     let pn = if p.pasted.rate == 0.0 { n } else { self.osc.period_of(p.pasted.rate).max(1) };
-                    let own_corr = corr.map(|q| fvb_core::freqcorr::FreqCorr { fs: if p.pasted.rate == 0.0 { q.fs } else { p.pasted.rate }, ..q });
+                    let own_corr = corr.map(|q| q.sampled_at(p.pasted.sampled_at()));
                     // Read ×k in the copied channel's display mode.
                     let k = p.display_k();
                     let x: Vec<f64> = if c.adc_counts {
