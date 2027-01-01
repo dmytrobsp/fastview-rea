@@ -2,8 +2,10 @@
 //! separators and egui's own widget outlines are written as 1.0 wide, which there is 1.25 or 1.75 device pixels and soft.
 //! As a pass ends every one of them is made a pen of whole device pixels on whole device pixels, by the rules of the
 //! lanes' lines (#383: [`crate::dpi::whole_px_at`], [`px_snap`]). One pass over what is painted, not a helper at every
-//! place that draws a line: egui's own widgets have no such place. Where a point is a device pixel (Windows) nothing is
-//! touched.
+//! place that draws a line: egui's own widgets have no such place. A line that the snapping leaves across its clip
+//! rectangle's edge is moved inside it, so that it is not cut in half. The pass runs at every scale but 1, the whole
+//! ones (2, 3) too, where the width stays and only the place is snapped. Where a point is a device pixel (Windows) it
+//! is not installed and nothing is touched.
 
 use crate::dpi::whole_px_at;
 use crate::oscgeom::px_snap;
@@ -14,7 +16,10 @@ use eframe::egui::{self, pos2, LayerId, Rect, Shape};
 const HAIRLINE: f32 = 1.0;
 
 /// The layers painted on that are no `Area` (an area's layer the memory lists).
-const OVERLAYS: [&str; 3] = ["fv_keytips", "fv_dock_markers", "fv_drag_outline"];
+pub const KEYTIPS_LAYER: &str = "fv_keytips";
+pub const DOCK_MARKERS_LAYER: &str = "fv_dock_markers";
+pub const DRAG_OUTLINE_LAYER: &str = "fv_drag_outline";
+const OVERLAYS: [&str; 3] = [KEYTIPS_LAYER, DOCK_MARKERS_LAYER, DRAG_OUTLINE_LAYER];
 
 /// Snap the hairlines of every pass of `ctx`, of every viewport. Safe to call every frame.
 pub fn install(ctx: &egui::Context) {
@@ -40,25 +45,41 @@ fn snap_pass(ctx: &egui::Context) {
         for layer in layers {
             if let Some(list) = g.get_mut(layer) {
                 for i in 0..list.next_idx().0 {
-                    list.mutate_shape(egui::layers::ShapeIdx(i), |s| snap(&mut s.shape, ppp));
+                    list.mutate_shape(egui::layers::ShapeIdx(i), |s| snap(&mut s.shape, s.clip_rect, ppp));
                 }
             }
         }
     });
 }
 
-/// `shape`'s hairlines on a screen of `ppp` device pixels a point.
-fn snap(shape: &mut Shape, ppp: f32) {
+/// `shape`'s hairlines on a screen of `ppp` device pixels a point, within the clip rectangle it is painted in.
+fn snap(shape: &mut Shape, clip: Rect, ppp: f32) {
     let pen = whole_px_at(HAIRLINE, ppp);
     let edge = |v: f32| (v * ppp).round() / ppp;
+    // The clip's edges, on the pixels the renderer cuts at.
+    let clip = Rect::from_min_max(pos2(edge(clip.min.x), edge(clip.min.y)), pos2(edge(clip.max.x), edge(clip.max.y)));
+    // How far to move a band of the pen, `lo .. lo + pen`, that lies across the clip's edge `min` or `max`, to be inside
+    // it. A band wholly outside stays.
+    let inward = |lo: f32, min: f32, max: f32| {
+        let (hi, eps) = (lo + pen, 0.5 / ppp);
+        if lo < min - eps && hi > min + eps {
+            min - lo
+        } else if lo < max - eps && hi > max + eps {
+            max - hi
+        } else {
+            0.0
+        }
+    };
     match shape {
-        Shape::Vec(shapes) => shapes.iter_mut().for_each(|s| snap(s, ppp)),
+        Shape::Vec(shapes) => shapes.iter_mut().for_each(|s| snap(s, clip, ppp)),
         Shape::LineSegment { points: [a, b], stroke } if stroke.width == HAIRLINE => {
             if a.y == b.y {
-                let y = px_snap(ppp, a.y, pen);
+                let mut y = px_snap(ppp, a.y, pen);
+                y += inward(y - pen / 2.0, clip.min.y, clip.max.y);
                 (*a, *b) = (pos2(edge(a.x), y), pos2(edge(b.x), y));
             } else if a.x == b.x {
-                let x = px_snap(ppp, a.x, pen);
+                let mut x = px_snap(ppp, a.x, pen);
+                x += inward(x - pen / 2.0, clip.min.x, clip.max.x);
                 (*a, *b) = (pos2(x, edge(a.y)), pos2(x, edge(b.y)));
             } else {
                 return;
@@ -67,7 +88,12 @@ fn snap(shape: &mut Shape, ppp: f32) {
         }
         // epaint strokes a rectangle outside its edges: the edges go to the pixel grid.
         Shape::Rect(r) if r.stroke.width == HAIRLINE => {
-            r.rect = Rect::from_min_max(pos2(edge(r.rect.min.x), edge(r.rect.min.y)), pos2(edge(r.rect.max.x), edge(r.rect.max.y)));
+            let mut o = Rect::from_min_max(pos2(edge(r.rect.min.x), edge(r.rect.min.y)), pos2(edge(r.rect.max.x), edge(r.rect.max.y)));
+            o.min.x += inward(o.min.x - pen, clip.min.x, clip.max.x);
+            o.min.y += inward(o.min.y - pen, clip.min.y, clip.max.y);
+            o.max.x += inward(o.max.x, clip.min.x, clip.max.x);
+            o.max.y += inward(o.max.y, clip.min.y, clip.max.y);
+            r.rect = o;
             r.stroke.width = pen;
         }
         _ => {}
@@ -190,6 +216,68 @@ mod tests {
             // Down through the line and the outline's top and bottom; across through the outline's sides and the line.
             assert_eq!(runs(&|i| canvas.px[i * canvas.w + x], canvas.h), [pen; 3], "ppp {ppp}: down");
             assert_eq!(runs(&|i| canvas.px[y * canvas.w + i], canvas.w), [pen; 3], "ppp {ppp}: across");
+        }
+    }
+
+    /// A line snapped across its clip rectangle's edge is moved inside it, not cut in half; one wholly outside stays
+    /// outside. Only the pixels inside the clip are drawn, so a cut line is a thinner run.
+    #[test]
+    fn a_hairline_at_a_clip_edge_keeps_its_whole_pen() {
+        let (x0, y0, x1, y1) = (20.0f32, 20.0, 90.0, 70.0);
+        for ppp in [1.25f32, 1.5, 1.75, 2.0] {
+            for outlined in [true, false] {
+                let canvas = crate::raster::render(egui::vec2(120.0, 100.0), ppp, None, |ctx| {
+                    install(ctx);
+                    let clip = Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+                    let p = ctx.layer_painter(LayerId::background()).with_clip_rect(clip);
+                    let pen = Stroke::new(1.0f32, Color32::BLACK);
+                    if outlined {
+                        p.rect_stroke(clip.shrink(0.5), 0.0, pen);
+                    } else {
+                        p.hline(x0..=x1, y0, pen);
+                        p.hline(x0..=x1, y1, pen);
+                        p.vline(x0, y0..=y1, pen);
+                        p.vline(x1, y0..=y1, pen);
+                        // Wholly outside.
+                        p.hline(x0..=x1, y0 - 5.0, pen);
+                        p.vline(x1 + 5.0, y0..=y1, pen);
+                    }
+                });
+                let pen = whole_px_at(HAIRLINE, ppp) * ppp;
+                let runs = |at: &dyn Fn(usize) -> [u8; 3], n: usize| {
+                    let dark: Vec<usize> = (0..n).filter(|&i| at(i)[0] < 128).collect();
+                    let mut runs: Vec<usize> = Vec::new();
+                    for (k, &i) in dark.iter().enumerate() {
+                        match runs.last_mut() {
+                            Some(len) if dark[k - 1] + 1 == i => *len += 1,
+                            _ => runs.push(1),
+                        }
+                    }
+                    runs
+                };
+                let (x, y) = ((55.0 * ppp) as usize, (45.0 * ppp) as usize);
+                let want = vec![pen.round() as usize; 2];
+                assert_eq!(runs(&|i| canvas.px[i * canvas.w + x], canvas.h), want, "ppp {ppp}, outline {outlined}: down");
+                assert_eq!(runs(&|i| canvas.px[y * canvas.w + i], canvas.w), want, "ppp {ppp}, outline {outlined}: across");
+            }
+        }
+    }
+
+    /// The overlays' layers are no `Area`: the pass reaches them by their names.
+    #[test]
+    fn hairlines_on_the_overlay_layers_are_snapped() {
+        let ppp = 1.25;
+        for name in [KEYTIPS_LAYER, DOCK_MARKERS_LAYER, DRAG_OUTLINE_LAYER] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(ppp);
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 300.0))), ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                install(ctx);
+                let p = ctx.layer_painter(LayerId::new(egui::Order::Tooltip, egui::Id::new(name)));
+                p.hline(10.0..=100.0, 20.3, Stroke::new(1.0f32, C));
+            });
+            let widths: Vec<f32> = out.shapes.iter().filter_map(|s| if let Shape::LineSegment { stroke, .. } = &s.shape { Some(stroke.width * ppp) } else { None }).collect();
+            assert_eq!(widths, [1.0], "{name}");
         }
     }
 

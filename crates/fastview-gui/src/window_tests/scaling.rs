@@ -406,3 +406,60 @@ fn the_windows_one_point_lines_are_whole_device_pixels_at_a_fractional_scale() {
         assert!(seen > 20, "ppp {ppp}: {seen} hairlines");
     }
 }
+
+/// #474: over the whole plain window no 1 pt line is cut in half by its clip rectangle: each is drawn with its whole pen
+/// or not at all.
+#[test]
+fn no_one_point_line_of_the_window_is_half_cut() {
+    /// The device pixels of the bands of `s`' hairlines (along their thickness) and of their clip rectangle.
+    fn check(s: &egui::Shape, clip: Rect, ppp: f32, seen: &mut usize, cut: &mut Vec<String>) {
+        let px = |v: f32| (v * ppp).round() as i64;
+        let pen = ppp.round().max(1.0) / ppp;
+        let (cx, cy) = ((px(clip.min.x), px(clip.max.x)), (px(clip.min.y), px(clip.max.y)));
+        let mut band = |lo: f32, (c0, c1): (i64, i64), what: &egui::Shape| {
+            let (a, b) = (px(lo), px(lo + pen));
+            let inside = b.min(c1) - a.max(c0);
+            *seen += 1;
+            if inside > 0 && inside < b - a {
+                cut.push(format!("{what:?} in {clip:?}"));
+            }
+        };
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| check(s, clip, ppp, seen, cut)),
+            egui::Shape::LineSegment { points: [a, b], stroke } if (stroke.width - pen).abs() < 1e-4 => {
+                // (A line with nothing of its length inside the clip is not drawn.)
+                if a.y == b.y && a.x.max(b.x) > clip.min.x && a.x.min(b.x) < clip.max.x {
+                    band(a.y - pen / 2.0, cy, s);
+                } else if a.x == b.x && a.y.max(b.y) > clip.min.y && a.y.min(b.y) < clip.max.y {
+                    band(a.x - pen / 2.0, cx, s);
+                }
+            }
+            egui::Shape::Rect(r) if (r.stroke.width - pen).abs() < 1e-4 && r.stroke.color != egui::Color32::TRANSPARENT => {
+                let o = r.rect.expand(pen);
+                if o.max.x > clip.min.x && o.min.x < clip.max.x && o.max.y > clip.min.y && o.min.y < clip.max.y {
+                    band(r.rect.min.x - pen, cx, s);
+                    band(r.rect.max.x, cx, s);
+                    band(r.rect.min.y - pen, cy, s);
+                    band(r.rect.max.y, cy, s);
+                }
+            }
+            _ => {}
+        }
+    }
+    dpi::set(96);
+    for ppp in [1.25f32, 1.5, 1.75, 2.0] {
+        let mut app = demo(&[]);
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        ctx.set_pixels_per_point(ppp);
+        let mut shapes = Vec::new();
+        for _ in 0..4 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 700.0))), ..Default::default() };
+            shapes = ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes;
+        }
+        let (mut seen, mut cut) = (0, Vec::new());
+        shapes.iter().for_each(|s| check(&s.shape, s.clip_rect, ppp, &mut seen, &mut cut));
+        assert!(seen > 20, "ppp {ppp}: {seen} lines");
+        assert!(cut.is_empty(), "ppp {ppp}: {} of {seen} lines half cut, e.g. {:#?}", cut.len(), &cut[..cut.len().min(5)]);
+    }
+}
