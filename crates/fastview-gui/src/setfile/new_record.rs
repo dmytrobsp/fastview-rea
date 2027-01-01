@@ -49,9 +49,10 @@ pub(super) struct NewRecord {
     /// rounded too much.
     pub lost: Vec<usize>,
     name_raw: Vec<RawName>,
-    pub set_keys: Vec<String>,
-    /// The code page of the names in the file.
+    set_keys: Vec<String>,
+    /// The code page of the names in the file, and the encoding its texts are read in.
     pub codepage: Encoding,
+    pub read_enc: Encoding,
 }
 
 impl NewRecord {
@@ -78,6 +79,9 @@ impl NewRecord {
         let ids = osc.analog.iter_mut().map(|c| &mut c.id).chain(osc.digital.iter_mut().map(|c| &mut c.id));
         for (id, name) in ids.zip(&self.names) {
             id.clone_from(name);
+        }
+        if self.read_enc == Encoding::Utf8 && d.read_enc != Encoding::Utf8 {
+            osc.text_enc = Some(Encoding::Utf8);
         }
         let mut anew = Vec::new();
         // A merge gives values between the steps of the file, and puts time without a signal in front of a missing sample,
@@ -275,10 +279,10 @@ impl Doc {
         if from.rev < 2013 && to.rev >= 2013 && self.osc.looks_utf8(self.codepage) {
             (self.codepage, self.cp_raw, self.osc.text_enc) = (Encoding::Utf8, None, Some(Encoding::Utf8));
         }
-        let holds = || self.osc.texts(page).all(|(t, enc)| comtrade::decode_bytes(&comtrade::encode_text(t, enc), page) == *t);
+        let holds = || self.osc.texts(page).all(|(t, _)| comtrade::decode_bytes(&comtrade::encode_text(t, page), page) == *t);
         if from.rev >= 2013 && to.rev < 2013 && self.osc.text_enc == Some(Encoding::Utf8) && !matches!(page, Encoding::Utf8 | Encoding::Auto) && holds() {
             (self.codepage, self.read_enc, self.cp_raw) = (page, page, None);
-            (self.osc.text_enc, self.osc.text_bom) = (None, false);
+            (self.osc.text_enc, self.osc.text_bom, self.osc.rest_enc) = (None, false, page);
         }
         Some(old)
     }
@@ -469,7 +473,7 @@ impl Doc {
         let mut taken: Vec<String> = self.osc.analog.iter().map(|c| &c.id).chain(self.osc.digital.iter().map(|c| &c.id)).cloned().collect();
         let mut in_file: Vec<String> = Vec::new();
         let made_names = formulas.iter().map(|&j| self.computed[j].name.as_str());
-        let cp = self.names_page([&self.osc.station, &self.osc.device].into_iter().chain(&taken).map(String::as_str).chain(made_names));
+        let (cp, read_enc) = self.names_page([&self.osc.station, &self.osc.device].into_iter().chain(&taken).map(String::as_str).chain(made_names));
         for (i, id) in taken.iter().enumerate() {
             let k = if i < na { ChanKey::Analog(i) } else { ChanKey::Digital(i - na) };
             // (An own name goes as it came, one that another channel has as well. A pasted one may have come from a rename,
@@ -606,8 +610,6 @@ impl Doc {
 
         // The keys of the settings' sections.
         let set_keys = section_keys(&in_file, cp);
-        // (A file whose names are in another page than UTF-8 does not say that it is UTF-8: it is read in 1251 elsewhere.)
-        let read_enc = if formulas_stay && self.osc.text_enc == Some(Encoding::Utf8) && cp != Encoding::Utf8 { Encoding::Cp1251 } else { self.read_enc };
         let mut keys: Vec<(String, String, bool)> = Vec::new();
         for i in 0..na + self.osc.digital.len() {
             let new = &set_keys[if i < na { i } else { i + made.len() }];
@@ -783,6 +785,7 @@ impl Doc {
             name_raw: std::mem::take(&mut d.name_raw),
             set_keys,
             codepage: cp,
+            read_enc,
         }
     }
 
@@ -798,8 +801,15 @@ impl Doc {
     /// that one. Names without a letter outside of ASCII are taken for 866 ones at an open, so a record of such names gets
     /// there with the first Ukrainian one («і» is not in 866). A name that begins or ends with «а» loses it in 866 too:
     /// its byte there, 0xA0, is a blank to a reader that takes it in 1251.
-    fn names_page<'a>(&self, names: impl Iterator<Item = &'a str> + Clone) -> Encoding {
-        let other = matches!(self.read_enc, Encoding::Cp1251 | Encoding::Cp866) && self.codepage == Encoding::Cp866;
+    ///
+    /// A record read in UTF-8 or KOI8-R is read so again, whatever page its names are shown in: they go as they are shown in
+    /// that encoding (#683).
+    ///
+    /// With the encoding the file will be read in: another one than the record's for names whose bytes are UTF-8 by chance,
+    /// which at revision 2013 are taken for that. They go in UTF-8 then.
+    fn names_page<'a>(&self, names: impl Iterator<Item = &'a str> + Clone) -> (Encoding, Encoding) {
+        let single = matches!(self.read_enc, Encoding::Cp1251 | Encoding::Cp866);
+        let other = single && self.codepage == Encoding::Cp866;
         let lost = |cp: Encoding| -> usize {
             let cut = |n: &str| {
                 let bytes = comtrade::encode_text(n, cp);
@@ -807,7 +817,20 @@ impl Doc {
             };
             names.clone().map(|n| lost_in(n, cp) + cut(n)).sum()
         };
-        if other && lost(Encoding::Cp1251) < lost(Encoding::Cp866) { Encoding::Cp1251 } else { self.codepage }
+        let page = match single {
+            true if other && lost(Encoding::Cp1251) < lost(Encoding::Cp866) => Encoding::Cp1251,
+            true => self.codepage,
+            false => self.read_enc,
+        };
+        if self.osc.rev_year >= 2013 && !matches!(page, Encoding::Utf8 | Encoding::Auto) {
+            let named = names.clone().map(|n| comtrade::encode_text(n, page));
+            let units = self.osc.analog.iter().flat_map(|c| [&c.phase, &c.ccbm, &c.raw_unit]).chain(self.computed.iter().map(|c| &c.unit));
+            let bytes = named.chain(units.map(|t| comtrade::encode_text(t, self.osc.rest_enc))).collect::<Vec<_>>().join(&b","[..]);
+            if !bytes.is_ascii() && std::str::from_utf8(&bytes).is_ok() {
+                return (Encoding::Utf8, Encoding::Utf8);
+            }
+        }
+        (page, self.read_enc)
     }
 
     /// The record's channel `i` is `c`, as its file has it: in the document and in the steps of its history with that record.

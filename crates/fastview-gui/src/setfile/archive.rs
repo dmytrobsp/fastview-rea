@@ -111,7 +111,7 @@ impl Doc {
         if plain(now) == plain(crate::recdlg::comment_of_section(self.cff.hdr.as_deref().unwrap_or_default())) {
             return bytes;
         }
-        comtrade::cff_with_comment(&bytes, &crate::recdlg::section_of_comment(now)).unwrap_or(bytes)
+        comtrade::cff_with_comment(&bytes, &crate::recdlg::section_of_comment(now), self.osc.rest_enc).unwrap_or(bytes)
     }
 
     /// The bytes of the document's record file, or of its two ones, when they are there and hold its record still.

@@ -244,7 +244,8 @@ the comma for it in the first line (else the revision would be read as the devic
   reliable) and the leap second `3` (not known to the source), for an older record says nothing of its clock; both zones unknown
   show the stamp as written. Before 2013 a time of day has at most six digits of the second; the rest is cut. The time zone
   and the quality of a 2013 record go. The day and the time stay the same ones as CASTOR reads them.
-- **The names** keep their code page. At 2013 names that would read there as UTF-8 by chance are written in UTF-8; a record
+- **The names** keep their code page ([below](#text)). At 2013 names that would read there as UTF-8 by chance, also one a
+  channel gets in the program, are written in UTF-8; a record
   read as UTF-8 goes into an older revision in the program's code page when that has all its characters, else in UTF-8 with
   a BOM.
 - **The times** are written as above, with a `timemult` of 1. A type whose file would not say them, to a microsecond (in a long record a hundredth of a
@@ -335,6 +336,12 @@ revision prescribes UTF-8. Otherwise — an older revision, or bytes that are no
 program's encoding setting decides (Windows-1251 by default, or 866, KOI8-R, UTF-8). A short 866 word can happen to
 be valid UTF-8, and at 2013 then reads as UTF-8. A record read as UTF-8 is written back all in UTF-8, with the BOM
 it came with.
+
+A new record has its names as they were shown, whatever page «Кодування» showed them in, and is read back with them. Of a
+record read in 1251 or 866 they go in the page shown, or in 1251 when that holds more of them; of one read in UTF-8 or
+KOI8-R in that encoding again (#683), and «Кодування» says that one afterwards. What KOI8-R has no letter for is in full in
+the `.set`. The texts that are no names (the phase, the circuit, the unit) and the INF section go back in the encoding they
+were read in, the program's setting.
 
 Blanks around a station, recorder or channel name go. U+00A0 is one too, but in a file read in 1251 a single one at a
 name's end is the byte 0xA0, which is «а» of 866 (#652). The program keeps the byte, and shows the name without it while
