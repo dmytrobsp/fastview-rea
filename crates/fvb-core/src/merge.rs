@@ -144,13 +144,19 @@ pub fn period_samples(own_rate: f64, record_rate: f64, f_net: f64) -> usize {
     }
 }
 
-/// The cursor's sample in the pasted channel:
-/// `round(r₂·(c/R − offset))`, `c` the cursor's record sample, `R` the
-/// record rate, `r₂` the channel's own rate, the offset in seconds.
-pub fn cursor_in(c: usize, record_rate: f64, own_rate: f64, offset: f64) -> i64 {
-    let r2 = if own_rate != 0.0 { own_rate } else { record_rate };
-    let v = r2 * c as f64 / record_rate - r2 * offset;
-    (v + 0.5).floor() as i64
+/// The pasted channel's sample nearest to the cursor's moment `t`, in its own seconds: by its `times`, not by a rate, which may
+/// be a rounded or a typed one (#678). The later of two as near, to a microsecond, which a file rounds its times to. Before the
+/// first sample (below 0) and past the last one they go on at the step there.
+pub fn cursor_in(t: f64, times: &[f64]) -> i64 {
+    let n = times.len();
+    let (Some(&first), Some(&last)) = (times.first(), times.last()) else { return -1 };
+    let beyond = |off: f64, step: f64| (off / step + 0.5).floor().clamp(-1e15, 1e15) as i64;
+    if n < 2 || !(first..=last).contains(&t) {
+        let edge = if n < 2 { f64::INFINITY } else if t < first { times[1] - first } else { last - times[n - 2] };
+        return if t < first { beyond(t - first, edge) } else { n as i64 - 1 + beyond(t - last, edge) };
+    }
+    let j = times.partition_point(|&x| x < t).clamp(1, n - 1);
+    (if times[j] - t <= t - times[j - 1] + 1.001e-6 { j } else { j - 1 }) as i64
 }
 
 /// The population standard deviation.
@@ -1381,8 +1387,13 @@ mod tests {
         assert_eq!(period_samples(1000.0, 1200.0, 60.0), 17, "rounded");
         assert_eq!(period_samples(1200.0, 1000.0, 50.0), 24);
         assert_eq!(period_samples(1200.0, 1000.0, 0.0), 24, "no network frequency: as at 50 Hz");
-        assert_eq!(cursor_in(100, 1000.0, 2000.0, 0.01), 180);
-        assert_eq!(cursor_in(101, 1000.0, 500.0, 0.0), 51, "half up");
+        let times = |rate: f64| (0..200).map(|k| (f64::from(k) * 1e6 / rate).round() / 1e6).collect::<Vec<_>>();
+        assert_eq!(cursor_in(0.1 - 0.01, &times(2000.0)), 180);
+        assert_eq!(cursor_in(0.101, &times(500.0)), 51, "half up");
+        assert_eq!(cursor_in(0.000833, &times(600.0)), 1, "half up, of rounded times");
+        assert_eq!((cursor_in(0.0, &times(600.0)), cursor_in(-0.0004, &times(1000.0)), cursor_in(-0.01, &times(1000.0))), (0, 0, -10));
+        assert_eq!((cursor_in(0.1992, &times(1000.0)), cursor_in(0.25, &times(1000.0))), (199, 250), "past the last sample");
+        assert_eq!((cursor_in(0.5, &[]), cursor_in(0.5, &[0.0]), cursor_in(1.0, &[0.0, 0.0])), (-1, 0, 1_000_000_000_000_001), "no step");
     }
 
     #[test]

@@ -1099,7 +1099,7 @@ impl App {
                 let own = lane.map(|c| &c.pending_own).filter(|v| !v.is_empty());
                 let s2 = SyncChan { times: &p.pasted.times, x: own.unwrap_or(&a2.samples), n: n2, corr: corr2, gaps: lane.map_or(Gaps::NONE, |c| &c.gaps.own) };
                 let k1 = d.main_cursor;
-                let k2 = merge::cursor_in(k1, rate, p.pasted.rate, d.merge_offset);
+                let k2 = merge::cursor_in(t1.get(k1).copied().unwrap_or(0.0) - d.merge_offset, &p.pasted.times);
                 if m == 1 {
                     if n1 < 2 || n2 < 2 || k2 < 0 {
                         Err(SyncMsg::CursorBefore3Periods)
