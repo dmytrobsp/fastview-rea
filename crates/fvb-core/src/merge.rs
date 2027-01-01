@@ -512,7 +512,7 @@ pub fn merged_rate(rate: f64, f_net: f64) -> f64 {
 ///
 /// | The record's times | No higher rate | A higher rate |
 /// |---|---|---|
-/// | by rate lines (from 1999; a revision 1991 binary record's integer rate) | own samples and times stay, one run; samples added before and after at the first and last line's rate; a pasted stretch quicker than the record there counts as a higher rate | an even grid at the highest rate |
+/// | by rate lines (from 1999, and in a revision 1991 binary record) | own samples and times stay, one run; samples added before and after at the first and last line's rate; a pasted stretch quicker than the record there counts as a higher rate | an even grid at the highest rate |
 /// | by stamps that ascend, even or not, with other rates or pauses: all genuine | own samples and times stay, in their order; samples are put in at the record's rate where a pasted channel has some and the record none: before, after, in a pause, over a slower step where it has two or more; the times ascend | the same |
 /// | by stamps that do not ascend: some are damaged | own samples and times stay, one run; samples added before and after | the same, the samples at the times that make sense |
 ///
@@ -642,16 +642,17 @@ impl<'a> Grid<'a> {
         let n = time.len();
         let per_s = base.stamp_per_second();
         let rules = crate::comtrade::Rules::of(base.rev_year);
-        let by_lines = rules.time && !base.rate_segs.is_empty() && base.rate_segs.iter().all(|s| s.0 > 0.0);
-        // A revision 1991 binary record is timed by its integer rate, so its samples must stay even.
-        let by_rate = !rules.time && base.rate_r != 0.0 && !base.format.trim().eq_ignore_ascii_case("ASCII");
-        let line = |s: Option<&(f64, usize)>| s.map_or(0.0, |s| s.0);
+        let binary_1991 = base.binary_1991_by_rates();
+        let by_lines = binary_1991 || rules.time && crate::comtrade::have_rates(&base.rate_segs);
+        // (The multiplier is of the rates there, else of the stamps alone.)
+        let mult = if binary_1991 { base.time_mult } else { 1.0 };
+        let line = |s: Option<&(f64, usize)>| s.map_or(0.0, |s| s.0 / mult);
         let (first, last) = (line(base.rate_segs.first()), line(base.rate_segs.last()));
         let step = Some(stamped_step(time, &[first, last, base.rate_r / base.time_mult, base.rate_r], per_s)).filter(|s| *s > 0.0 && s.is_finite());
         // Its rate lines time the record; in one timed by stamps they say nothing.
-        let rate = if by_lines { base_rate(base) } else { step.map_or(base_rate(base), |s| 1.0 / s) };
+        let rate = if by_lines && !binary_1991 { base_rate(base) } else { step.map_or(base_rate(base), |s| 1.0 / s) };
         let step = step.unwrap_or(1.0 / rate);
-        let of_line = |line: f64, step_there: Option<f64>| if by_lines && step_there.is_none_or(|s| (s - 1.0 / line).abs() <= 1.001e-6) { 1.0 / line } else { step };
+        let of_line = |line: f64, step_there: Option<f64>| if by_lines && line > 0.0 && line.is_finite() && step_there.is_none_or(|s| (s - 1.0 / line).abs() <= 1.001e-6) { 1.0 / line } else { step };
         let front_step = of_line(first, time.get(1).map(|t| t - time[0]));
         let back_step = of_line(last, (n > 1).then(|| time[n - 1] - time[n - 2]));
         let begin = time.first().copied().unwrap_or(0.0);
@@ -663,7 +664,7 @@ impl<'a> Grid<'a> {
         let some: Vec<&'a Pasted> = pasted.iter().copied().filter(|p| p.len() > 0).collect();
         let lo = if some.is_empty() { 0.0 } else { offset.min(0.0) };
         let later = some.iter().map(ends).fold(f64::MIN, f64::max);
-        let between = !by_lines && !by_rate && time.is_sorted();
+        let between = !by_lines && time.is_sorted();
         let cover = if some.is_empty() { Vec::new() } else if between { covered(&some, offset) } else { vec![(lo, later.max(end))] };
         let mut lists: Vec<(&[f64], f64)> = Vec::new();
         for t in some.iter().map(|p| &p.times[..p.len()]).filter(|t| between && t.is_sorted()) {
@@ -675,7 +676,7 @@ impl<'a> Grid<'a> {
         let mut grid = Grid { time, begin, end, own: true, between, room: ROOM[0], cover, lists, unordered, front_step, step, back_step, front: 0.0, back: 0.0, rate, per_s };
         let step_ok = |s: f64| s > 0.0 && s.is_finite();
         // An uneven record is as quick as its quickest stretch.
-        let quick = if by_lines { rate } else { rate.max(quickest(time)) };
+        let quick = if by_lines && !binary_1991 { rate } else { rate.max(quickest(time)) };
         let higher = some.iter().any(|p| pasted_rate(p) > quick * SAME_RATE);
         if some.is_empty() {
             return grid;
@@ -977,7 +978,7 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         // integer, then the track over the grid.
         out.rate_segs = vec![(g.rate, grid.len())];
         out.rate_r = f64::from(crate::comtrade::round_fv(g.rate) as i32);
-        // A revision 1991 binary record is read at its integer rate times the multiplier.
+        // (A revision 1991 binary record is read at the section's rate times the multiplier.)
         if !crate::comtrade::Rules::of(base.rev_year).time {
             out.time_mult = 1.0;
         }
@@ -1675,7 +1676,7 @@ mod tests {
         complete(base, pasted, offset, &format!("a slow log and its copy, {offset} s"))
     }
 
-    /// A revision 1991 binary record with a time multiplier, on an even grid: read again it is timed by its integer rate times
+    /// A revision 1991 binary record with a time multiplier, on an even grid: read again it is timed by its rate times
     /// the multiplier, so it has none any more.
     #[test]
     fn a_1991_multiplier_does_not_stretch_an_even_grid() {
@@ -1802,14 +1803,14 @@ mod tests {
         }
     }
 
-    /// Samples in front of a revision 1991 BINARY record with two rate lines, which is timed by its one integer rate: the
+    /// Samples in front of a revision 1991 BINARY record with two rate lines: the
     /// file read again has them where they were put.
     #[test]
     fn a_1991_binary_record_reads_back_at_its_times() {
         let cfg = "S,D\n1,1A,0D\n1,A,,,V,1,0,0,-32768,32767\n50\n2\n1000,200\n4000,400\n01/01/90,00:00:10.000000\n01/01/90,00:00:10.000000\nBINARY\n";
         let dat: Vec<u8> = (0..400i32).flat_map(|k| [(k + 1).to_le_bytes().to_vec(), (k * 7).to_le_bytes().to_vec(), (k as i16).to_le_bytes().to_vec()].concat()).collect();
         let base = crate::comtrade::parse(cfg, &dat).unwrap();
-        assert_eq!((base.rate_r, base.time[1]), (2400.0, 0.000417));
+        assert_eq!((base.rate_r, base.time[1], base.time[399]), (2400.0, 0.001, 0.249));
         let (_, [pasted]) = size_pair(1000.0, 0.099);
         for (offset, back) in [(-0.02, 0.0), (-2.0, 0.0), (0.0, 3.0)] {
             let mut p = pasted.clone();

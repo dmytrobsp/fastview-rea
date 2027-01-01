@@ -16,7 +16,7 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
 | Rule | 1991 | 1999 | 2013 |
 |---|---|---|---|
 | Missing-data markers | no | yes | yes |
-| Time axis from the rate sections, `timemult` on the stamps only | no | yes | yes |
+| Time axis from the rate sections, `timemult` on the stamps only | binary data, `timemult` on the rates too | yes | yes |
 | Dates day / month / year | no (month first) | yes | yes |
 | ASCII data: a row is one line, an empty field is missing | no | no | yes |
 | Binary sample numbers from any start | no | no | yes |
@@ -111,9 +111,9 @@ formula channel has no marks (its values are computed from the held ones). The m
 
 Revision 1991 has no markers: there −32768 is an ordinary value.
 
-### The time axis (from 1999)
+### The time axis
 
-With at least one rate section and every `samp` above 0, the times come from the rate sections. The first sample is
+From 1999, with at least one rate section and every `samp` above 0, the times come from the rate sections. The first sample is
 at 0, and each later one is 1 / samp after the one before it, at the rate of the section it belongs to. Samples
 past the last `endsamp` go on at the last rate. `timemult` does not apply here. Otherwise (`nrates = 0`, or a
 `samp` of 0) the time is the stamp × `timemult`, with stamps read as unsigned 32-bit numbers. The stamp's unit is
@@ -124,10 +124,13 @@ are rounded to whole microseconds, stamp times to whole units of the stamp.
 The sample count comes from the data file, not from the `.cfg`: an `endsamp` beyond the data reserves no memory
 for samples that are not there, and a channel count beyond the `.cfg`'s lines is refused.
 
-In 1991 an ASCII row's time is its stamp × the multiplier. A binary record's time is k / R × the multiplier, where
-R is the record's integer rate (the mean of several rates, snapped to a standard rate), or, where that is 0, its
-stamp × the multiplier. With a line frequency of 0, R is the rate itself, rounded to a whole number (1234.5 Hz gives
-1234).
+In 1991 an ASCII row's time is its stamp × the multiplier, whatever the rates say. A binary record's time comes from the
+rate sections as from 1999 on, × the multiplier (a file of that revision has none by the standard, and then it is 1): 500
+samples at 1000 Hz end at 0.499 s whatever the line frequency is. Without a rate section, or with a `samp` of 0, it is the
+stamp × the multiplier. Up to 0.11 such a record was timed by the integer rate below, and so a little short or long
+([#659](https://github.com/dmytrobsp/fastview-rea/issues/659)); one rate that is a multiple of the line frequency gives
+the same times as then. What a `.set` keeps of the time axis (marks, visors, the scale) is kept by samples and
+stays on them.
 
 A 1991 stamp is a whole number, read in full from ASCII data and as a signed 32-bit one from binary data. Where a
 stamp falls by more than 2³¹ from the one before and the next ones go on from there or stay that low, a 32-bit count
@@ -138,6 +141,14 @@ stamps were written in full, and they are read as they are. A run-over is not al
 35 minutes come beside it, or within the first three rows, nor a damaged stamp beside one. In a binary record a pause of
 2³¹ units (35 minutes) or more between two samples cannot be told. A file of several recordings one after another, each
 from a negative start, whose stamps fall back by more than 35 minutes at a joint, is taken as a count run over.
+
+### The integer rate
+
+The record's integer rate R says how many samples the windows of the signal functions have: R / line frequency, a whole
+number. It is the rate of the `.cfg` to the nearest multiple of the line frequency (1000 Hz at 60 Hz gives 1020), with
+several sections their mean snapped to a standard rate, and without a rate that of the first step of the stamps. With a
+line frequency of 0 it is the rate itself, rounded to a whole number (1234.5 Hz gives 1235). It can be typed in «Параметри
+файлу»; the times stay.
 
 ## Writing
 
@@ -231,8 +242,8 @@ the comma for it in the first line (else the revision would be read as the devic
   a BOM.
 - **The times** are written as above, with a `timemult` of 1. A type whose file would not say them, to a microsecond (in a long record a hundredth of a
   step), cannot be chosen, with a paste
-  that waits those after its merge: `BINARY` at 1991 has one rate for the whole record (without a whole one it is off past 35
-  minutes, where other programs would read negative times; a record that came so may be saved so), and only a nanosecond record of 2013 has steps under a few microseconds.
+  that waits those after its merge: `BINARY` at 1991 without a rate is off past 35
+  minutes, where other programs would read negative times (a record that came so may be saved so), and only a nanosecond record of 2013 has steps under a few microseconds.
 
 ## `.cff` (2013)
 

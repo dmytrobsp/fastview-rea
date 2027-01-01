@@ -2,7 +2,7 @@
 
 
 use super::cfg::{c_atof, DataFormat};
-use super::{int_rate, rate_times, round_fv, AnalogChannel, ComtradeError, Oscillogram, Progress, Rules};
+use super::{have_rates, int_rate, rate_times, rate_times_1991, round_fv, AnalogChannel, ComtradeError, Oscillogram, Progress, Rules};
 
 /// The ASCII data reader's tokenizer over the mapped bytes: blanks are TAB, LF, CR and space; a field ends
 /// at TAB, LF, CR or a comma, which is consumed; NUL and bytes ≥ 0x80 are
@@ -174,7 +174,7 @@ pub(super) fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog
     }
     let mult = rec.time_mult;
     rec.time = if rules.time {
-        if !rec.rate_segs.is_empty() && rec.rate_segs.iter().all(|&(rate, _)| rate > 0.0) {
+        if have_rates(&rec.rate_segs) {
             rate_times(&rec.rate_segs, rows)
         } else {
             // The stamps × the multiplier, in whole µs (whole ns at a
@@ -195,16 +195,10 @@ pub(super) fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog
         // Every row's time is its timestamp × the multiplier, rounded
         // to whole µs — whatever the rates say.
         stamps.iter().map(|t| round_fv(t.unwrap_or(0.0) * mult) / 1e6).collect()
+    } else if have_rates(&rec.rate_segs) {
+        rate_times_1991(&rec.rate_segs, rows, mult)
     } else {
-        // Each record's time: k · 1e6 / R × the
-        // multiplier with an integer rate R, else its
-        // timestamp × the multiplier; whole µs.
-        (0..stamps.len())
-            .map(|r| {
-                let us = if rec.rate_r != 0.0 { r as f64 * 1e6 / rec.rate_r * mult } else { stamps[r].unwrap_or(0.0) * mult };
-                round_fv(us) / 1e6
-            })
-            .collect()
+        stamps.iter().map(|t| round_fv(t.unwrap_or(0.0) * mult) / 1e6).collect()
     };
     // A rate of 0 takes R from the second sample's time; then
     // the nominal track.

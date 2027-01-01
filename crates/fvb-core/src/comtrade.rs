@@ -374,8 +374,9 @@ pub struct Rules {
     pub missing: bool,
     /// The time axis: from the rate sections when there is at least one and every `samp` is above 0 (the time
     /// multiplier does not apply to them), else from the time-stamp column × `timemult`, binary stamps read unsigned
-    /// and a missing one (0xFFFFFFFF, an empty ASCII field) taking the previous sample's time. Revision 1991 keeps
-    /// its own: an ASCII row's stamp, a binary record's k / R, both × the multiplier.
+    /// and a missing one (0xFFFFFFFF, an empty ASCII field) taking the previous sample's time. Revision 1991 has
+    /// its own: an ASCII row's stamp, whatever the rates say, a binary record's time by the same rate sections, both × the
+    /// multiplier ([`rate_times_1991`]).
     pub time: bool,
     /// Dates are day/month/year (a second field over 12 swaps the two); revision 1991 is month/day/year.
     pub day_first: bool,
@@ -452,6 +453,11 @@ impl Oscillogram {
         } else {
             1e6
         }
+    }
+
+    /// Whether the record's data file is a binary one of revision 1991 that the rate sections time, × the multiplier.
+    pub(crate) fn binary_1991_by_rates(&self) -> bool {
+        !Rules::of(self.rev_year).time && write::written_format(self) != DataFormat::Ascii && have_rates(&self.rate_segs)
     }
 
     /// Samples per nominal period for DFT windows: the integer rate div trunc(f)
@@ -1071,19 +1077,36 @@ impl Oscillogram {
 /// `endsamp`, the number of its last sample, counted from 1); samples past the
 /// last section go on at its rate.
 pub fn rate_times(segs: &[(f64, usize)], n: usize) -> Vec<f64> {
+    section_times(segs, n, 1.0, |s| round_fv(s * 1e6) / 1e6)
+}
+
+/// [`rate_times`] × the time multiplier `mult`, as a binary record of revision 1991 has them. They are worked out in
+/// microseconds, not in seconds, which may round an exact half of a microsecond the other way: a record with a rate that is a
+/// multiple of the network frequency keeps the times it had before #659.
+pub(crate) fn rate_times_1991(segs: &[(f64, usize)], n: usize, mult: f64) -> Vec<f64> {
+    section_times(segs, n, 1e6, |us| round_fv(us * mult) / 1e6)
+}
+
+/// The times of `n` samples by the rate sections, counted in units of which a second has `second`, each as `time` gives it.
+fn section_times(segs: &[(f64, usize)], n: usize, second: f64, time: impl Fn(f64) -> f64) -> Vec<f64> {
     // The anchor: the previous section's last sample (index) and its time.
     let (mut s, mut a, mut ta) = (0, 0usize, 0.0);
     (0..n)
         .map(|k| {
             while s + 1 < segs.len() && k >= segs[s].1.max(a + 1) {
                 let last = segs[s].1.max(a + 1) - 1;
-                ta += (last - a) as f64 / segs[s].0;
+                ta += (last - a) as f64 * second / segs[s].0;
                 a = last;
                 s += 1;
             }
-            round_fv((ta + (k - a) as f64 / segs[s].0) * 1e6) / 1e6
+            time(ta + (k - a) as f64 * second / segs[s].0)
         })
         .collect()
+}
+
+/// Whether rate sections say when the samples are: there is one at least, and each has a rate.
+pub(crate) fn have_rates(segs: &[(f64, usize)]) -> bool {
+    !segs.is_empty() && segs.iter().all(|&(rate, _)| rate > 0.0)
 }
 
 #[cfg(test)]
@@ -1154,9 +1177,8 @@ mod freq_track_tests {
     }
 
     /// The readers' times at revision 1991: ASCII rows take their
-    /// own timestamps × the multiplier; BINARY records k·1e6 / R × the
-    /// multiplier with the integer rate — a two-rate file is timed
-    /// uniformly at the snapped mean. (From 1999: [`Rules::time`].)
+    /// own timestamps × the multiplier; BINARY records go by the rate sections × the
+    /// multiplier. (From 1999: [`Rules::time`].)
     #[test]
     fn record_times_as_the_readers_build_them() {
         let head = |rates: &str, ft: &str, mult: &str| format!("S,D,1991\n1,1A,0D\n1,A,,,V,1,0,0,-32768,32767,1,1,S\n50\n{rates}01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\n{ft}\n{mult}\n");
@@ -1181,7 +1203,7 @@ mod freq_track_tests {
         };
         assert_eq!(one("1234", "50"), 25);
         assert_eq!(one("1000", "60"), 17);
-        assert_eq!(rec.time, vec![0.0, 0.000625, 0.00125, 0.001875], "k·1e6/1600 µs");
+        assert_eq!(rec.time, vec![0.0, 0.001, 0.0015, 0.002], "1 ms to the first section's end, 0.5 ms after it");
     }
 }
 

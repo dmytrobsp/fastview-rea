@@ -672,17 +672,17 @@ fn a_digital_only_record_merges() {
     assert!(merged.time.iter().all(|t| t.is_finite()));
 }
 
-/// Revision 1991 reads as it always did: no missing markers (−32768, 99999 are values), month-first dates, an ASCII
-/// row's own stamp × timemult, a binary record's k / R × timemult (two rates: uniform at the snapped mean), the fields
+/// Revision 1991 reads by its own rules: no missing markers (−32768, 99999 are values), month-first dates, an ASCII
+/// row's own stamp × timemult, a binary record's rate sections × timemult (#659), the fields
 /// in order across line ends, BINARY32 numbered otherwise refused, no lines after timemult.
 #[test]
-fn revision_1991_is_unchanged() {
+fn revision_1991_has_its_own_rules() {
     let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..4).map(|k| (k * 7, vec![if k == 1 { -32768.0 } else { k as f64 }], vec![])).collect();
     let rec = parse(&cfg("1991", 1, 0, "2\r\n1000,2\r\n2000,4\r\n", "BINARY", "2\r\n"), &binary("BINARY", 1, &rows)).unwrap();
     assert_eq!(samples(&rec, 0), [v(0.0), v(-32768.0), v(2.0), v(3.0)]);
     assert!(rec.analog[0].missing.is_empty());
     assert_eq!(rec.rate_r, 1600.0, "the snapped mean");
-    assert_eq!(rec.time, [0.0, 0.00125, 0.0025, 0.00375], "k / R × 2");
+    assert_eq!(rec.time, [0.0, 0.002, 0.003, 0.004], "the rate sections × 2");
     let rec = parse(&cfg("1991", 2, 0, "2\r\n1000,2\r\n2000,4\r\n", "ASCII", "2\r\n"), b"1,0,99999,1\r\n2,7,\r\n3,4\r\n3,14,5,6\r\n4,21,7,8\r\n").unwrap();
     assert_eq!(samples(&rec, 0), [v(99999.0), v(3.0), v(5.0), v(7.0)], "fields in order across the line end");
     assert_eq!(rec.time, [0.0, 0.000014, 0.000028, 0.000042], "the stamps × 2");
