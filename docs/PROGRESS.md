@@ -3,24 +3,26 @@
 This page gives the current state in short. Rewrite it when things change; never append to it. Keep it near 100 lines.
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)) and `git log`.
 
-Last rewritten: 2026-12-29 (milestone 0.11.0 open).
+Last rewritten: 2027-01-01 (0.11.0 released).
 
 ## Latest release
 
-- **v0.10.1**, 2026-12-28: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.10.1). Linux
-  x86-64, Windows x86-64 and macOS universal archives. The code in order ([ledger](milestones/0.10.1.md)):
-  - **Structure**: shared controls and leaf modules point down only, held by a test (#488); the rasteriser and the vector
-    walker are the crate `castor-raster` (#489); most of `App`'s fields are in six groups, and the undo names every field
-    of a record (#490); the lane view, the planes, the property grid, the merge and the COMTRADE reader are split
-    (#492–#495); the window tests stand by area over one test kit (#491). Functions over 200 lines: 6 (13 before).
-  - **Checks**: the full gates take about 5 minutes (#485, #486, #514); nextest and sccache were measured and left out
-    (#487).
-  - **Long records** draw faster: computed channels are not scanned again in every frame (#496).
-  - **Undo** gives back a group's members, the channels' file names and the record comment (#517, #519).
-  - **The difference band's** arrow and number fit at every scale (#510).
+- **v0.11.0**, 2027-01-01: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.11.0). Linux
+  x86-64, Windows x86-64 and macOS universal archives ([ledger](milestones/0.11.0.md)):
+  - **Diagram windows**: all four in one style with toolbars instead of context menus, the characteristics beside the circle and the
+    differential diagram, a self-arranging list of names without values
+    ([design](design/2026-12-29-diagram-windows.md)).
+  - **Two ways to save**: Save writes the `.set`, Save As makes a new oscillogram with computed and pasted channels as channels
+    of their own ([design](design/2026-12-30-two-ways-to-save.md)).
+  - **Save As in any standard and format**: a window with the COMTRADE standard, the data format and the files.
+  - **Channels**: deleting, duplicating, display limits, an added time axis, Ctrl+A and Ctrl+Shift+A; discrete channels in low grey
+    rows that can be dragged among the analog ones.
+  - **Merging** keeps the record's own samples and moments and stores the channels' own values.
+  - **Reading**: the offset of channels in kV, kA, mV; a question before a very large record.
+  - The Windows program starts without the Visual C++ runtime installed.
+- v0.10.1, 2026-12-28: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.10.1).
 - v0.10.0, 2026-12-23: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.10.0).
 - v0.9.0, 2026-12-18: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.9.0).
-- v0.8.0, 2026-12-14: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.8.0).
 
 ## Where the program stands
 
@@ -34,41 +36,29 @@ Last rewritten: 2026-12-29 (milestone 0.11.0 open).
 
 ## In flight
 
-- **0.11.0** ([ledger](milestones/0.11.0.md)): the four diagram windows in one new style without context menus
-  (#530–#532, #482), display limits of channels (#533), an added time axis (#357), Ctrl+A and Ctrl+Shift+A (#534), and
-  the bugs left after 0.10.1 (#472, #481, #509, #521, #522, #526, #527), #537 (Save after a merge loses the
-  merged channels), #540 (texts in settings files gain a CR with
-  every save) #547 and #551 (copied channels lose the
-  times past 35 minutes or a million samples); a question before a very large record is opened (#553).
+Nothing. 0.12 is agreed with the maintainer (2026-12-31) and starts with their word.
 
 ## Next topics
 
 In the maintainer's order: bugs, then improvements of existing functions, then new features.
 
-- **Bugs:** all known ones are in 0.11.0.
-- **Improvements of existing functions:**
-  - the whole of a very long record in view is still slow to draw (#525);
-  - left over from the code order: `popmenu` (#501), the quick-analysis fields (#516), two source checks (#502), gaps of the
-    publish guard (#503);
-  - apply the analog channels' skew (#467);
-  - show the 2013 time quality and the leap-second indicator (#468);
-  - soft 1-point chrome lines off Windows at a fractional scale (#474);
-  - undo keeps a full copy of the record's samples for every step (#480, needs a design and the maintainer);
-  - the rectangle zoom, the reset size and the level line (#358, needs the maintainer);
-  - Ctrl+A, Delete and copy / paste in the transformation-ratio cells (#286);
-  - anti-aliased waveforms that keep every sample exact (#89).
-- **New features:**
-  - the functions behind the disabled ribbon buttons:
-    - the DFT window (#349);
-    - the visible range (#350);
-    - binding the horizontal visors (#351);
-    - the text mark (#352);
-    - the interval and time marks (#353);
-    - synchronisation (#355);
-    - the relay-protection analysis window (#356);
-  - the File menu (#359);
-  - ribbon keytips (#360);
-  - the finder's shell namespace and icons on Windows (#39);
+- **0.12, bugs and inaccuracies** (all that are left, but for merging, printing and the copied picture):
+  - files: #573, #595, #541, #594, #609, #602, #617, #634, #549, #550, #563; the channels' skew (#467), the time quality (#468);
+  - channels and lanes: #601, #603, #580, #607, #556, #546, #636, #620, #638, #640; missing samples as a gap (#587);
+  - windows and diagrams: #566, #622, #619, #615, #635, #474; progress of a long opening and saving (#621, #596).
+- **0.12, functions**:
+  - the channels' window with sections, a button that orders the lanes by it;
+  - marks: interval, time with the level line, text (#352, #353); visors that snap to a discrete channel's edges and to peaks (#351);
+  - harmonics of a channel (#349), the display limits from the ribbon (#350), a new channel menu, renaming by a double click (#633);
+  - a round step of the time scale, an own value of the channel area's scale;
+  - the ribbon made small into the title bar, the records' tabs in a new look.
+- **0.13, merging and synchronisation**: #355, #554, #583, #588, #592, #597, #604, #608, #610, #637.
+- **0.13, printing**: a complete rework (#538), and the copied view as a vector picture (with #581).
+- **Later:**
+  - speed and memory: formulas (#562), a very long record in view (#525), undo (#480, needs a design);
+  - the code: `popmenu` (#501), the quick-analysis fields (#516), two source checks (#502), the publish guard (#503);
+  - the transformation-ratio cells (#286), anti-aliased waveforms (#89), keyboard in the trees (#544);
+  - the relay-protection analysis window (#356), the File menu (#359), ribbon keytips (#360), the finder's shell namespace (#39);
   - **an own characteristic library system with an editor** (#447);
   - **what #156 left: other panes outside, Linux / macOS, menus past the window** (#439).
 - Open questions for the maintainer: delete the branch `m/0.9.0/spike`; the repository description (an admin action);
