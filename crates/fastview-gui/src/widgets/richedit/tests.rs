@@ -1,7 +1,7 @@
 //! The field driven by real events in a headless context.
 
 use super::lines::{FIELD_GAP, FIELD_PAD};
-use super::model::tests::{Dice, BOLD, PLAIN};
+use super::model::tests::{within_a_letter, Dice, BOLD, PLAIN};
 use super::model::Fmt;
 use super::*;
 use crate::testkit::{event, next_input};
@@ -23,6 +23,9 @@ struct Rig {
     copied: String,
     ime: Option<egui::output::IMEOutput>,
     changed: bool,
+    /// What the button does, and whether it is drawn before the field.
+    button: Option<fn(&mut Editor<u8>)>,
+    button_first: bool,
 }
 
 fn id() -> egui::Id {
@@ -50,7 +53,7 @@ impl Rig {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         ctx.set_pixels_per_point(ppp);
-        let mut r = Rig { ctx, ed: Editor::new(text, PLAIN), values: [Some("49 мс"), Some("2.83 А"), None], r: Rect::from_min_size(pos2(20.0, 20.0), size), time: 0.0, held: Modifiers::NONE, shapes: vec![], copied: String::new(), ime: None, changed: false };
+        let mut r = Rig { ctx, ed: Editor::new(text, PLAIN), values: [Some("49 мс"), Some("2.83 А"), None], r: Rect::from_min_size(pos2(20.0, 20.0), size), time: 0.0, held: Modifiers::NONE, shapes: vec![], copied: String::new(), ime: None, changed: false, button: None, button_first: false };
         r.ed.focus();
         r.idle(2);
         assert!(r.focused());
@@ -61,11 +64,22 @@ impl Rig {
         let mut raw = next_input(&self.ctx, vec2(900.0, 500.0), events);
         self.time += 0.02;
         (raw.time, raw.modifiers) = (Some(self.time), self.held);
-        let (ed, values, r, changed) = (&mut self.ed, self.values, self.r, &mut self.changed);
+        let (ed, values, r, changed, does, first) = (&mut self.ed, self.values, self.r, &mut self.changed, self.button, self.button_first);
+        let button = |ui: &egui::Ui, ed: &mut Editor<u8>| {
+            let b = ui.interact(Rect::from_min_size(pos2(20.0, 400.0), vec2(40.0, 20.0)), egui::Id::new("button"), Sense::click());
+            if let Some(does) = does.filter(|_| b.clicked()) {
+                does(ed);
+            }
+        };
         let out = self.ctx.run(raw, |ctx| {
             egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
+                if first {
+                    button(ui, ed);
+                }
                 *changed = show(ui, id(), r, ed, &|&f| values[f as usize].map(str::to_owned)).changed();
-                ui.interact(Rect::from_min_size(pos2(20.0, 400.0), vec2(40.0, 20.0)), egui::Id::new("button"), Sense::click());
+                if !first {
+                    button(ui, ed);
+                }
             });
         });
         self.shapes = out.shapes;
@@ -591,6 +605,126 @@ fn a_long_text_scrolls_to_its_caret() {
     assert!(!bar(&r) && r.ed.scroll == 0);
 }
 
+/// A press held still selects nothing, at whatever height and however the text is scrolled, in the margins and on a row
+/// seen in part too; nor does a hand that trembles in a margin.
+#[test]
+fn a_press_held_still_selects_nothing() {
+    let mut r = Rig::new("1\n2\n3\n4\n5\n6\n7\n8");
+    for scroll in (0..=128).step_by(7) {
+        for y in (1..78).step_by(4) {
+            r.release(pos2(5.0, 300.0));
+            r.ed.go(0.into(), false);
+            r.idle(1);
+            r.ed.scroll = scroll;
+            r.time += 2.0;
+            let p = pos2(r.r.left() + 20.0, r.r.top() + y as f32);
+            r.press(p, Modifiers::NONE);
+            let at = r.at();
+            r.idle(4);
+            assert_eq!((r.ed.selection(), r.at()), (at..at, at), "scrolled by {scroll}, pressed at {y}");
+            for d in [vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0)] {
+                r.run(vec![Event::PointerMoved(p + d)]);
+                r.idle(4);
+                // Between two rows a pixel is a row; in the margins there is no other one.
+                let off = r.lines().row_of(r.ed.caret).abs_diff(at / 2);
+                assert!(off == 0 || (off == 1 && (8..70).contains(&y)), "scrolled by {scroll}, pressed at {y}, moved by {d:?}: {off} rows off");
+            }
+            // Away from the field it selects, and goes on by itself.
+            if y == 41 {
+                r.run(vec![Event::PointerMoved(pos2(p.x, r.r.bottom() + 40.0))]);
+                r.idle(8);
+                assert_eq!(r.ed.selection(), at..15, "scrolled by {scroll}");
+            }
+        }
+    }
+}
+
+/// A button pressed by the keyboard: the key is the button's, not a letter of the field that gets the keyboard from it.
+#[test]
+fn the_key_that_presses_a_button_is_not_typed() {
+    let space = || vec![event::key(Key::Space), Event::Text(" ".into())];
+    let enter = || vec![event::key(Key::Enter)];
+    for first in [true, false] {
+        for press in [space, enter] {
+            for (does, text) in [((|e| e.insert_field(1)) as fn(&mut Editor<u8>), "струм [1] фазі!"), (|e| e.format(|f| f.bold = true), "струм ! фазі")] {
+                let mut r = Rig::new("струм у фазі");
+                (r.button, r.button_first) = (Some(does), first);
+                r.ed.select(6..7);
+                r.ctx.memory_mut(|m| m.request_focus(egui::Id::new("button")));
+                r.idle(2);
+                r.run(press());
+                r.idle(2);
+                assert!(r.focused());
+                if text.contains('[') {
+                    assert_eq!(r.text(), "струм [1] фазі", "the button first: {first}");
+                    r.key(Key::End, CTRL);
+                } else {
+                    assert_eq!((r.text().as_str(), r.ed.selection()), ("струм у фазі", 6..7), "the button first: {first}");
+                }
+                r.typed("!");
+                assert_eq!(r.text(), text);
+            }
+        }
+    }
+    // A field that has the keyboard already loses no letter by being given it.
+    let mut r = Rig::new("а");
+    r.ed.focus();
+    r.typed("б");
+    assert_eq!(r.text(), "аб");
+}
+
+/// A letter of several characters is one for the mouse, the arrows, Delete and the rows at every width.
+#[test]
+fn the_caret_is_never_within_a_letter() {
+    let text = "и\u{306}і\u{308}[0]\u{306}x 👩\u{200D}🔧\u{FE0F}й -\u{301}а";
+    let mut r = Rig::new(text);
+    let len = r.ed.text().len();
+    let stops: Vec<usize> = (0..=len).filter(|&i| !within_a_letter(r.ed.text(), i)).collect();
+    assert_eq!(stops, [0, 2, 4, 5, 6, 7, 8, 12, 13, 14, 16, 17]);
+    r.key(Key::Home, CTRL);
+    let mut seen = vec![0];
+    for _ in 1..stops.len() {
+        r.keys(&[Key::ArrowRight]);
+        seen.push(r.at());
+    }
+    assert_eq!(seen, stops);
+    for &at in stops.iter().rev().skip(1) {
+        r.keys(&[Key::ArrowLeft]);
+        assert_eq!(r.at(), at);
+    }
+    let (top, across) = (r.r.top() + 15.0, r.view().x_range());
+    let mut clicked = std::collections::BTreeSet::new();
+    for x in across.min as i32..across.min as i32 + 200 {
+        r.click(pos2(x as f32, top), 1);
+        clicked.insert(r.at());
+    }
+    // (The mark behind the field has no width: its two places are one point.)
+    clicked.insert(5);
+    assert_eq!(clicked.into_iter().collect::<Vec<_>>(), stops);
+    for w in 1..200 {
+        let l = r.lines_in(w as f32);
+        assert!(l.rows.iter().all(|x| stops.contains(&x.units.start) && stops.contains(&x.units.end)), "{w}: {:?}", l.rows.iter().map(|x| x.units.clone()).collect::<Vec<_>>());
+    }
+    // Delete takes the letter, Backspace its mark first.
+    r.key(Key::Home, CTRL);
+    r.keys(&[Key::Delete]);
+    assert_eq!(r.text(), text.strip_prefix("и\u{306}").unwrap());
+    r.keys(&[Key::ArrowRight, Key::Backspace]);
+    assert_eq!((r.text().chars().next(), r.text().chars().nth(1), r.at()), (Some('і'), Some('['), 1));
+}
+
+/// A key after an input method's letter in the same frame is the field's.
+#[test]
+fn a_key_after_a_composition_in_one_frame_counts() {
+    use egui::ImeEvent::{Commit, Disabled, Preedit};
+    let mut r = Rig::new("а");
+    r.run(vec![Event::Ime(Preedit("´".into()))]);
+    r.run(vec![Event::Ime(Commit("é".into())), event::key(Key::Enter)]);
+    assert_eq!(r.text(), "аé\n");
+    r.run(vec![Event::Ime(Preedit("´".into())), event::key(Key::Backspace), Event::Ime(Disabled), event::key(Key::Backspace)]);
+    assert_eq!(r.text(), "аé", "the one before the end is not, the one after it is");
+}
+
 /// Without the keyboard it takes none; a button beside it leaves the selection, and what the button does to the text
 /// brings the keyboard back.
 #[test]
@@ -670,7 +804,7 @@ fn random_events_keep_the_field_sound() {
                     let m = [Modifiers::NONE, SHIFT, CTRL, Modifiers { shift: true, ..CTRL }][d.to(4)];
                     r.key(keys[d.to(keys.len())], m);
                 }
-                4 => r.typed(["ї", " ", "слово", "1"][d.to(4)]),
+                4 => r.typed(["ї", " ", "слово", "1", "и\u{306}", "\u{200D}"][d.to(6)]),
                 5 => {
                     let at = r.r.min + vec2(d.to(300) as f32, d.to(90) as f32);
                     r.press(at, [Modifiers::NONE, SHIFT][d.to(2)]);
@@ -688,6 +822,7 @@ fn random_events_keep_the_field_sound() {
             if r.focused() && r.held == Modifiers::NONE {
                 let s = r.ed.selection();
                 assert!(s.end <= r.ed.text().len() && (r.at() == s.start || r.at() == s.end), "step {step}");
+                assert!(!within_a_letter(r.ed.text(), s.start) && !within_a_letter(r.ed.text(), s.end), "step {step}");
             }
         }
         while r.ed.undo() {}

@@ -51,6 +51,13 @@ impl<F> Piece<F> {
     }
 }
 
+/// Whether `c` is one letter with the character `before` it: a combining mark («й», «ї» written as two), a variation
+/// selector, a joiner and what it joins. The caret does not stand between them, nor does a row break there.
+pub(super) fn joins(before: char, c: char) -> bool {
+    const JOINER: char = '\u{200D}';
+    before != '\n' && c != '\n' && (before == JOINER || matches!(c, JOINER | '\u{300}'..='\u{36F}' | '\u{FE00}'..='\u{FE0F}'))
+}
+
 /// A text: its pieces, none of them empty, and no two neighbours that one piece could be.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Rich<F> {
@@ -209,11 +216,22 @@ pub(super) mod tests {
                     if self.to(3) == 0 {
                         Piece::Live(self.to(3) as u8, fmt)
                     } else {
-                        Piece::Text(["", "К", "лінія ї", "a b", "\n"][self.to(5)].into(), fmt)
+                        Piece::Text(["", "К", "лінія ї", "a b", "\n", "и\u{306}", "\u{308}а", "👩\u{200D}", "🔧\u{FE0F}"][self.to(9)].into(), fmt)
                     }
                 })
                 .collect()
         }
+    }
+
+    /// Whether the place `at` of a text lies within a letter: before a combining mark, a joiner or a variation selector
+    /// that follows a character, or behind a joiner.
+    pub fn within_a_letter<F>(r: &Rich<F>, at: usize) -> bool {
+        let char_at = |k: usize| match r.units().nth(k) {
+            Some((Unit::Char(c), _)) if c != '\n' => Some(c),
+            _ => None,
+        };
+        let (Some(a), Some(b)) = (at.checked_sub(1).and_then(char_at), char_at(at)) else { return false };
+        a == '\u{200D}' || b == '\u{200D}' || ('\u{300}'..='\u{36F}').contains(&b) || ('\u{FE00}'..='\u{FE0F}').contains(&b)
     }
 
     /// A unit that owns its field.

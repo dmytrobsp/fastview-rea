@@ -1,7 +1,7 @@
 //! The text in lines: where every unit stands at a width, and which place a point is.
 
 use super::edit::Caret;
-use super::model::Fmt;
+use super::model::{joins, Fmt};
 use crate::dpi::{font, s};
 use crate::widgets::text::cut_in;
 use eframe::egui::{self, pos2, vec2, Color32, FontFamily, FontId, Galley, Pos2, Rect, Vec2};
@@ -140,18 +140,25 @@ impl Lines {
         }
     }
 
+    /// Whether the place before unit `i` lies within a letter of several characters.
+    fn within(&self, i: usize) -> bool {
+        matches!((i.checked_sub(1).and_then(|k| self.items.get(k)), self.items.get(i)), (Some(Item::Char(a, _)), Some(Item::Char(b, _))) if joins(*a, *b))
+    }
+
     /// The parts of `line` that fit in `width`, `xs` being its units' places in one row. Spaces at a row's end hang over.
     fn broken(&self, line: &Range<usize>, xs: &[f32], width: f32) -> Vec<Range<usize>> {
         let x = |i: usize| xs[i - line.start];
         let (mut parts, mut start, mut good, mut i) = (Vec::new(), line.start, None, line.start);
         while i < line.end {
-            if x(i + 1) - x(start) > width && i > start && !self.items[i].space() {
-                let cut = good.take().unwrap_or(i);
+            // The start of the letter unit `i` is of.
+            let letter = (start..=i).rev().find(|&k| !self.within(k)).unwrap_or(start);
+            if x(i + 1) - x(start) > width && letter > start && !self.items[letter].space() {
+                let cut = good.take().unwrap_or(letter);
                 parts.push(start..cut);
                 (start, i) = (cut, cut);
                 continue;
             }
-            if i + 1 < line.end && breaks(&self.items[i], &self.items[i + 1]) {
+            if i + 1 < line.end && !self.within(i + 1) && breaks(&self.items[i], &self.items[i + 1]) {
                 good = Some(i + 1);
             }
             i += 1;
@@ -240,11 +247,16 @@ impl Lines {
         self.rows.iter().position(|r| y < r.bottom).unwrap_or(self.rows.len() - 1)
     }
 
-    /// The caret's place nearest to `p`; beside a field, never in it.
+    /// The caret's place nearest to `p`; beside a field or a letter, never in it.
     pub fn place(&self, p: Pos2) -> Caret {
         let r = &self.rows[self.row_at(p.y)];
-        let k = (1..r.xs.len()).take_while(|&k| p.x >= (r.xs[k - 1] + r.xs[k]) / 2.0).count();
-        let at = r.units.start + k;
+        let (mut at, x) = (r.units.start, |i: usize| r.xs[i - r.units.start]);
+        for next in (at + 1..=r.units.end).filter(|&i| i == r.units.end || !self.within(i)) {
+            if p.x < (x(at) + x(next)) / 2.0 {
+                break;
+            }
+            at = next;
+        }
         Caret { at, row_end: at == r.units.end }
     }
 

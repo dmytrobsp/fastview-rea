@@ -18,6 +18,9 @@
 //! let pressed = ed.common(|f| f.bold) == Some(true);          // the bar; `None`: the part has both
 //! ```
 //!
+//! `r.changed()` tells of a change made by the input inside [`show`] only, not of what the owner does to the [`Editor`]
+//! itself. The field is to be about 86 high at 100 %, so that three rows are seen; a longer text scrolls.
+//!
 //! Enter is a new line while the field has the keyboard: the window leaves it alone then. Ctrl+Enter is not taken.
 //!
 //! [`model`] is the text, [`edit`] what is done to it, [`lines`] where it stands; the input and the painting are here.
@@ -77,7 +80,9 @@ pub(crate) fn show<F: Clone + PartialEq + Send + Sync + 'static>(ui: &mut egui::
     // The space bar is a letter here, not a press.
     resp.fake_primary_click = false;
     tab_stop(ui, id, StopKind::Edit);
-    if std::mem::take(&mut ed.wants_focus) {
+    // The keys of the frame in which the owner gives it the keyboard are not its own: a button's Space or Enter.
+    let given = std::mem::take(&mut ed.wants_focus) && !ctx.memory(|m| m.has_focus(id));
+    if given {
         ctx.memory_mut(|m| m.request_focus(id));
     }
 
@@ -98,8 +103,12 @@ pub(crate) fn show<F: Clone + PartialEq + Send + Sync + 'static>(ui: &mut egui::
         let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
         ctx.memory_mut(|m| m.set_focus_lock_filter(id, filter));
         let mut composing = !ed.preedit.is_empty();
-        for e in ui.input(|i| i.filtered_events(&filter)) {
-            composing |= matches!(&e, Event::Ime(egui::ImeEvent::Preedit(t)) if !t.is_empty());
+        for e in if given { Vec::new() } else { ui.input(|i| i.filtered_events(&filter)) } {
+            match &e {
+                Event::Ime(egui::ImeEvent::Preedit(t)) if !t.is_empty() => composing = true,
+                Event::Ime(egui::ImeEvent::Commit(_) | egui::ImeEvent::Disabled) => composing = false,
+                _ => {}
+            }
             // The keys an input method works with come here too.
             if composing && matches!(e, Event::Key { .. }) {
                 continue;
@@ -169,11 +178,19 @@ fn pointer<F: Clone + PartialEq>(ui: &egui::Ui, resp: &egui::Response, view: Rec
         ctx.output_mut(|o| o.mutable_text_under_cursor = true);
     }
     let primary = egui::PointerButton::Primary;
-    let on_text = |p: Pos2| (p - origin(ui, view, ed.scroll)).to_pos2();
+    // A point over or under the rows in view, but in the field, is at the nearest of them: only from outside does a drag
+    // go on to the rows out of view.
+    let (top, bottom) = (ed.scroll as f32, ed.scroll as f32 + view.height().floor() - 1.0);
+    let on_text = |p: Pos2| {
+        let t = (p - origin(ui, view, ed.scroll)).to_pos2();
+        if resp.rect.y_range().contains(p.y) { pos2(t.x, t.y.clamp(top, bottom.max(top))) } else { t }
+    };
     let pressed = ui.input(|i| i.pointer.button_pressed(primary)) && (resp.is_pointer_button_down_on() || resp.clicked());
-    let at = if pressed { ui.input(super::input::press_pos) } else { ui.input(|i| i.pointer.interact_pos()) }.map(on_text);
-    let Some(at) = at else { return };
+    let pointer = if pressed { ui.input(super::input::press_pos) } else { ui.input(|i| i.pointer.interact_pos()) };
+    let Some(pointer) = pointer else { return };
+    let at = on_text(pointer);
     if pressed {
+        ed.pressed_at = Some(pointer.into());
         ctx.memory_mut(|m| m.request_focus(resp.id));
     }
     // What is being composed stands in the text only for the eye: no place in it can be taken.
@@ -182,13 +199,15 @@ fn pointer<F: Clone + PartialEq>(ui: &egui::Ui, resp: &egui::Response, view: Rec
     }
     if pressed {
         ed.go(lines.place(at), ui.input(|i| i.modifiers.shift));
-    } else if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.button_down(primary)) {
+    } else if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.button_down(primary)) && ed.pressed_at != Some(pointer.into()) {
+        // A press held still is no drag: the text may have moved under it.
+        ed.pressed_at = None;
         let to = lines.place(at);
         if to != ed.caret {
             ed.go(to, true);
         }
         // Held beyond the edge, the text goes on by itself.
-        if at.y < ed.scroll as f32 || at.y > ed.scroll as f32 + view.height() {
+        if at.y < top || at.y > bottom {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
     }
@@ -264,8 +283,8 @@ fn key_press<F: Clone + PartialEq>(ed: &mut Editor<F>, lines: &Lines, view: f32,
     // With Alt it is AltGr, which types a letter.
     let command = m.command && !m.alt;
     let (caret, sel, len) = (ed.caret, ed.selection(), ed.text().len());
-    let left = |ed: &Editor<F>| if edge { lines.row_edge(caret, false) } else if word { ed.word_left().into() } else { caret.at.saturating_sub(1).into() };
-    let right = |ed: &Editor<F>| if edge { lines.row_edge(caret, true) } else if word { ed.word_right().into() } else { Caret { at: (caret.at + 1).min(len), row_end: false } };
+    let left = |ed: &Editor<F>| if edge { lines.row_edge(caret, false) } else if word { ed.word_left().into() } else { ed.previous().into() };
+    let right = |ed: &Editor<F>| if edge { lines.row_edge(caret, true) } else if word { ed.word_right().into() } else { ed.next().into() };
     let goal = ed.goal.unwrap_or_else(|| lines.x(caret));
     let up_down = |ed: &mut Editor<F>, by: isize| {
         ed.go(lines.vertical(caret, by, goal), m.shift);
@@ -294,7 +313,8 @@ fn key_press<F: Clone + PartialEq>(ed: &mut Editor<F>, lines: &Lines, view: f32,
         Key::Y if command => return ed.redo(),
         Key::Z if command => return ed.redo(),
         Key::Backspace => {
-            ed.erase(left(ed).at);
+            // Without Ctrl a character, not a letter: the mark goes before what it stands on.
+            ed.erase(if word || edge { left(ed).at } else { caret.at.saturating_sub(1) });
             return true;
         }
         Key::Delete => {

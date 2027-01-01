@@ -1,6 +1,6 @@
 //! What the field keeps between two frames: the text, the caret, the selection, the steps to undo. No egui here.
 
-use super::model::{Fmt, Rich, Unit};
+use super::model::{joins, Fmt, Rich, Unit};
 use std::ops::Range;
 
 /// The steps kept for Ctrl+Z.
@@ -61,6 +61,22 @@ pub(crate) struct Editor<F> {
     pub(super) moved: bool,
     /// When that was: the caret starts to blink anew.
     pub(super) since: f64,
+    /// Where the pointer went down in the field, until it moves.
+    pub(super) pressed_at: Option<(f32, f32)>,
+}
+
+/// Whether the place before unit `i` lies within a letter of several characters.
+fn within<F>(units: &[(Unit<F>, Fmt)], i: usize) -> bool {
+    matches!((i.checked_sub(1).and_then(|k| units.get(k)), units.get(i)), (Some((Unit::Char(a), _)), Some((Unit::Char(b), _))) if joins(*a, *b))
+}
+
+/// The first place from `at` on that is not within a letter, or the last one before it (`back`).
+fn beside<F>(text: &Rich<F>, mut at: usize, back: bool) -> usize {
+    let units: Vec<_> = text.units().collect();
+    while within(&units, at) {
+        at = if back { at - 1 } else { at + 1 };
+    }
+    at
 }
 
 /// How units go together for Ctrl + arrows and a double click.
@@ -74,19 +90,26 @@ enum Class {
 }
 
 fn class<F>(units: &[(Unit<F>, Fmt)], i: usize) -> Class {
+    // A letter of several characters goes by its first one.
+    let first = |mut k: usize| {
+        while within(units, k) {
+            k -= 1;
+        }
+        k
+    };
+    let i = first(i);
     let char_at = |k: usize| match units.get(k) {
         Some((Unit::Char(c), _)) => *c,
         _ => ' ',
     };
     // A sign between two letters, or two digits, belongs to them.
-    let between = |is: fn(char) -> bool| i > 0 && is(char_at(i - 1)) && is(char_at(i + 1));
+    let between = |is: fn(char) -> bool| i > 0 && is(char_at(first(i - 1))) && is(char_at(i + 1));
     match units[i].0 {
         Unit::Live(_) | Unit::Char('\n') => Class::One,
         Unit::Char(c) if c.is_whitespace() => Class::Space,
         Unit::Char('\'' | '’' | 'ʼ') if between(char::is_alphabetic) => Class::Word,
         Unit::Char('.' | ',') if between(|c| c.is_ascii_digit()) => Class::Word,
-        // A combining accent is no letter by itself.
-        Unit::Char(c) if c.is_alphanumeric() || c == '_' || ('\u{300}'..='\u{36F}').contains(&c) => Class::Word,
+        Unit::Char(c) if c.is_alphanumeric() || c == '_' => Class::Word,
         Unit::Char(_) => Class::Mark,
     }
 }
@@ -106,7 +129,7 @@ impl<F: Clone + PartialEq> Editor<F> {
     /// `text` to be edited, the caret at its end; `fmt` is the format of what is typed while there is no text.
     pub fn new(text: Rich<F>, fmt: Fmt) -> Self {
         let end = text.len();
-        Editor { text, base: fmt, caret: end.into(), anchor: end, undo: Vec::new(), redo: Vec::new(), last: None, preedit: String::new(), goal: None, scroll: 0, wants_focus: false, moved: true, since: 0.0 }
+        Editor { text, base: fmt, caret: end.into(), anchor: end, undo: Vec::new(), redo: Vec::new(), last: None, preedit: String::new(), goal: None, scroll: 0, wants_focus: false, moved: true, since: 0.0, pressed_at: None }
     }
 
     pub fn text(&self) -> &Rich<F> {
@@ -218,6 +241,7 @@ impl<F: Clone + PartialEq> Editor<F> {
         let end = old.start + new.len();
         self.text.remove(old.clone());
         self.text.insert(old.start, new);
+        let end = beside(&self.text, end, false);
         (self.caret, self.anchor, self.goal) = (end.into(), end, None);
         self.preedit.clear();
     }
@@ -244,19 +268,29 @@ impl<F: Clone + PartialEq> Editor<F> {
         self.replace(old, Rich::default(), Kind::Erased);
     }
 
-    /// The caret goes to `to`; `select`: the selection's other end stays.
+    /// The caret goes to `to`, or behind the letter `to` lies within; `select`: the selection's other end stays.
     pub(super) fn go(&mut self, to: Caret, select: bool) {
-        self.caret = to;
+        self.caret = Caret { at: beside(&self.text, to.at, false), ..to };
         if !select {
-            self.anchor = to.at;
+            self.anchor = self.caret.at;
         }
         (self.last, self.goal, self.moved) = (None, None, true);
     }
 
     /// Selects `r`, the caret at its end.
     pub(super) fn select(&mut self, r: Range<usize>) {
-        self.go(r.start.into(), false);
+        self.go(beside(&self.text, r.start, true).into(), false);
         self.go(Caret { at: r.end, row_end: true }, true);
+    }
+
+    /// The place behind the letter, or the field, at the caret.
+    pub(super) fn next(&self) -> usize {
+        beside(&self.text, (self.caret.at + 1).min(self.text.len()), false)
+    }
+
+    /// The place before the letter, or the field, the caret stands behind.
+    pub(super) fn previous(&self) -> usize {
+        beside(&self.text, self.caret.at.saturating_sub(1), true)
     }
 
     /// The start of the next word, or the line's end.
@@ -318,7 +352,7 @@ impl<F: Clone + PartialEq> Editor<F> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::model::tests::{Dice, BOLD, PLAIN};
+    use super::super::model::tests::{within_a_letter, Dice, BOLD, PLAIN};
     use super::super::model::Piece;
     use super::*;
 
@@ -450,7 +484,7 @@ mod tests {
             for _ in 0..40 {
                 let len = e.text().len();
                 match d.to(8) {
-                    0 | 1 => e.typed(["а", " ", "\n", "слово"][d.to(4)]),
+                    0 | 1 => e.typed(["а", " ", "\n", "слово", "\u{306}", "\u{200D}", "і\u{308}"][d.to(7)]),
                     2 => e.insert_field(d.to(3) as u8),
                     3 => e.erase(e.caret.at.saturating_sub(1)),
                     4 => e.erase((e.caret.at + 1).min(len)),
@@ -460,6 +494,7 @@ mod tests {
                 }
                 let s = e.selection();
                 assert!(s.end <= e.text().len());
+                assert!(!within_a_letter(e.text(), s.start) && !within_a_letter(e.text(), s.end), "{s:?} in {:?}", plain(&e));
             }
             let end = e.text().clone();
             while e.undo() {}
@@ -467,6 +502,23 @@ mod tests {
             while e.redo() {}
             assert_eq!(e.text(), &end);
         }
+    }
+
+    /// «й» and «ї» written as a letter and a mark, and a picture joined of two: one letter each for the caret, a word
+    /// and Delete; Backspace takes the mark first.
+    #[test]
+    fn a_letter_of_several_characters_is_one() {
+        let mut e = of("мии\u{306} і\u{308}'я 👩\u{200D}🔧\u{FE0F}!");
+        // мий |ї'я |👩‍🔧!
+        assert_eq!(stops(&mut e), (vec![5, 10, 15], vec![0, 5, 10]));
+        assert_eq!((e.word_of(3), e.word_of(6), e.word_of(11), e.word_of(13)), (0..4, 5..9, 10..15, 10..15));
+        e.select(3..6);
+        assert_eq!(e.selection(), 2..7, "no end of a selection within a letter");
+        // A mark that comes to stand behind a letter when a field between them goes: the caret goes behind it.
+        let mut e = with_field("и", "\u{306}а");
+        e.go(2.into(), false);
+        e.erase(1);
+        assert_eq!((plain(&e).as_str(), e.caret.at, e.selection()), ("и\u{306}а", 2, 2..2));
     }
 
     /// What an input method composes is shown in the selection's place and is no change of the text.
