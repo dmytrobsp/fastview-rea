@@ -193,7 +193,7 @@ impl Doc {
         v
     }
 
-    /// After a formula evaluation: every group with a member
+    /// After a formula evaluation, and once channels have gone: every group with a member
     /// name that no longer resolves (exact, else ignoring case)
     /// is dissolved whole.
     pub fn prune_groups(&mut self) {
@@ -522,14 +522,24 @@ impl Doc {
             return false;
         }
         let members = self.with_groups(&self.selected_visible_kind0());
-        // The old groups are dissolved first.
-        self.dissolve_groups(&members);
-        self.make_group(&members);
+        let whole = self.group_of(members[0]).filter(|&g| members.iter().all(|&k| self.group_of(k) == Some(g)));
+        // The old groups are dissolved first. (The channels of one combined lane are that lane already.)
+        if whole.is_none() {
+            self.dissolve_groups(&members);
+            self.make_group(&members);
+        }
         for &k in &members {
             self.set_window_of(k, None);
         }
         self.set_mode_selected(ValueMode::Instant);
         true
+    }
+
+    /// [`Doc::combine_selected`] as one step of the history, with all it changes (#556).
+    pub(crate) fn combine_step(&mut self) -> bool {
+        let mut done = true;
+        self.lane_step(|d| done = d.combine_selected());
+        done
     }
 
     /// The channels `members`, in no group, become one.
@@ -541,6 +551,30 @@ impl Doc {
         }
         let names = members.iter().map(|&k| self.member_name(k)).collect();
         self.group_names.insert(g, names);
+    }
+
+    /// The combined lanes once an undo or a redo has put channels into them: each has two channels or more and the names of
+    /// them all; `broken` are none any more.
+    pub(crate) fn settle_groups(&mut self, broken: &BTreeSet<u32>) {
+        let mut of: std::collections::BTreeMap<u32, Vec<ChanKey>> = Default::default();
+        for k in self.kind0_keys().collect::<Vec<_>>() {
+            if let Some(g) = self.group_of(k) {
+                of.entry(g).or_default().push(k);
+            }
+        }
+        self.group_names.retain(|g, _| of.contains_key(g));
+        for (g, members) in of {
+            if members.len() < 2 || broken.contains(&g) {
+                self.group_names.remove(&g);
+                members.into_iter().for_each(|k| self.set_group(k, None));
+                continue;
+            }
+            // (A name more is a formula deleted since the last evaluation, by which the next one tells.)
+            let names: Vec<Vec<u8>> = members.iter().map(|&k| self.member_name(k)).collect();
+            if !self.group_names.get(&g).is_some_and(|had| names.iter().all(|n| had.contains(n))) {
+                self.group_names.insert(g, names);
+            }
+        }
     }
 
     /// The enable rule of «Роз’єднати канали»: some selected visible channel is in a group.

@@ -295,15 +295,21 @@ fn a_formula_lanes_range_follows_every_change_of_its_series() {
     step(&mut app, "the DC back", |a| a.dispatch(Command::ToggleFlag(ChanFlag::RemoveDc)));
     step(&mut app, "RMS", |a| a.dispatch(Command::SetValueMode(ValueMode::Rms)));
     step(&mut app, "the first harmonic", |a| a.dispatch(Command::SetValueMode(ValueMode::FirstHarmonic)));
-    // Undo and redo: a formula and a mode that a step of the history takes back.
-    app.snapshot_undo();
     step(&mut app, "the mode and a formula changed", |a| {
         a.dispatch(Command::SetValueMode(ValueMode::Instant));
         calculate(a, &[("X", "Ua*5+50"), ("Y", "Ib*2+4")]);
     });
-    step(&mut app, "undo", |a| a.dispatch(Command::Undo));
-    step(&mut app, "redo", |a| a.dispatch(Command::Redo));
-    step(&mut app, "undo again", |a| a.dispatch(Command::Undo));
+    step(&mut app, "both as before", |a| {
+        a.dispatch(Command::SetValueMode(ValueMode::FirstHarmonic));
+        calculate(a, &[("X", "Ua*3+50"), ("Y", "Ia+4")]);
+    });
+    // Undo and redo of a step of the record, the mode changed after it.
+    assert_eq!(app.apply_file_rate(0, "1250"), Ok(()));
+    step(&mut app, "RMS after the rate", |a| a.dispatch(Command::SetValueMode(ValueMode::Rms)));
+    step(&mut app, "the rate undone", |a| a.dispatch(Command::Undo));
+    step(&mut app, "the rate redone", |a| a.dispatch(Command::Redo));
+    step(&mut app, "the rate undone again", |a| a.dispatch(Command::Undo));
+    step(&mut app, "the first harmonic again", |a| a.dispatch(Command::SetValueMode(ValueMode::FirstHarmonic)));
     // What the formula reads: a channel's flags, its ratio, primary values.
     select(&mut app, &[ChanKey::Analog(0)]);
     step(&mut app, "the source channel inverted", |a| a.dispatch(Command::ToggleFlag(ChanFlag::Invert)));
@@ -463,6 +469,60 @@ fn a_formula_lanes_range_follows_the_settings_file() {
         let _ = std::fs::remove_file(dir.join(f));
     }
     let _ = std::fs::remove_dir(&dir);
+}
+
+/// #665: the ranges of a record being opened are worked out on the loader's thread: the window's thread scans no series for
+/// the record's first picture and the frames after it. They are the scans' to the bit, in every display mode, for a formula
+/// lane and a combined lane too; a channel that is not shown is not scanned.
+#[test]
+fn an_opened_record_comes_with_its_ranges() {
+    use fvb_core::settree::utf16le_crlf;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("rec.cfg");
+    std::fs::write(&cfg, crate::app::DEMO_CFG_EN).unwrap();
+    std::fs::write(dir.path().join("rec.dat"), crate::app::DEMO_DAT_EN).unwrap();
+    // The settings of the record as the program saves them: a channel a mode, one with limits, one not shown, two combined.
+    let mut app = App::new();
+    open(&mut app, &cfg);
+    app.append_computed(&rows(&[("X", "Ua*2+30"), ("Y", "Ub*5"), ("Z", "Ia*3")])).unwrap();
+    for (key, mode) in [(ChanKey::Analog(1), ValueMode::Rms), (ChanKey::Analog(2), ValueMode::FirstHarmonic), (ChanKey::Computed(2), ValueMode::Rms)] {
+        select(&mut app, &[key]);
+        app.dispatch(Command::SetValueMode(mode));
+    }
+    let d = app.active_doc_mut().unwrap();
+    d.set_shown_window(ChanKey::Analog(3), -1.0, 2.0);
+    d.set_lane_visible(ChanKey::Analog(4), false);
+    d.selection = [ChanKey::Computed(0), ChanKey::Computed(1)].into();
+    assert!(d.combine_selected());
+    assert!(app.save_active());
+    for set in [true, false] {
+        if !set {
+            std::fs::write(dir.path().join("rec.set"), utf16le_crlf("<settings/>")).unwrap();
+        }
+        let (mut app, ctx, mut t) = (App::new(), egui::Context::default(), 0.0);
+        let before = crate::app::SCANS.get();
+        open(&mut app, &cfg);
+        for k in 0..3 {
+            frame(&ctx, &mut app, &mut t);
+            app.track_settings();
+            assert_eq!(crate::app::SCANS.get(), before, "with settings {set}: scans on the window's thread by frame {k}");
+        }
+        let d = app.active_doc().unwrap();
+        if set {
+            assert_eq!([1, 2].map(|i| d.chans[i].mode), [ValueMode::Rms, ValueMode::FirstHarmonic], "the settings were read");
+            let lanes: Vec<_> = lane_layout(d).into_iter().map(|r| r.members).collect();
+            assert!(d.computed.len() == 3 && d.computed[2].mode == ValueMode::Rms && lanes.iter().any(|m| m.len() == 2), "{} formulas, lanes {lanes:?}", d.computed.len());
+        }
+        for r in &lane_layout(d) {
+            assert_eq!(bits(row_range(d, r)), bits(before::row_range(d, r)), "with settings {set}: the range of {:?}", r.members);
+        }
+        for i in (0..d.chans.len()).filter(|&i| d.chans[i].visible) {
+            assert_eq!(scaled_minmax(d, i).map(f64::to_bits), before::scaled_minmax(d, i).map(f64::to_bits), "with settings {set}: channel {i}");
+        }
+        let hidden = (0..d.chans.len()).filter(|&i| !d.chans[i].visible).collect::<Vec<_>>();
+        assert_eq!(hidden.len(), usize::from(set));
+        assert!(hidden.iter().all(|&i| !d.minmax_cache.borrow().contains_key(&(i, d.chans[i].mode))), "scanned when shown");
+    }
 }
 
 /// #496: the rule under all of the above: whatever reaches the list or a channel mutably forgets the ranges, so a way to
@@ -660,6 +720,21 @@ fn a_curve_reads_each_sample_once() {
 /// them, exactly.
 mod before {
     use super::*;
+
+    /// The scan of an analog channel's display series as it is now, nothing kept.
+    pub fn scaled_minmax(doc: &Doc, i: usize) -> [f64; 4] {
+        let mut m = [f64::INFINITY, f64::NEG_INFINITY, f64::MAX, f64::MIN];
+        for k in 0..doc.osc.sample_count() {
+            let v = mode_raw(doc, i, k);
+            if v.is_finite() {
+                m[0] = m[0].min(v);
+                m[1] = m[1].max(v);
+            }
+            m[2] = m[2].min(v);
+            m[3] = m[3].max(v);
+        }
+        m
+    }
 
     pub fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);

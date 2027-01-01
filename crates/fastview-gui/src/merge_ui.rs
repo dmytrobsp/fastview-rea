@@ -701,8 +701,10 @@ impl Doc {
         let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate, drawn } = plan;
         let d = self;
         // The undo of a deletion puts channels back into the record they were taken from: when it would be the first one to
-        // change the record after the merge's, a step before it brings that record back (the paste's undo does it else).
-        let deleted = matches!(d.undo.iter().rev().find(|s| !matches!(s, UndoStep::View(_))), Some(UndoStep::Delete(_)));
+        // change the record after the merge's, a step before it brings that record back (the paste's undo does it else). The
+        // steps of the axes, of combined lanes and of the channels' looks are undone in the record they were made in too.
+        let moves = |s: &&UndoStep| matches!(s, UndoStep::View(v) if v.of_lanes_only());
+        let deleted = matches!(d.undo.iter().rev().find(|s| !moves(s)), Some(UndoStep::Delete(_) | UndoStep::View(_)));
         let unmerged = deleted.then(|| App::snapshot_of_doc(d));
         let own_rate = merged.own_rate;
         d.take_series(&mut merged.osc, nb);

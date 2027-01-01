@@ -11,7 +11,7 @@ use std::sync::Arc;
 pub struct Opening {
     /// Those that are over: they go on counting, as done.
     over: Vec<Arc<Progress>>,
-    /// The percentage last shown: a file that comes later does not take it back.
+    /// The percentage last shown: it stands while the size of a file added is not known yet.
     percent: Option<u32>,
 }
 
@@ -69,7 +69,7 @@ impl App {
     pub fn status_message(&mut self, new: bool, fits: &dyn Fn(&str) -> bool) -> (String, String) {
         if !self.loading.is_empty() {
             let all = percent_of_all(self.loading.iter().map(|l| &*l.progress).chain(self.opening.over.iter().map(|p| &**p)));
-            self.opening.percent = all.max(self.opening.percent);
+            self.opening.percent = all.or(self.opening.percent);
         }
         if self.loading.is_empty() || (new && !self.status.is_empty()) {
             let m = if self.status.is_empty() { tr("status-ready") } else { self.status.clone() };
