@@ -222,11 +222,13 @@ pub fn circle_refresh_flags(doc: &mut Doc) {
                 let c = &mut doc.chans[i];
                 Some((&mut c.on_circle, &mut c.on_vector))
             }
-            ChanKey::Computed(j) => {
+            // The computed channels are reached mutably only for a change: that forgets their ranges, a scan of each
+            // whole series for the next frame (#665).
+            ChanKey::Computed(j) if doc.computed[j].on_circle && !circle || doc.computed[j].on_vector && !vector => {
                 let c = &mut doc.computed[j];
                 Some((&mut c.on_circle, &mut c.on_vector))
             }
-            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
+            ChanKey::Computed(_) | ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         };
         if let Some((c, v)) = flags {
             if !circle {

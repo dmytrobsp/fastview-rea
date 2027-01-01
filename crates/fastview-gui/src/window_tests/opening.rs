@@ -77,24 +77,26 @@ fn the_percentage_is_seen_whatever_the_names_are() {
     assert!(seen.iter().filter(|m| m.contains("59") || m.contains("Відк")).all(|m| m.ends_with("59 %")), "{seen:?}");
 }
 
-/// #621: the percentage of several files does not fall when one of them is done or another is added, and begins anew with
-/// the next opens.
+/// #621, #665: the percentage of several files is that of all their data. A file done goes on counting; one added takes the
+/// percentage back once, when its size is known, and from there it moves with the load: it does not stand at what the
+/// first ones had.
 #[test]
-fn the_percentage_of_several_files_never_falls() {
+fn the_percentage_of_several_files_moves_with_their_load() {
     let _l = i18n::isolate();
     let mut w = Win::new();
     let a = hold(&mut w, "a.cfg", 90, 1000);
     assert_eq!(message(&mut w), "Відкривається: a.cfg… 90 %");
     let b = hold(&mut w, "b.cfg", 0, 0);
     assert_eq!(message(&mut w), "Відкривається: a.cfg, b.cfg… 90 %", "the second one's size not known yet");
-    w.app.loading[1].progress.total.store(1000, Relaxed);
-    assert_eq!(message(&mut w), "Відкривається: a.cfg, b.cfg… 90 %");
+    w.app.loading[1].progress.total.store(9000, Relaxed);
+    assert_eq!(message(&mut w), "Відкривається: a.cfg, b.cfg… 9 %", "of the data of both");
+    w.app.loading[1].progress.pos.store(1800, Relaxed);
+    assert_eq!(message(&mut w), "Відкривається: a.cfg, b.cfg… 27 %");
     drop(a);
     w.idle(1);
-    w.app.loading[0].progress.pos.store(500, Relaxed);
-    assert_eq!(message(&mut w), "Відкривається: b.cfg… 90 %");
-    w.app.loading[0].progress.pos.store(900, Relaxed);
-    assert_eq!(message(&mut w), "Відкривається: b.cfg… 95 %", "the finished one counts as done");
+    assert_eq!(message(&mut w), "Відкривається: b.cfg… 28 %", "the finished one counts as done");
+    w.app.loading[0].progress.pos.store(4500, Relaxed);
+    assert_eq!(message(&mut w), "Відкривається: b.cfg… 55 %");
     drop(b);
     w.idle(1);
     let _c = hold(&mut w, "c.cfg", 10, 1000);

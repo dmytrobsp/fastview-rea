@@ -13,8 +13,16 @@ pub struct SeriesRange {
     pub all: (f64, f64),
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many whole series this thread has scanned for their ranges (tests: the window's thread none at an open, #665).
+    pub static SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl SeriesRange {
     pub fn of(series: &[f64]) -> SeriesRange {
+        #[cfg(test)]
+        SCANS.set(SCANS.get() + 1);
         let none = (f64::INFINITY, f64::NEG_INFINITY);
         let (mut finite, mut all) = (none, none);
         for &v in series {

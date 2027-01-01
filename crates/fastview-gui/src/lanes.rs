@@ -3770,6 +3770,8 @@ fn scaled_minmax(doc: &crate::app::Doc, i: usize) -> [f64; 4] {
     let key = (i, doc.chans[i].mode);
     let cached = doc.minmax_cache.borrow().get(&key).filter(|c| c.0 == doc.series_gen).map(|c| c.1);
     cached.unwrap_or_else(|| {
+        #[cfg(test)]
+        crate::app::SCANS.set(crate::app::SCANS.get() + 1);
         let mut m = [f64::INFINITY, f64::NEG_INFINITY, f64::MAX, f64::MIN];
         for k in 0..doc.osc.sample_count() {
             let v = mode_raw(doc, i, k);
@@ -3783,6 +3785,22 @@ fn scaled_minmax(doc: &crate::app::Doc, i: usize) -> [f64; 4] {
         doc.minmax_cache.borrow_mut().insert(key, (doc.series_gen, m));
         m
     })
+}
+
+/// The ranges the lane view asks for of a record just read, worked out on the loader's thread and kept with the document: on
+/// the window's thread they stop the window at the first picture of a very large record (#665).
+pub(crate) fn scan_shown(doc: &crate::app::Doc) {
+    for k in doc.row_order().into_iter().filter(|&k| doc.lane_visible(k)) {
+        match k {
+            Lane::Analog(i) => {
+                scaled_minmax(doc, i);
+            }
+            Lane::Computed(j) => {
+                doc.computed.shown_range(j);
+            }
+            Lane::Digital(_) | Lane::Axis(_) => {}
+        }
+    }
 }
 
 fn mode_disp(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {

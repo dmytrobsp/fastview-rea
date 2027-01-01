@@ -768,7 +768,8 @@ pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 pub struct OpenFit {
     /// The scale given: another one is the user's.
     pub scale: f64,
-    /// The plot's width it was worked out for, and when the plot took that width.
+    /// The plot's width it was worked out for, and when the plot took that width: the end of the frame that did
+    /// ([`App::frame_took`]).
     pub plot: f32,
     pub since: f64,
 }
@@ -2461,6 +2462,8 @@ pub struct App {
     pub loading: Vec<Loading>,
     /// What the status line keeps of these opens ([`crate::opening`]).
     pub opening: crate::opening::Opening,
+    /// When the last frame began, on egui's clock ([`App::frame_took`]).
+    pub frame_began: f64,
     /// Very large records waiting for the user's word ([`crate::large_ui`]).
     pub large: crate::large_ui::LargeRecords,
     /// `-Dst <file>`: the `.dst` description the next `.sto`
@@ -2673,6 +2676,7 @@ impl App {
             next_serial: 1,
             loading: Vec::new(),
             opening: Default::default(),
+            frame_began: 0.0,
             large: Default::default(),
             mru: Vec::new(),
             merge: None,
@@ -3572,6 +3576,17 @@ impl App {
         self.loading.push(Loading { path: path.to_path_buf(), big: loading_shown(path), rx, progress, shown: (0, f64::NEG_INFINITY) });
     }
 
+    /// The last frame took `seconds` from its start to its picture (the runner says so once a frame): a width it gave a
+    /// scale for has stood from its end, not from its start (#665).
+    pub fn frame_took(&mut self, seconds: f64) {
+        let began = self.frame_began;
+        for d in self.docs.iter_mut().filter(|d| d.open_fit.is_some_and(|o| o.since == began)) {
+            if let Some(o) = &mut d.open_fit {
+                o.since += seconds;
+            }
+        }
+    }
+
     /// A load that never finishes, big enough for the progress dialog (tests); keep the sender alive.
     #[cfg(test)]
     pub fn test_hold_loading(&mut self) -> std::sync::mpsc::Sender<LoadResult> {
@@ -4011,7 +4026,7 @@ impl App {
 }
 
 #[cfg(test)]
-pub use computed::SeriesRange;
+pub use computed::{SeriesRange, SCANS};
 
 /// Test support for the commands that end in the diagrams' refresh-all (#23): a flag the sweeps would clear.
 #[cfg(test)]

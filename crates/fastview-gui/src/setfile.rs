@@ -1487,6 +1487,8 @@ impl Doc {
             self.selection.insert(ChanKey::Digital(0));
         }
         self.open_alerts = alerts;
+        // The last of all: what changes a channel forgets its range.
+        crate::lanes::scan_shown(self);
     }
 }
 
