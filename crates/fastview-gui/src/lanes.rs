@@ -3376,7 +3376,7 @@ impl App {
                         d.toggle_flag_selected(f);
                         self.after_flag_command(f);
                     }
-                    MenuCmd::Hide => d.hide_selected(),
+                    MenuCmd::Hide => d.lane_step(Doc::hide_selected),
                     MenuCmd::Mode(m) => {
                         d.set_mode_selected(m);
                         self.run_definition_batch();
@@ -8079,7 +8079,7 @@ ASCII
             app.run_menu_cmd(0, MenuCmd::Hide);
             let d = app.active_doc().unwrap();
             let want: Vec<ChanKey> = before.iter().copied().filter(|k| !gone.contains(k)).collect();
-            if all(d) != want || d.selection != [axis].into() || d.undo.len() != steps {
+            if all(d) != want || d.selection != [axis].into() || d.undo.len() != steps + 1 {
                 failed.push((selected, all(d), d.selection.clone()));
             }
         }

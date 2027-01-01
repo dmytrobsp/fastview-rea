@@ -28,6 +28,15 @@ pub struct HideMemo {
     pub(crate) unchanged: Vec<ChanKey>,
 }
 
+impl HideMemo {
+    /// With the lanes where `to` says they are; those that are nowhere are forgotten.
+    pub(crate) fn moved(&self, to: &dyn Fn(ChanKey) -> Option<ChanKey>) -> HideMemo {
+        let lanes = |v: &[ChanKey]| v.iter().filter_map(|&k| to(k)).collect::<Vec<_>>();
+        let kind = |r: &Option<Remembered>| r.as_ref().map(|r| Remembered { hid: lanes(&r.hid), after: r.after.clone() });
+        HideMemo { analog: kind(&self.analog), digital: kind(&self.digital), unchanged: lanes(&self.unchanged) }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Remembered {
     hid: Vec<ChanKey>,

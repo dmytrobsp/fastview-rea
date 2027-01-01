@@ -332,13 +332,10 @@ pub fn toggle_cell(doc: &mut Doc, key: ChanKey, col: usize) {
     }
 }
 
-/// Runs a change of the channels' cells; as one undo step when it changed any name's format (#453), the other cells being
-/// no steps.
+/// Runs a change of the channels' cells; as one undo step when it hid or showed any (#655) or changed any name's format
+/// (#453), the diagrams' cells being no steps.
 pub fn undoable(doc: &mut Doc, change: impl FnOnce(&mut Doc)) {
-    let before = doc.lane_view_state();
-    change(doc);
-    let step = crate::lanesize::ViewStep::looks(before, doc.lane_view_state());
-    doc.push_view_step(step);
+    doc.lane_step(change);
 }
 
 fn pending(doc: &Doc, j: usize) -> bool {
@@ -1227,12 +1224,9 @@ impl App {
                     } else {
                         header_glyph(p, r, c, pal.accent);
                     }
-                    if format_part(c).is_some() && resp.clicked() {
-                        // A format column's header: one undo step for the whole column.
+                    if c > 0 && !color_col(c) && resp.clicked() {
+                        // (One undo step for the whole column.)
                         undoable(doc, |doc| toggle_column(doc, c));
-                        doc.drop_bar_position();
-                    } else if c > 0 && !color_col(c) && resp.clicked() {
-                        toggle_column(doc, c);
                         // Every header click refreshes the views, even when nothing applies (#258).
                         doc.drop_bar_position();
                     }
@@ -1383,13 +1377,11 @@ impl App {
                                 right = right.or(resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()));
                                 let b = cell_mark(ui.painter(), r, cell(doc, key, c), pal.accent);
                                 st.marks.push((cell_inside(r), b));
-                                if resp.clicked() && format_part(c).is_some() {
-                                    // A name-format cell: an undo step of its own.
+                                if resp.clicked() {
                                     undoable(doc, |doc| toggle_cell(doc, key, c));
-                                    doc.drop_bar_position();
-                                } else if resp.clicked() {
-                                    toggle_cell(doc, key, c);
-                                    circle_refresh_flags(doc);
+                                    if format_part(c).is_none() {
+                                        circle_refresh_flags(doc);
+                                    }
                                     doc.drop_bar_position();
                                 }
                             }
@@ -2223,10 +2215,11 @@ mod ui_tests {
         for c in [0, 2, 5, 6, CURVE_COLOR_COL, NAME_COLOR_COL] {
             h.click(ch_cell(h.ch_origin(), Some(row), c));
         }
+        // (The header hides and shows the channels, a step each.)
         h.click(ch_cell(h.ch_origin(), None, 1));
         h.click(ch_cell(h.ch_origin(), None, 1));
         let d = &h.app.docs[0];
-        assert!(d.axes[0].visible && d.undo.len() == 2 && h.app.slots.color_dialog.is_none() && h.app.dlg.alerts.is_empty());
+        assert!(d.axes[0].visible && d.undo.len() == 4 && h.app.slots.color_dialog.is_none() && h.app.dlg.alerts.is_empty());
         assert!(h.app.dlg.channels.as_ref().is_some_and(|c| c.rename.is_none()));
     }
 

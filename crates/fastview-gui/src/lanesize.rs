@@ -17,7 +17,8 @@
 //! - **Undo** (#394): each finished height drag, double-click reset, lane move, change of the display limits (#533) and
 //!   vertical zoom step (on the selected lanes, or with none selected on the document's height), and each finished panel-width drag or reset, is one step
 //!   of the document's undo history ([`ViewStep`]). So are the other changes of the rows that leave the record as it is:
-//!   combining and separating channels (#556), the colours and the formats of their names, the added time axes. Such a
+//!   combining and separating channels (#556), hiding them and showing them again (#655), the colours and the formats of
+//!   their names, the added time axes; and a channel's other name ([`crate::setfile::NameStep`]). Such a
 //!   step holds only what it changed, so that its undo leaves alone what was made since (#638).
 //!
 //! The geometry is plain functions of the lane rectangles so that the painting, the hit tests and the tests read the
@@ -26,7 +27,7 @@
 use crate::app::{ChanKey, ChanView, Computed, DigFlags, Doc, HVizir, NameStyle, StatRows, ValueMode};
 use crate::timeaxis::{AxisPlace, TimeAxis};
 use crate::oscgeom::Window;
-use crate::lanecmd::{LANE_H_MAX, LANE_H_MIN};
+use crate::lanecmd::{HideMemo, LANE_H_MAX, LANE_H_MIN};
 use crate::lanes::Row;
 use eframe::egui::{Color32, Pos2};
 
@@ -187,7 +188,6 @@ struct Look {
 /// How a channel is shown by the commands that are no steps of the history.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct Shown {
-    visible: bool,
     invert: bool,
     remove_dc: bool,
     adc_counts: bool,
@@ -208,6 +208,8 @@ struct LaneView {
     group: Option<Option<u32>>,
     mode: Option<ValueMode>,
     look: Option<Look>,
+    visible: Option<bool>,
+    /// No step holds these.
     shown: Option<Shown>,
 }
 
@@ -220,7 +222,8 @@ impl LaneView {
             group: Some(c.group),
             mode: Some(c.mode),
             look: Some(Look { color: Some(c.color), custom: c.custom_color, name_color: c.name_color, name_style: c.name_style }),
-            shown: Some(Shown { visible: c.visible, invert: c.invert, remove_dc: c.remove_dc, adc_counts: c.adc_counts, stats: c.stats, on: [c.on_freq, c.on_vector, c.on_circle], primary: c.primary }),
+            visible: Some(c.visible),
+            shown: Some(Shown { invert: c.invert, remove_dc: c.remove_dc, adc_counts: c.adc_counts, stats: c.stats, on: [c.on_freq, c.on_vector, c.on_circle], primary: c.primary }),
         }
     }
 
@@ -232,7 +235,8 @@ impl LaneView {
             group: Some(c.group),
             mode: Some(c.mode),
             look: Some(Look { color: Some(c.color), custom: c.custom_color, name_color: c.name_color, name_style: c.name_style }),
-            shown: Some(Shown { visible: c.visible, invert: c.invert, remove_dc: c.remove_dc, adc_counts: c.adc_counts, stats: c.stats, on: [c.on_freq, c.on_vector, c.on_circle], primary: false }),
+            visible: Some(c.visible),
+            shown: Some(Shown { invert: c.invert, remove_dc: c.remove_dc, adc_counts: c.adc_counts, stats: c.stats, on: [c.on_freq, c.on_vector, c.on_circle], primary: false }),
         }
     }
 
@@ -241,7 +245,8 @@ impl LaneView {
             order: Some(f.order),
             mode: Some(f.mode),
             look: Some(Look { color: f.color, custom: false, name_color: f.name_color, name_style: f.name_style }),
-            shown: Some(Shown { visible, invert: f.invert, remove_dc: f.remove_dc, ..Shown::default() }),
+            visible: Some(visible),
+            shown: Some(Shown { invert: f.invert, remove_dc: f.remove_dc, ..Shown::default() }),
             ..LaneView::default()
         }
     }
@@ -254,7 +259,7 @@ impl LaneView {
         LaneView { order: None, ..self }
     }
 
-    /// The values that `other` has different; `None` when it has none.
+    /// The values that `other` has different and a step holds; `None` when there are none.
     fn unlike(&self, other: &LaneView) -> Option<LaneView> {
         let v = LaneView {
             height: self.height.filter(|_| self.height != other.height),
@@ -263,9 +268,10 @@ impl LaneView {
             group: self.group.filter(|_| self.group != other.group),
             mode: self.mode.filter(|_| self.mode != other.mode),
             look: self.look.filter(|_| self.look != other.look),
-            shown: self.shown.filter(|_| self.shown != other.shown),
+            visible: self.visible.filter(|_| self.visible != other.visible),
+            shown: None,
         };
-        (self != other).then_some(v)
+        (v != LaneView::default()).then_some(v)
     }
 
     fn put_chan(&self, c: &mut ChanView) {
@@ -274,11 +280,12 @@ impl LaneView {
         c.window = self.window.unwrap_or(c.window);
         c.group = self.group.unwrap_or(c.group);
         c.mode = self.mode.unwrap_or(c.mode);
+        c.visible = self.visible.unwrap_or(c.visible);
         if let Some(l) = self.look {
             (c.color, c.custom_color, c.name_color, c.name_style) = (l.color.unwrap_or(c.color), l.custom, l.name_color, l.name_style);
         }
         if let Some(s) = self.shown {
-            (c.visible, c.invert, c.remove_dc, c.adc_counts, c.stats, c.primary) = (s.visible, s.invert, s.remove_dc, s.adc_counts, s.stats, s.primary);
+            (c.invert, c.remove_dc, c.adc_counts, c.stats, c.primary) = (s.invert, s.remove_dc, s.adc_counts, s.stats, s.primary);
             [c.on_freq, c.on_vector, c.on_circle] = s.on;
         }
     }
@@ -289,11 +296,12 @@ impl LaneView {
         c.window = self.window.unwrap_or(c.window);
         c.group = self.group.unwrap_or(c.group);
         c.mode = self.mode.unwrap_or(c.mode);
+        c.visible = self.visible.unwrap_or(c.visible);
         if let Some(l) = self.look {
             (c.color, c.custom_color, c.name_color, c.name_style) = (l.color.unwrap_or(c.color), l.custom, l.name_color, l.name_style);
         }
         if let Some(s) = self.shown {
-            (c.visible, c.invert, c.remove_dc, c.adc_counts, c.stats) = (s.visible, s.invert, s.remove_dc, s.adc_counts, s.stats);
+            (c.invert, c.remove_dc, c.adc_counts, c.stats) = (s.invert, s.remove_dc, s.adc_counts, s.stats);
             [c.on_freq, c.on_vector, c.on_circle] = s.on;
         }
     }
@@ -301,11 +309,12 @@ impl LaneView {
     fn put_digital(&self, visible: &mut bool, f: &mut DigFlags) {
         f.order = self.order.unwrap_or(f.order);
         f.mode = self.mode.unwrap_or(f.mode);
+        *visible = self.visible.unwrap_or(*visible);
         if let Some(l) = self.look {
             (f.color, f.name_color, f.name_style) = (l.color, l.name_color, l.name_style);
         }
         if let Some(s) = self.shown {
-            (*visible, f.invert, f.remove_dc) = (s.visible, s.invert, s.remove_dc);
+            (f.invert, f.remove_dc) = (s.invert, s.remove_dc);
         }
     }
 }
@@ -343,6 +352,8 @@ pub struct LaneViewState {
     digital: Vec<String>,
     /// The discrete channels' places, as `chans`.
     digs: Vec<Option<LaneView>>,
+    /// What the hide buttons know, with the computed channels' [`Computed::seq`] then; in a step only when it changed that.
+    hid: Option<(HideMemo, Vec<u64>)>,
 }
 
 impl LaneViewState {
@@ -407,7 +418,7 @@ impl LaneViewState {
 
 /// A finished change of the view that is one undo step (#394): a lane-height drag or reset (every lane it acted on
 /// together), a lane move, a vertical zoom step on the selected lanes, a change of the display limits (#533), channels combined
-/// or separated (#556), their colours and the format of their names, an added time axis and what is done with it; a vertical zoom step with no lane selected; a
+/// or separated (#556), hidden or shown again (#655), their colours and the format of their names, an added time axis and what is done with it; a vertical zoom step with no lane selected; a
 /// panel-width drag or reset. It holds only what the change touched, as it was before and after, so undoing it leaves
 /// alone every other lane and every change made outside the history. The places are one thing, a number for each row in one
 /// count: a step that changed any holds all of them, as what comes in between may count the rows anew.
@@ -451,6 +462,7 @@ impl ViewStep {
             levels: [None; 2],
             digital: s.digital.clone(),
             digs: all(&s.digs, &other.digs),
+            hid: s.hid.clone().filter(|h| other.hid.as_ref().is_some_and(|o| o.0 != h.0)),
         };
         let (mut b, mut a) = (cut(&before, &after), cut(&after, &before));
         b.levels = taken.map(|t| t.map(|(h, seq)| Level::Back(h, seq)));
@@ -462,7 +474,7 @@ impl ViewStep {
     pub(crate) fn looks(mut before: LaneViewState, mut after: LaneViewState) -> Option<ViewStep> {
         for s in [&mut before, &mut after] {
             s.each(|v| LaneView { look: v.look, ..LaneView::default() });
-            (s.list, s.hviz) = (None, Default::default());
+            (s.list, s.hviz, s.hid) = (None, Default::default(), None);
         }
         ViewStep::lanes(before, after)
     }
@@ -470,7 +482,7 @@ impl ViewStep {
     /// Whether it changed no more than the heights, the places and the limits, or the whole view's sizes.
     pub(crate) fn of_lanes_only(&self) -> bool {
         let ViewStep::Lanes { after: s, .. } = self else { return true };
-        let more = |v: &LaneView| v.group.is_some() || v.mode.is_some() || v.look.is_some();
+        let more = |v: &LaneView| v.group.is_some() || v.mode.is_some() || v.look.is_some() || v.visible.is_some();
         s.list.is_none() && s.levels == [None; 2] && !s.chans.iter().chain(&s.digs).flatten().chain(s.computed.iter().map(|c| &c.1)).any(more)
     }
 
@@ -813,6 +825,7 @@ impl Doc {
         others.each(|v| LaneView { mode: None, ..v });
         self.put_lane_view_state(&others);
         self.put_modes(s, left);
+        self.put_hidden(s);
         for (n, level) in s.levels.iter().enumerate() {
             let key = |k: ChanKey, seq: Option<u64>| match (k, seq) {
                 (_, Some(seq)) => self.computed.iter().position(|c| c.seq == seq).map(ChanKey::Computed),
@@ -829,6 +842,28 @@ impl Doc {
             }
         }
         self.put_places_of_new(s);
+    }
+
+    /// What the side `s` of a step, whose values are in, hides is not selected any more, and the hide buttons know what they
+    /// knew on that side.
+    fn put_hidden(&mut self, s: &LaneViewState) {
+        if s.chans.iter().chain(&s.digs).flatten().chain(s.computed.iter().map(|c| &c.1)).any(|v| v.visible.is_some()) {
+            self.deselect_hidden();
+            // (The change watch leaves it out.)
+            self.set.modified = true;
+        }
+        if let Some((memo, seqs)) = &s.hid {
+            self.hide_memo = memo.moved(&|k| match k {
+                ChanKey::Computed(j) => self.computed.iter().position(|c| Some(&c.seq) == seqs.get(j)).map(ChanKey::Computed),
+                k => Some(k),
+            });
+        }
+    }
+
+    /// The rows that are not shown leave the selection.
+    pub(crate) fn deselect_hidden(&mut self) {
+        let hidden: Vec<ChanKey> = self.selection.iter().copied().chain(self.sel_anchor).filter(|&k| !self.lane_visible(k)).collect();
+        hidden.into_iter().for_each(|k| self.deselect(k));
     }
 
     /// The places from before a deletion go back in.
@@ -941,6 +976,7 @@ impl Doc {
             levels: [None; 2],
             digital: self.digital_keys(),
             digs: (0..self.osc.digital.len()).map(|i| Some(LaneView::of_digital(self.digital_visible.get(i).copied().unwrap_or(true), &self.dig(i)))).collect(),
+            hid: Some((self.hide_memo.clone(), self.computed.iter().map(|c| c.seq).collect())),
         }
     }
 

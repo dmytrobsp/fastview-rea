@@ -2065,7 +2065,8 @@ pub enum UndoStep {
     /// A change of the record ([`DocSnapshot`]).
     Record(Box<DocSnapshot>),
     /// A change of the lanes' heights, places or display limits, of the document's lane height or of the panel's width (#394);
-    /// of the channels combined (#556), their colours and names' formats, and of the added time axes.
+    /// of the channels combined (#556), hidden and shown again or given another name (#655), their colours and names'
+    /// formats, and of the added time axes.
     View(crate::lanesize::ViewStep),
     /// A load of the settings from a file (#478): the document's settings on the other side of it.
     Settings(Box<crate::setfile::SettingsSnapshot>),
@@ -3140,12 +3141,12 @@ impl App {
             }
             Command::HideLanes(k) => {
                 if let Some(d) = self.active_doc_mut() {
-                    d.hide_toggle(k);
+                    d.lane_step(|d| d.hide_toggle(k));
                 }
             }
             Command::SetHidden(k, hide) => {
                 if let Some(d) = self.active_doc_mut() {
-                    d.hide_set(k, hide);
+                    d.lane_step(|d| d.hide_set(k, hide));
                 }
             }
             Command::OpenPath(p) => self.load_comtrade_path(&p),
