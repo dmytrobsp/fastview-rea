@@ -59,19 +59,21 @@ fn snap(shape: &mut Shape, clip: Rect, ppp: f32) {
     // The clip's edges, on the pixels the renderer cuts at.
     let cut = Rect::from_min_max(pos2(edge(clip.min.x), edge(clip.min.y)), pos2(edge(clip.max.x), edge(clip.max.y)));
     // How far to move a band of the pen, `lo .. lo + pen`, snapped from a line centred on `mid`, on the axis where the
-    // clip runs from `from` to `to` (cut at the pixels `min` and `max`). A line centred inside the clip (its edges
-    // included) that lies across an edge is moved inside it; one centred outside stays outside: what the snapping
-    // brought in is moved out again.
+    // clip runs from `from` to `to` (cut at the pixels `min` and `max`). A line centred inside the clip is moved wholly
+    // inside it; one centred outside stays outside: what the snapping brought in is moved out again. `px_hline` and
+    // `px_vline` have rounded a line's centre to a pixel already, so half a pixel outside still counts as inside: a
+    // border on a pane's edge. A line that ends at the clip's edge is centred half a point outside, more than that.
     let place = |lo: f32, mid: f32, (min, max): (f32, f32), (from, to): (f32, f32)| {
         let (hi, eps) = (lo + pen, 0.5 / ppp);
+        let off = eps + 1e-3;
         let shows = hi > min + eps && lo < max - eps;
-        if mid < from - 1e-3 {
+        if mid < from - off {
             if shows { min - hi } else { 0.0 }
-        } else if mid > to + 1e-3 {
+        } else if mid > to + off {
             if shows { max - lo } else { 0.0 }
-        } else if lo < min - eps && hi > min + eps {
+        } else if lo < min - 1e-3 {
             min - lo
-        } else if lo < max - eps && hi > max + eps {
+        } else if hi > max + 1e-3 {
             max - hi
         } else {
             0.0
@@ -311,6 +313,34 @@ mod tests {
                     });
                     assert_eq!(n, 0, "ppp {ppp}, clip {clip:?}: a line outside the {edge} edge shows");
                 }
+            }
+        }
+    }
+
+    /// A pane's own border, drawn by `px_hline` / `px_vline` on its clip's top or left edge, keeps its whole pen: its
+    /// centre is already rounded to a pixel, up to half a pixel outside the clip.
+    #[test]
+    fn a_pixel_line_on_the_clips_edge_is_wholly_visible() {
+        use crate::oscgeom::PixelLines;
+        for ppp in [1.25f32, 1.5, 1.75, 2.0] {
+            for at in 0..8 {
+                let o = at as f32;
+                let clip = Rect::from_min_max(pos2(30.0 + o, 30.0 + o), pos2(70.0 + o, 70.0 + o));
+                let canvas = crate::raster::render(egui::vec2(100.0, 100.0), ppp, None, |ctx| {
+                    install(ctx);
+                    let p = ctx.layer_painter(LayerId::background()).with_clip_rect(clip);
+                    let pen = Stroke::new(1.0f32, Color32::BLACK);
+                    p.px_hline(clip.x_range(), clip.top(), pen);
+                    p.px_vline(clip.left(), clip.y_range(), pen);
+                });
+                // The pixels the screen's renderer draws: those inside the clip rounded to pixels.
+                let px = |v: f32| (v * ppp).round() as usize;
+                let dark = |x: usize, y: usize| canvas.px[y * canvas.w + x][0] < 128;
+                let pen = (whole_px_at(HAIRLINE, ppp) * ppp).round() as usize;
+                let mid = px(50.0 + o);
+                let top = (px(clip.top())..px(clip.bottom())).filter(|&y| dark(mid, y)).count();
+                let left = (px(clip.left())..px(clip.right())).filter(|&x| dark(x, mid)).count();
+                assert_eq!((top, left), (pen, pen), "ppp {ppp}, clip {clip:?}: the top and left lines");
             }
         }
     }

@@ -511,3 +511,82 @@ fn no_one_point_line_of_the_window_is_half_cut() {
         assert!(cut.is_empty(), "ppp {ppp}: {} of {seen} lines half cut, e.g. {:#?}", cut.len(), &cut[..cut.len().min(5)]);
     }
 }
+
+/// #474: no border on a pane's edge vanishes with the snapping and no new edge appears: over a sweep of window sizes, at
+/// each scale, every line side of the window visible without the pass is visible with it, none visible that was not.
+#[test]
+fn the_pass_loses_no_line_of_the_window_and_shows_no_new_one() {
+    /// A shape's 1 pt line sides: across the line `lo .. lo + width` on the axis `x` (else y), and along it `from .. to`.
+    fn sides(s: &egui::Shape, width: f32, out: &mut Vec<Option<(bool, f32, f32, f32)>>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| sides(s, width, out)),
+            egui::Shape::LineSegment { points: [a, b], stroke } => {
+                let line = (stroke.width - width).abs() < 1e-4;
+                out.push((line && a.y == b.y).then(|| (false, a.y - width / 2.0, a.x.min(b.x), a.x.max(b.x))));
+                out.push((line && a.x == b.x && a.y != b.y).then(|| (true, a.x - width / 2.0, a.y.min(b.y), a.y.max(b.y))));
+            }
+            egui::Shape::Rect(r) => {
+                let line = (r.stroke.width - width).abs() < 1e-4 && r.stroke.color != egui::Color32::TRANSPARENT;
+                let (r, w) = (r.rect, width);
+                for side in [(true, r.min.x - w, r.min.y - w, r.max.y + w), (true, r.max.x, r.min.y - w, r.max.y + w), (false, r.min.y - w, r.min.x - w, r.max.x + w), (false, r.max.y, r.min.x - w, r.max.x + w)] {
+                    out.push(line.then_some(side));
+                }
+            }
+            _ => {}
+        }
+    }
+    /// The device pixels of the side's band inside its clip rectangle, as the screen's renderer rounds it.
+    fn shows((x, lo, from, to): (bool, f32, f32, f32), width: f32, clip: Rect, ppp: f32) -> f32 {
+        let (across, along) = if x { (clip.x_range(), clip.y_range()) } else { (clip.y_range(), clip.x_range()) };
+        if !clip.is_positive() || to <= along.min || from >= along.max {
+            return 0.0;
+        }
+        let (min, max) = ((across.min * ppp).round(), (across.max * ppp).round());
+        (((lo + width) * ppp).min(max) - (lo * ppp).max(min)).max(0.0)
+    }
+    dpi::set(96);
+    let mut sizes = vec![Vec2::new(1320.0, 860.0), Vec2::new(1003.0, 617.0), Vec2::new(1056.0, 688.0)];
+    sizes.extend((0..6).flat_map(|i| (0..6).map(move |j| Vec2::new(900.0 + 83.0 * i as f32, 560.0 + 59.0 * j as f32))));
+    for ppp in [1.25f32, 1.5, 1.75, 2.0] {
+        let pen = ppp.round().max(1.0) / ppp;
+        // The same window twice, the second with the pass kept out (its installing is skipped by this flag).
+        let mut windows: Vec<_> = [false, true]
+            .map(|without| {
+                let ctx = egui::Context::default();
+                theme::apply(&ctx);
+                ctx.set_pixels_per_point(ppp);
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_crisp_lines"), without));
+                (ctx, demo(&[]))
+            })
+            .into();
+        let mut checked = 0;
+        for &size in &sizes {
+            let [with, without] = [0, 1].map(|i| {
+                let (ctx, app) = &mut windows[i];
+                let mut shapes = Vec::new();
+                for _ in 0..3 {
+                    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+                    shapes = ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes;
+                }
+                shapes
+            });
+            assert_eq!(with.len(), without.len(), "ppp {ppp}, {size:?}: the same shapes");
+            for (a, b) in with.iter().zip(&without) {
+                let (mut after, mut before) = (Vec::new(), Vec::new());
+                // (At 2 the pen is 1 pt, the width before too.)
+                sides(&a.shape, pen, &mut after);
+                sides(&b.shape, 1.0, &mut before);
+                for (after, before) in after.into_iter().zip(before) {
+                    // (A dash under a point long may round to nothing along itself.)
+                    let Some(before) = before.filter(|side| side.3 - side.2 >= 1.0) else { continue };
+                    let after = after.unwrap_or_else(|| panic!("ppp {ppp}, {size:?}: a line not snapped: {:?}", a.shape));
+                    let (was, is) = (shows(before, 1.0, b.clip_rect, ppp), shows(after, pen, a.clip_rect, ppp));
+                    checked += 1;
+                    assert!(was <= 0.5 + 1e-2 || is > 0.5, "ppp {ppp}, {size:?}: a line vanished ({was} -> {is} px): {:?} in {:?}", b.shape, b.clip_rect);
+                    assert!(is <= 0.5 || was > 1e-2, "ppp {ppp}, {size:?}: a line appeared ({was} -> {is} px): {:?} in {:?}", b.shape, b.clip_rect);
+                }
+            }
+        }
+        assert!(checked > 1000, "ppp {ppp}: {checked} line sides");
+    }
+}
