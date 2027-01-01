@@ -140,11 +140,14 @@ pub fn ansi_fold(b: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// The value of our `Oscillogram/CodepageEnc` key (#325) for a code page 0 / 1 cannot name.
-fn enc_key(e: Encoding) -> Option<&'static str> {
-    match e {
+/// The value of our `Oscillogram/CodepageEnc` key (#325) for a code page that 0 / 1 cannot name in the settings of a record
+/// read in `read`: there 1 is 1251, but of a record read in UTF-8 or KOI8-R that encoding itself (#683).
+fn enc_key(page: Encoding, read: Encoding) -> Option<&'static str> {
+    match page {
+        _ if page == read => None,
         Encoding::Utf8 => Some("utf-8"),
         Encoding::Koi8r => Some("koi8-r"),
+        Encoding::Cp1251 if matches!(read, Encoding::Utf8 | Encoding::Koi8r) => Some("windows-1251"),
         _ => None,
     }
 }
@@ -154,6 +157,7 @@ fn enc_of_key(v: &str) -> Option<Encoding> {
     match v.trim().to_ascii_lowercase().as_str() {
         "utf-8" => Some(Encoding::Utf8),
         "koi8-r" => Some(Encoding::Koi8r),
+        "windows-1251" => Some(Encoding::Cp1251),
         _ => None,
     }
 }
@@ -1097,7 +1101,7 @@ impl Doc {
 /// older layout still gets a valid value); the key is dropped when there is no need of it.
 fn write_codepage(o: &mut SetNode, number: i32, page: Encoding, read: Encoding) {
     o.set_int("Codepage", number);
-    match enc_key(page).filter(|_| page != read) {
+    match enc_key(page, read) {
         Some(k) => o.set_str("CodepageEnc", k),
         None => {
             o.attrs.remove("CodepageEnc");

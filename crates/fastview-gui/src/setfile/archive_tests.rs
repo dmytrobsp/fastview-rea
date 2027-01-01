@@ -786,10 +786,6 @@ fn chain(seed: u64, done: &mut BTreeMap<&'static str, usize>) {
             }
             16 => {
                 let to = dir.path().join(format!("out{step}.{}", if rev == 2013 && random(2) == 0 { "cff" } else { "cfg" }));
-                // (Names in 866 or 1251 of a record read in UTF-8 or KOI8-R: a Save As of them is not read back whole.)
-                if matches!(app.docs[0].read_enc, Encoding::Utf8 | Encoding::Koi8r) && app.docs[0].codepage != app.docs[0].read_enc {
-                    continue;
-                }
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.save_doc_to(0, &to))) {
                     Ok(Ok(())) => {}
                     Ok(Err(e)) => panic!("seed {seed}: {log:?}: {e}"),
@@ -799,12 +795,7 @@ fn chain(seed: u64, done: &mut BTreeMap<&'static str, usize>) {
                 "a save as"
             }
             17 => {
-                let page = [Encoding::Cp866, Encoding::Cp1251][random(2)];
-                // (1251 of a record read in UTF-8 is its names as read; no settings say it. Of one read in KOI8-R both are not
-                // what another program reads in them.)
-                if app.docs[0].read_enc == Encoding::Koi8r || app.docs[0].read_enc == Encoding::Utf8 && page == Encoding::Cp1251 {
-                    continue;
-                }
+                let page = [Encoding::Cp866, Encoding::Cp1251, app.docs[0].read_enc][random(3)];
                 app.apply_codepage(0, page);
                 log.push(format!("{page:?}"));
                 "a code page"
@@ -837,7 +828,8 @@ fn chain(seed: u64, done: &mut BTreeMap<&'static str, usize>) {
         let tag = format!("seed {seed}: {log:?}");
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| through(&mut app, dir.path())));
         let Ok((b, _out, _)) = caught else { panic!("{tag}") };
-        let new = app.docs[0].unlike_file().any();
+        // (So is one read in KOI8-R and shown in another page, which nobody else would show so.)
+        let new = app.docs[0].unlike_file().any() || koi8 && app.docs[0].codepage != app.docs[0].read_enc;
         if !app.docs[0].pending.is_empty() {
             app.merge_records();
             log.push("merged for the comparison".into());

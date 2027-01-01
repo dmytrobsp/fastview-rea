@@ -53,6 +53,10 @@ impl Doc {
             // (Gone from the disk, changed there since, or never there.)
             None => self.written(&self.record_as_in_file(), self.read_enc)?,
         };
+        if self.read_by_program(&files[0].1) && self.codepage != self.read_enc {
+            // Nobody else's reading of the bytes in the page shown gives the names that are shown.
+            return self.packed_as_new();
+        }
         self.settle_for_others(&mut t, self.codepage, &files[0].1);
         files.extend(self.comment_and_settings(t));
         Ok(Packed { files, notes: Vec::new() })
@@ -175,14 +179,19 @@ impl Doc {
         }
     }
 
-    /// The settings `t` say the code page of the names, `page`, for a program that reads records in 1251, as it does where
-    /// nobody has set it otherwise, when this one reads them in another encoding and the file, `head` the one with the names,
-    /// does not say its own. (The channels' sections are found there: their keys are the names' bytes.)
-    fn settle_for_others(&self, t: &mut SetTree, page: Encoding, head: &[u8]) {
+    /// Whether the record has been read in UTF-8 or KOI8-R because the program is set so: the file, `head` the one with the
+    /// names, does not say it, and a program that is not reads it in 1251.
+    fn read_by_program(&self, head: &[u8]) -> bool {
         let text = &head[..head.iter().position(|b| *b == 0).unwrap_or(head.len())];
-        if matches!(self.read_enc, Encoding::Cp1251 | Encoding::Cp866) || comtrade::cfg_utf8(text, self.is_cff()).is_some() {
-            return;
+        !matches!(self.read_enc, Encoding::Cp1251 | Encoding::Cp866) && comtrade::cfg_utf8(text, self.is_cff()).is_none()
+    }
+
+    /// The settings `t` say the code page of the names, `page`, for a program that reads records in 1251, as it does where
+    /// nobody has set it otherwise, when this one reads them otherwise. (The channels' sections are found there: their keys are
+    /// the names' bytes.)
+    fn settle_for_others(&self, t: &mut SetTree, page: Encoding, head: &[u8]) {
+        if self.read_by_program(head) {
+            super::write_codepage(t.section_mut("Oscillogram"), super::cp_code(page), page, Encoding::Cp1251);
         }
-        super::write_codepage(t.section_mut("Oscillogram"), super::cp_code(page), page, Encoding::Cp1251);
     }
 }
