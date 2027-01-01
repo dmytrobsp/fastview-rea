@@ -99,7 +99,9 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
     let popup = egui::Id::new(("fv_finder_date", id));
     let browse_id = popup.with("month");
     // Closed: white in a (141) frame, the long date 4 px in, the
-    // calendar image and its ▾ at the right (our drawing of the image).
+    // calendar image and its ▾ at the right (our drawing of the image). On whole pixels: the calendar drops from here,
+    // and its arrows are egui's own buttons.
+    let at = ui.painter().round_rect_to_pixels(at);
     let r = ui.interact(at, popup.with("field"), egui::Sense::click());
     let focused = crate::dialogs::tab_stop(ui, r.id, crate::dialogs::StopKind::Other);
     {
@@ -134,7 +136,8 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
     let mut changed = false;
     egui::popup_below_widget(ui, popup, &r, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
         let (mut y, mut mo) = ui.data(|d| d.get_temp::<(i32, u32)>(browse_id)).unwrap_or((st.y, st.mo.clamp(1, 12)));
-        ui.horizontal(|ui| {
+        // (From the row's top: centred in it, an arrow's button stands on half a pixel.)
+        ui.horizontal_top(|ui| {
             if ui.small_button("◀").clicked() {
                 (y, mo) = if mo == 1 { (y - 1, 12) } else { (y, mo - 1) };
             }
