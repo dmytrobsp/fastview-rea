@@ -126,16 +126,37 @@ impl DeleteStep {
     }
 
     /// The document is a new record's file now, where channels have other names ([`Doc::names_are_the_files`]): the
-    /// combined lanes the step puts back know their members by the ones `new_of` gives, a pasted lane has its name in the
-    /// code page `page` when that is another one. What else names a channel here goes by the name it is shown by, which stays.
-    pub(super) fn follow_names(&mut self, new_of: &dyn Fn(&[u8]) -> Option<Vec<u8>>, page: Option<Encoding>) {
+    /// combined lanes the step puts back know their members by the ones `new_of` gives, and the channels have their names in the
+    /// code page the document has got, when that is another one: `pages` is that one after the one their bytes are read in and
+    /// the one they were shown in. What else names a channel here goes by the name it is shown by, which stays.
+    pub(super) fn follow_names(&mut self, new_of: &dyn Fn(&[u8]) -> Option<Vec<u8>>, pages: Option<[Encoding; 3]>) {
         let Some(r) = &mut self.removed else { return };
         for m in r.groups.iter_mut().flat_map(|g| &mut g.1) {
             if let Some(new) = new_of(m) {
                 *m = new;
             }
         }
-        r.computed.iter_mut().for_each(|c| c.1.name_in(page));
+        let Some([read, before, after]) = pages else { return };
+        let into = |raw: &mut Option<RawName>, name: &mut String| -> Option<String> {
+            let raw = raw.as_mut()?;
+            let now = crate::recdlg::decode_name(&raw.bytes, read, before);
+            if !raw.alias && raw.seen == *name {
+                name.clone_from(&now);
+            }
+            raw.bytes = fvb_core::comtrade::encode_text(&now, after);
+            raw.seen = crate::recdlg::decode_name(&raw.bytes, read, after);
+            raw.alias = raw.seen != *name;
+            Some(fvb_core::comtrade::decode_bytes(&raw.bytes, Encoding::Cp1251))
+        };
+        for (raw, name, key) in r.analog.iter_mut().map(|t| (&mut t.raw, &mut t.chan.id, &mut t.key)).chain(r.digital.iter_mut().map(|t| (&mut t.raw, &mut t.chan.id, &mut t.key))) {
+            let new = into(raw, name);
+            if key.is_some() && new.is_some() {
+                *key = new;
+            }
+        }
+        for (_, c) in &mut r.computed {
+            into(&mut c.name_raw, &mut c.name);
+        }
     }
 }
 

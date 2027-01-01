@@ -505,3 +505,28 @@ fn a_picked_copy_comes_back_in_another_code_page() {
     assert_ne!(now, "Струм (2)");
     assert_eq!(picks(&app), [now.clone(), now]);
 }
+
+/// A copy made after a load of settings, both taken back before a Save As whose file has the names in another code page:
+/// the redo of both gives it its name.
+#[test]
+fn a_copy_done_again_after_a_save_in_another_page_has_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Uжаба", "Ia", "D1"], Encoding::Cp866);
+    let mut app = again(&rec);
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    app.load_settings_from(0, &dir.path().join("rec.set"));
+    app.duplicate_channels(0, &[ChanKey::Analog(0)]);
+    assert_eq!(names_of(&app)[3], "Uжаба (2)");
+    app.undo();
+    app.undo();
+    rename(&mut app, ChanKey::Analog(1), "Iііі");
+    save(&mut app, &dir.path().join("out.cfg"));
+    assert_eq!(app.docs[0].codepage, Encoding::Cp1251, "the file's page");
+    app.redo();
+    app.redo();
+    assert_eq!(names_of(&app)[3], "Uжаба (2)");
+    app.apply_codepage(0, Encoding::Cp866);
+    app.apply_codepage(0, Encoding::Cp1251);
+    assert_eq!(names_of(&app)[3], "Uжаба (2)");
+}

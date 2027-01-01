@@ -833,7 +833,7 @@ impl Doc {
                     &mut s.record
                 }
                 UndoStep::Delete(s) => {
-                    s.follow_names(&new_member, page);
+                    s.follow_names(&new_member, page.map(|p| [read, shown_in, p]));
                     continue;
                 }
                 UndoStep::View(_) => continue,
