@@ -2308,7 +2308,7 @@ mod ui_tests {
         // The cell shows the new colour.
         h.frame(vec![]);
         let swatch = h.app.dlg.channels.as_ref().unwrap().marks.iter().map(|m| m.1).find(|b| b.contains(ch_cell(h.ch_origin(), Some(ub), CURVE_COLOR_COL))).expect("Ub's swatch");
-        assert!(h.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.rect == swatch && r.fill == new)), "the swatch in the new colour");
+        assert!(fills_at(&h, swatch).contains(&new), "the swatch in the new colour");
         // The same colour again: no step.
         h.click(ch_cell(h.ch_origin(), Some(ub), CURVE_COLOR_COL));
         assert_eq!(h.app.slots.color_dialog, Some(new));
@@ -2342,10 +2342,7 @@ mod ui_tests {
 
     /// The fills of the shapes drawn exactly over `r`.
     fn fills_at(h: &Harness, r: Rect) -> Vec<Color32> {
-        h.shapes.iter().filter_map(|c| match &c.shape {
-            egui::Shape::Rect(s) if s.rect == r => Some(s.fill),
-            _ => None,
-        }).filter(|f| *f != Color32::TRANSPARENT).collect()
+        h.shapes.iter().filter_map(|c| crate::outline::read(&c.shape)).filter(|b| b.0 == r && b.1 != Color32::TRANSPARENT).map(|b| b.1).collect()
     }
 
     /// #469: the «Форматування» toggle on the strip above the headers shows (pressed: `checked`) or hides (not
