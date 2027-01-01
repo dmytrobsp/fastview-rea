@@ -532,6 +532,13 @@ impl Doc {
         true
     }
 
+    /// [`Doc::combine_selected`] as one step of the history, with all it changes (#556).
+    pub(crate) fn combine_step(&mut self) -> bool {
+        let mut done = true;
+        self.lane_step(|d| done = d.combine_selected());
+        done
+    }
+
     /// The channels `members`, in no group, become one.
     pub(crate) fn make_group(&mut self, members: &[ChanKey]) {
         let g = self.next_group;
@@ -541,6 +548,38 @@ impl Doc {
         }
         let names = members.iter().map(|&k| self.member_name(k)).collect();
         self.group_names.insert(g, names);
+    }
+
+    /// The combined lanes once an undo or a redo has put channels into them: each has two channels or more and the names of
+    /// them all; `broken` are none any more.
+    pub(crate) fn settle_groups(&mut self, broken: &BTreeSet<u32>) {
+        let mut of: std::collections::BTreeMap<u32, Vec<ChanKey>> = Default::default();
+        for k in self.kind0_keys().collect::<Vec<_>>() {
+            if let Some(g) = self.group_of(k) {
+                of.entry(g).or_default().push(k);
+            }
+        }
+        self.group_names.retain(|g, _| of.contains_key(g));
+        for (g, members) in of {
+            if members.len() < 2 || broken.contains(&g) {
+                self.group_names.remove(&g);
+                members.into_iter().for_each(|k| self.set_group(k, None));
+                continue;
+            }
+            // (A name more is a formula deleted since the last evaluation, by which the next one tells.)
+            let names: Vec<Vec<u8>> = members.iter().map(|&k| self.member_name(k)).collect();
+            if !self.group_names.get(&g).is_some_and(|had| names.iter().all(|n| had.contains(n))) {
+                self.group_names.insert(g, names);
+            }
+        }
+    }
+
+    /// The combined lane `g` is there again with the channels `members`, unless one of them is in another by now.
+    pub(crate) fn regroup(&mut self, g: u32, members: &[ChanKey]) {
+        if members.len() > 1 && members.iter().all(|&k| self.group_of(k).is_none()) {
+            members.iter().for_each(|&k| self.set_group(k, Some(g)));
+            self.settle_groups(&BTreeSet::new());
+        }
     }
 
     /// The enable rule of «Роз’єднати канали»: some selected visible channel is in a group.

@@ -9,20 +9,20 @@ use std::path::Path;
 use ChanKey::{Analog, Digital};
 
 /// The rows from top to bottom, the axes by their names too.
-fn rows(d: &Doc) -> Vec<String> {
+pub(super) fn rows(d: &Doc) -> Vec<String> {
     crate::lanes::lane_layout(d).iter().map(|r| name(d, r.key)).collect()
 }
 
-fn name(d: &Doc, k: ChanKey) -> String {
+pub(super) fn name(d: &Doc, k: ChanKey) -> String {
     if let ChanKey::Axis(id) = k { d.axis(id).unwrap().name.clone() } else { d.key_name(k) }
 }
 
-fn key(d: &Doc, n: &str) -> ChanKey {
+pub(super) fn key(d: &Doc, n: &str) -> ChanKey {
     d.axes.iter().find(|a| a.name == n).map_or_else(|| at(d, n), |a| ChanKey::Axis(a.id))
 }
 
 /// The rows `what` dropped above the row `before` (`""`: below the last one), one lane step.
-fn drag(app: &mut App, what: &str, before: &str) {
+pub(super) fn drag(app: &mut App, what: &str, before: &str) {
     let d = &app.docs[0];
     let keys: Vec<ChanKey> = what.split(' ').map(|n| key(d, n)).collect();
     let now = rows(d);
@@ -33,14 +33,14 @@ fn drag(app: &mut App, what: &str, before: &str) {
     });
 }
 
-fn axis(app: &mut App, name: &str, before: &str) {
+pub(super) fn axis(app: &mut App, name: &str, before: &str) {
     let d = &mut *app.docs[0];
     d.selection.clear();
     d.add_axis(name, TimeUnit::Milli, AxisZero::Start, false);
     drag(app, name, before);
 }
 
-fn list(s: &str) -> Vec<String> {
+pub(super) fn list(s: &str) -> Vec<String> {
     s.split_whitespace().map(String::from).collect()
 }
 

@@ -6532,10 +6532,9 @@ mod menu_tests {
         }
     }
 
-    /// Review of final-fixes-2, Important 1: an undo / redo across lane renames carries what named the channels on
-    /// the diagrams back and forth — a copy's choice, every angle reference, №1's pairs —, a swap of two names (three
-    /// renames: Pqrs → Tuvw, Qrst → Pqrs, Tuvw → Qrst) included, without merging them. Before, the undo put the old names back and
-    /// left the diagrams on the new ones.
+    /// Review of final-fixes-2, Important 1: an undo / redo across lane renames, a swap of two names (three renames: Pqrs →
+    /// Tuvw, Qrst → Pqrs, Tuvw → Qrst) included, leaves the names and what names the channels on the diagrams: a copy's choice, every
+    /// angle reference, №1's pairs. (Once an undo put the old names back and left the diagrams on the new ones.)
     #[test]
     fn an_undo_and_a_redo_across_lane_renames_carry_the_diagrams_references() {
         use crate::app::{Pane, PaneId};
@@ -6573,11 +6572,11 @@ mod menu_tests {
         rename(&mut h, 0, "Qz");
         check(&mut h, "Qz", &b, "renamed");
         h.app.dispatch(Command::Undo);
-        check(&mut h, &a, &b, "undone");
+        check(&mut h, "Qz", &b, "undone");
         h.app.dispatch(Command::Redo);
         check(&mut h, "Qz", &b, "redone");
         h.app.dispatch(Command::Undo);
-        check(&mut h, &a, &b, "undone again");
+        check(&mut h, "Qz", &b, "undone again");
         // A swap of two names (a file's name is never another channel's, so the swap is of two given names, long
         // enough for a click on the painted name to open its edit).
         rename(&mut h, 0, "Pqrs");
@@ -6589,9 +6588,9 @@ mod menu_tests {
         rename(&mut h, 0, "Qrst");
         check(&mut h, "Qrst", "Pqrs", "swapped");
         h.app.dispatch(Command::Undo);
-        check(&mut h, "Pqrs", "Qrst", "the swap undone");
+        check(&mut h, "Qrst", "Pqrs", "the step undone");
         h.app.dispatch(Command::Redo);
-        check(&mut h, "Qrst", "Pqrs", "the swap redone");
+        check(&mut h, "Qrst", "Pqrs", "the step redone");
     }
 
     /// End puts the caret after the name: the typed text is appended.
@@ -7019,33 +7018,40 @@ mod menu_tests {
         assert_eq!(h.doc().hviz[0], crate::app::HVizir::default());
     }
 
+    /// Channel 0 copied into the record by a merge, which two undos take back: the merged channel's name in a formula.
+    fn merged_copy(h: &mut Harness) -> String {
+        h.app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+        h.app.copy_channels_for_merge();
+        h.app.active_doc_mut().unwrap().selection.clear();
+        h.app.paste_channels_for_merge();
+        h.app.merge_records();
+        assert!(h.app.dlg.alert().is_none() && h.doc().undo.len() == 2);
+        format!("\"{}\"", h.doc().osc.analog.last().unwrap().id)
+    }
+
     /// #405: undo and redo swap the channel lists: a visor on a formula channel that the undo removes goes back to
     /// "never placed" (was: the status bar indexed past the list, a panic every frame), and one on a channel that
     /// stays keeps it, also through redo.
     #[test]
     fn undo_and_redo_re_resolve_the_horizontal_visors() {
         let mut h = Harness::new();
-        h.app.snapshot_undo();
         h.app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
-        h.app.snapshot_undo();
-        h.app.append_computed(&[("Z".into(), "Ua*4".into())]).unwrap();
+        let merged = merged_copy(&mut h);
+        h.app.append_computed(&[("Z".into(), format!("{merged}*4"))]).unwrap();
         let d = h.app.active_doc_mut().unwrap();
         d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(2)), value: 1.0 };
         d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(1)), value: 1.0 };
+        h.app.undo();
         h.app.undo();
         h.frame(vec![]);
         assert_eq!(h.doc().hviz[0], crate::app::HVizir::default(), "Z is gone");
         assert_eq!(h.doc().hviz[1].chan, Some(ChanKey::Computed(1)), "Y stays");
         assert!(h.app.cursor_status().is_some());
-        h.app.undo();
-        h.frame(vec![]);
-        assert_eq!(h.doc().hviz[1], crate::app::HVizir::default(), "Y is gone too");
-        assert!(h.app.cursor_status().is_some());
-        h.app.redo();
         h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(1)), value: 1.0 };
         h.app.redo();
+        h.app.redo();
         h.frame(vec![]);
-        assert_eq!(h.doc().hviz[0].chan, Some(ChanKey::Computed(1)));
+        assert_eq!((h.doc().hviz[0].chan, h.doc().computed.len()), (Some(ChanKey::Computed(1)), 3));
         h.app.undo();
         h.app.undo();
         h.frame(vec![]);
@@ -7059,13 +7065,14 @@ mod menu_tests {
         use crate::comments::{Comment, CommentKind};
         let mut h = Harness::new();
         h.app.append_computed(&[("Y".into(), "Ua*3".into())]).unwrap();
-        h.app.snapshot_undo();
-        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let merged = merged_copy(&mut h);
+        h.app.append_computed(&[("X".into(), format!("{merged}*2"))]).unwrap();
         let d = h.app.active_doc_mut().unwrap();
         d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 }));
         d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Computed(1), from: 3, to: 4 }));
         d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 0.5, from: 5, to: 6 }));
         d.comments.push(Comment::new(CommentKind::Moment { pos: 7 }));
+        h.app.undo();
         h.app.undo();
         h.frame(vec![]);
         let d = h.app.active_doc_mut().unwrap();
@@ -7084,23 +7091,23 @@ mod menu_tests {
     }
 
     /// #405: undo and redo put a level / area comment back on its channel by name when the channel lists shift (a
-    /// formula before it deleted and undone), and leave a record channel's comment on its own key where two record
+    /// formula before it goes with the merged channel it is computed from), and leave a record channel's comment on its own key where two record
     /// channels share a name.
     #[test]
     fn undo_and_redo_re_resolve_the_level_comments() {
         use crate::comments::{Comment, CommentKind};
         let mut h = Harness::new();
-        h.app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
+        h.app.active_doc_mut().unwrap().init_set_keys();
+        let merged = merged_copy(&mut h);
+        h.app.append_computed(&[("X".into(), format!("{merged}*2")), ("Y".into(), "Ua*3".into())]).unwrap();
         let d = h.app.active_doc_mut().unwrap();
         let id = d.osc.analog[0].id.clone();
         d.osc.analog[2].id = id;
         d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 }));
-        h.app.snapshot_undo();
+        h.app.undo();
+        h.app.undo();
         let d = h.app.active_doc_mut().unwrap();
-        d.removing_channels(|d| {
-            d.computed.remove(0);
-        });
-        // Put after the deletion: the sweep itself rebinds by name alone.
+        assert_eq!(d.computed.len(), 1);
         d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(2), chan_to: ChanKey::Computed(0), from: 3, to: 4 }));
         let level = |h: &Harness| match h.doc().comments[0].kind {
             CommentKind::Level { chan, .. } => chan,
@@ -7110,12 +7117,14 @@ mod menu_tests {
             CommentKind::Area { chan_from, chan_to, .. } => (chan_from, chan_to),
             _ => unreachable!(),
         };
-        assert_eq!(level(&h), ChanKey::Computed(0), "the sweep moved it with Y");
-        h.app.undo();
+        assert_eq!(level(&h), ChanKey::Computed(0), "it moved with Y");
+        h.app.redo();
+        h.app.redo();
         h.frame(vec![]);
         assert_eq!(h.doc().computed.len(), 2);
         assert_eq!((level(&h), area(&h)), (ChanKey::Computed(1), (ChanKey::Analog(2), ChanKey::Computed(1))), "back on Y");
-        h.app.redo();
+        h.app.undo();
+        h.app.undo();
         h.frame(vec![]);
         assert_eq!((level(&h), area(&h)), (ChanKey::Computed(0), (ChanKey::Analog(2), ChanKey::Computed(0))), "on Y again");
         assert!(!h.doc().settings_print().is_empty());
@@ -7128,8 +7137,8 @@ mod menu_tests {
         use crate::comments::{Comment, CommentKind};
         let mut h = Harness::new();
         h.app.append_computed(&[("Y".into(), "Ua*3".into())]).unwrap();
-        h.app.snapshot_undo();
-        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let merged = merged_copy(&mut h);
+        h.app.append_computed(&[("X".into(), format!("{merged}*2"))]).unwrap();
         let d = h.app.active_doc_mut().unwrap();
         let mut level = Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 });
         level.text = "on X".into();
@@ -7140,8 +7149,10 @@ mod menu_tests {
         let all = d.comments.clone();
         for round in 0..2 {
             h.app.undo();
+            h.app.undo();
             h.frame(vec![]);
             assert!(matches!(h.doc().comments[..], [Comment { kind: CommentKind::Level { chan: ChanKey::Computed(0), .. }, .. }, Comment { kind: CommentKind::Moment { .. }, .. }]), "round {round}: {:?}", h.doc().comments);
+            h.app.redo();
             h.app.redo();
             h.frame(vec![]);
             assert_eq!(h.doc().comments, all, "round {round}: back as they were");
@@ -9646,7 +9657,7 @@ ASCII
     }
 
     /// #405 (review): a horizontal visor on a channel renamed after the last record step stays on that channel through
-    /// the undo that takes the name back and the redo that gives it again (was: "never placed").
+    /// the undo and the redo, which leave the name (was: "never placed").
     #[test]
     fn a_horizontal_visor_follows_its_channel_across_a_rename_and_an_undo() {
         let mut h = Harness::new();
@@ -9658,21 +9669,20 @@ ASCII
         d.hviz[0] = visor;
         h.app.undo();
         h.frame(vec![]);
-        assert_eq!(h.doc().hviz[0], visor, "the undo took the name back, the visor stays on channel 2");
+        assert_eq!(h.doc().hviz[0], visor, "the visor stays on channel 2");
         h.app.redo();
         h.frame(vec![]);
         assert_eq!((h.doc().osc.analog[2].id.as_str(), h.doc().hviz[0]), ("Renamed", visor));
     }
 
     /// #414 (review): a level comment on a channel renamed after the last record step stays on that channel through the
-    /// undo that takes the name back and the redo that gives it again (was: dropped, its name found no channel).
+    /// undo and the redo, which leave the name (was: dropped, its name found no channel).
     #[test]
     fn a_comment_follows_its_channel_across_a_rename_and_an_undo() {
         use crate::comments::{Comment, CommentKind};
         let mut h = Harness::new();
         h.app.snapshot_undo();
         h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
-        let old = h.doc().osc.analog[2].id.clone();
         let d = h.app.active_doc_mut().unwrap();
         d.osc.analog[2].id = "Renamed".into();
         d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(2), value: 0.5, from: 1, to: 2 }));
@@ -9680,7 +9690,7 @@ ASCII
         let all = d.comments.clone();
         h.app.undo();
         h.frame(vec![]);
-        assert_eq!(h.doc().osc.analog[2].id, old, "the undo took the name back");
+        assert_eq!(h.doc().osc.analog[2].id, "Renamed", "a rename is no step");
         assert_eq!(h.doc().comments, all, "both comments stay on channel 2");
         h.app.redo();
         h.frame(vec![]);
@@ -9699,17 +9709,16 @@ ASCII
         release(&mut h, from + Vec2::new(0.0, 30.0));
         let dragged = h.doc().chans[0].height;
         assert!(dragged.is_some());
-        h.app.snapshot_undo();
-        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        h.app.apply_file_rate(0, "1250").unwrap();
         h.app.active_doc_mut().unwrap().chans[2].height = Some(1.5);
         h.app.undo();
-        assert!(h.doc().computed.is_empty(), "the record step is undone");
+        assert_ne!(h.doc().osc.rate_r, 1250.0, "the record step is undone");
         assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height), (dragged, Some(1.5)), "the lanes keep their heights");
         h.app.undo();
         assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height), (None, Some(1.5)), "the drag is undone, the other lane stays");
         h.app.redo();
         h.app.redo();
-        assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height, h.doc().computed.len()), (dragged, Some(1.5), 1));
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height, h.doc().osc.rate_r), (dragged, Some(1.5), 1250.0));
     }
 
     /// Press on stats row `from` (selecting its lane), move to `to` and release there.

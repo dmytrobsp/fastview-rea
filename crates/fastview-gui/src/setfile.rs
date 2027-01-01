@@ -1428,11 +1428,13 @@ impl App {
         }
         complex::keep_groups(&mut tree, &d.set.tree);
         let mut before = d.settings_snapshot();
+        before.record.own = d.formula_seqs();
         let names = d.names_without_copies();
         d.set.tree = tree;
         before.record.dropped = self.apply_record_settings(di, true);
         // The renames carried as an undo / redo of the load carries them: file channels only, the pairs the file's own.
         let d = &self.docs[di];
+        before.record.other = d.formula_seqs();
         let (after, pairs) = (d.names_without_copies(), (d.dif_pairs.clone(), d.rx_pairs.clone()));
         self.carry_restored_names(di, (names, Vec::new()), (after, Vec::new()));
         let d = &mut self.docs[di];
@@ -2092,6 +2094,11 @@ pub struct SettingsSnapshot {
 }
 
 impl Doc {
+    /// The formula channels' numbers ([`crate::app::Computed::seq`]).
+    fn formula_seqs(&self) -> std::collections::BTreeSet<u64> {
+        self.computed.iter().filter(|c| is_formula(c)).map(|c| c.seq).collect()
+    }
+
     /// The document's side of a settings load as it stands ([`SettingsSnapshot`]).
     pub(crate) fn settings_snapshot(&self) -> SettingsSnapshot {
         SettingsSnapshot {
@@ -2263,13 +2270,16 @@ impl App {
     /// Puts the settings side `s` into document `di` for an undo or (`redo`) a redo of a settings load (#478): the
     /// record as a record step restores it, but with the formula channels of the two sides as other channels
     /// ([`App::restore_with`], whose dropped review elements are returned for the step left); then the lanes, the tree
-    /// and the view's values as they were. The diagrams re-read the document, which is marked modified.
-    pub(crate) fn put_settings(&mut self, di: usize, s: SettingsSnapshot, redo: bool) -> Vec<DroppedComment> {
+    /// and the view's values as they were. A formula channel made since the side was left is of neither and stays. The
+    /// diagrams re-read the document, which is marked modified.
+    pub(crate) fn put_settings(&mut self, di: usize, mut s: SettingsSnapshot, redo: bool) -> crate::app::Left {
         let d = &mut self.docs[di];
         let names = d.names_without_copies();
         d.codepage = s.codepage;
         d.cp_raw = s.cp_raw;
-        let dropped = App::restore_with(d, s.record, Some(redo));
+        let own = s.record.own.clone();
+        let left = App::restore_with(d, s.record, Some(redo));
+        s.lanes.forget_formulas(d, &own);
         d.put_lane_view_state(&s.lanes);
         let after = d.names_without_copies();
         // What names a file channel on the diagrams follows its name, as after a record step (a formula channel of the
@@ -2286,7 +2296,7 @@ impl App {
         if self.active == Some(di) {
             self.refresh_blocks();
         }
-        dropped
+        left
     }
 }
 
@@ -2310,7 +2320,7 @@ mod view_state;
 
 pub use complex::ComplexAs;
 pub use save_window::SaveWindow;
-pub(crate) use delete::RecordComment;
+pub(crate) use delete::{formula_refs, found, RecordComment};
 pub use delete::{DeleteBox, DeleteStep};
 pub use own_set::{GoneChannel, OwnGrid, RecDiff};
 
@@ -2332,6 +2342,8 @@ mod complex_tests;
 mod new_record_tests;
 #[cfg(test)]
 mod ohms_tests;
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]
@@ -4168,10 +4180,7 @@ mod tests {
         let di = open(&mut app, &write_record(&dir));
         let set = write_loaded_set(&dir);
         let s0 = seen(&app, di);
-        let d = &mut app.docs[di];
-        let before = App::snapshot_of_doc(d);
-        d.set_color_of(ChanKey::Analog(0), egui::Color32::from_rgb(0, 200, 0));
-        App::push_undo(d, before);
+        app.docs[di].lane_step(|d| d.set_color_of(ChanKey::Analog(0), egui::Color32::from_rgb(0, 200, 0)));
         let s1 = seen(&app, di);
         app.docs[di].selection = [ChanKey::Analog(0)].into();
         app.toggle_name_part(di, crate::app::NamePart::Underline);
@@ -4180,7 +4189,7 @@ mod tests {
         app.load_settings_from(di, &set);
         let s3 = seen(&app, di);
         assert_eq!(history(&app, di), (3, 0));
-        // The record steps do not hold the tree, which the format and colour changes wrote into: compare without it.
+        // The steps before it do not hold the tree, which the format and colour changes wrote into: compare without it.
         let no_tree = |s: &Seen| Seen { tree: SetTree::default(), ..s.clone() };
         app.dispatch(Command::Undo);
         assert_eq!(seen(&app, di), s2, "the load undone");

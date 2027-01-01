@@ -265,13 +265,13 @@ fn a_renamed_channel_has_its_name_in_the_new_file() {
         assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(0), .. }), "{tab}");
         assert_eq!(app.opts(PaneId::VECTOR).vec_angle_ref.as_deref(), Some("Ia"), "{tab}");
     }
-    // Nothing was made: the history goes on. The step's own names are shown again, over those of the file.
-    app.dispatch(Command::Undo);
-    let d = &app.docs[0];
-    assert!(!d.chans[2].invert && d.osc.analog[0].id == "Ua" && d.osc.digital[1].id == "D2");
-    assert_eq!(d.original_name(ChanKey::Analog(0)).as_deref(), Some("Ia"));
-    app.dispatch(Command::Redo);
-    assert!(app.docs[0].original_name(ChanKey::Analog(0)).is_none() && app.docs[0].osc.analog[0].id == "Ia");
+    // Nothing was made: the history goes on, and its steps leave the names, which are the file's now.
+    for command in [Command::Undo, Command::Redo] {
+        app.dispatch(command);
+        let d = &app.docs[0];
+        assert!(d.chans[2].invert && d.osc.analog[0].id == "Ia" && d.osc.digital[1].id == "Відключення");
+        assert!([ChanKey::Analog(0), ChanKey::Digital(1)].into_iter().all(|k| d.original_name(k).is_none()));
+    }
     app.docs[0].prune_groups();
     assert!(app.docs[0].group_of(ChanKey::Analog(0)).is_some());
     // And a save of the parameters is found by the names in the file.

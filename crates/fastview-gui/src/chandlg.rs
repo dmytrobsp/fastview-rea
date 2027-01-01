@@ -330,16 +330,13 @@ pub fn toggle_cell(doc: &mut Doc, key: ChanKey, col: usize) {
     }
 }
 
-/// Run a change of the names' format as one undo step: the record before it goes on the undo stack when the change
-/// changed any channel's format (#453).
+/// Runs a change of the channels' cells; as one undo step when it changed any name's format (#453), the other cells being
+/// no steps.
 pub fn undoable(doc: &mut Doc, change: impl FnOnce(&mut Doc)) {
-    let before = App::snapshot_of_doc(doc);
-    let styles = |d: &Doc| rows(d).into_iter().map(|k| d.name_style_of(k)).collect::<Vec<_>>();
-    let was = styles(doc);
+    let before = doc.lane_view_state();
     change(doc);
-    if styles(doc) != was {
-        App::push_undo(doc, before);
-    }
+    let step = crate::lanesize::ViewStep::looks(before, doc.lane_view_state());
+    doc.push_view_step(step);
 }
 
 fn pending(doc: &Doc, j: usize) -> bool {
@@ -1280,7 +1277,7 @@ impl App {
                                     let b = cell_mark(ui.painter(), r, shown, pal.accent);
                                     st.marks.push((cell_inside(r), b));
                                     if let (Some(on), true) = (shown, ui.interact(r, ui.id().with(("fv_ch_axis", id, c)), Sense::click()).clicked()) {
-                                        crate::timeaxis::axis_step(doc, |d| d.show_axis(id, !on));
+                                        doc.lane_step(|d| d.show_axis(id, !on));
                                         doc.drop_bar_position();
                                     }
                                 }

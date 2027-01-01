@@ -65,7 +65,8 @@ struct Removed {
     dif_pairs: Vec<(usize, ChanPair)>,
     /// The channels taken for Ua, Ub, Uc and Ia, Ib, Ic.
     roles: [[Option<usize>; 3]; 2],
-    correction: i32,
+    /// The channel the values were corrected by, when it is one of them, and the one they were corrected by then.
+    correction: Option<(Chan, Option<Chan>)>,
     rec_diff: super::RecDiff,
     gone: Vec<GoneChannel>,
     /// The comment a paste made, when the last pasted channel went, and the paste's offset in time.
@@ -161,7 +162,7 @@ impl Dependents {
 }
 
 /// The channels a formula names, in small letters but for what is in square brackets, as the evaluation asks for them.
-pub(super) fn formula_refs(formula: &str) -> Vec<String> {
+pub(crate) fn formula_refs(formula: &str) -> Vec<String> {
     let refs = std::cell::RefCell::new(Vec::new());
     fvb_core::expr::rename_channel_refs(formula, &|n| {
         refs.borrow_mut().push(n.to_string());
@@ -172,7 +173,7 @@ pub(super) fn formula_refs(formula: &str) -> Vec<String> {
 
 /// What the name `n` stands for as a formula asks for it, in small letters but for what is in square brackets: the first
 /// of just that name, else the first in any case ([`fvb_core::channels::OscChannels`]).
-pub(super) fn found<'a, T>(names: &'a [(String, T)], n: &str) -> Option<&'a T> {
+pub(crate) fn found<'a, T>(names: &'a [(String, T)], n: &str) -> Option<&'a T> {
     let low = n.to_lowercase();
     names.iter().find(|x| x.0 == n).or_else(|| names.iter().find(|x| x.0.to_lowercase() == low)).map(|x| &x.1)
 }
@@ -299,7 +300,7 @@ impl Doc {
     }
 
     /// The channels by the names formulas know them by, in the order they are looked up ([`found`]).
-    pub(super) fn channel_names(&self) -> Vec<(String, ChanKey)> {
+    pub(crate) fn channel_names(&self) -> Vec<(String, ChanKey)> {
         self.formula_names().into_iter().filter_map(|(n, s)| if let Source::Chan(k) = s { Some((n, k)) } else { None }).collect()
     }
 
@@ -386,7 +387,7 @@ impl Doc {
     }
 
     /// The channel the computed values are corrected by.
-    pub(super) fn correction_channel(&self) -> Option<ChanKey> {
+    pub(crate) fn correction_channel(&self) -> Option<ChanKey> {
         let at = usize::try_from(self.osc.freq_sel).ok()?.checked_sub(1)?;
         self.corrections().get(at).copied()
     }
@@ -398,7 +399,7 @@ impl Doc {
     }
 
     /// The channels there are to correct by, in the order [`fvb_core::Oscillogram::freq_sel`] counts them in.
-    pub(super) fn corrections(&self) -> Vec<ChanKey> {
+    pub(crate) fn corrections(&self) -> Vec<ChanKey> {
         let key = |c| match c {
             freqcorr::Cand::File(i) => ChanKey::Analog(i),
             freqcorr::Cand::Extra(e) => ChanKey::Computed(self.osc.extra_freq[e].id),
@@ -456,6 +457,7 @@ impl Doc {
         }).collect();
         let levels = self.hviz.map(|h| h.chan.filter(|&k| self.key_resolves(k)).map(|k| (self.chan_of(k), h)));
         let (correction, corrected_by) = (self.osc.freq_sel, self.correction_channel());
+        let corrector = corrected_by.map(|k| self.chan_of(k));
         let roles = [self.analysis.u_abc, self.analysis.i_abc];
         let (rec_diff, gone) = (self.rec_diff, self.gone.clone());
         self.note_gone(dead);
@@ -574,7 +576,7 @@ impl Doc {
             rx_pairs,
             dif_pairs,
             roles,
-            correction,
+            correction: corrector.filter(|_| corrected_by.is_some_and(|k| dead.contains(&k))).map(|c| (c, self.correction_channel().map(|k| self.chan_of(k)))),
             rec_diff,
             gone,
             comment,
@@ -656,6 +658,7 @@ impl Doc {
     fn put_channels_back(&mut self, mut r: Removed) -> Vec<usize> {
         let analog: Vec<usize> = r.analog.iter().map(|t| t.at).collect();
         let mut back = Vec::new();
+        let (choice, chosen) = (self.correction_choice(false), self.correction_channel().map(|k| self.chan_of(k)));
         let primary = self.primary_values();
         let switched = !self.chans.is_empty() && primary != r.primary;
         for t in &mut r.analog {
@@ -688,6 +691,10 @@ impl Doc {
             back.push((at, c));
         }
         let computed = self.insert_channels(r.analog, r.digital, back);
+        // (The offset of lanes that were there all the while is as it is now.)
+        if self.pending.is_empty() && !r.pending.is_empty() {
+            self.merge_offset = r.offset;
+        }
         put_in(&mut self.pending, r.pending);
         for (seq, at) in r.lanes {
             if let Some(c) = self.computed.iter_mut().find(|c| c.seq == seq) {
@@ -757,9 +764,12 @@ impl Doc {
         if let Some(c) = r.comment {
             self.put_record_comment(c);
         }
-        self.merge_offset = r.offset;
         self.channels_changed();
-        self.osc.freq_sel = r.correction;
+        // The choice made since stays.
+        match r.correction.filter(|(_, then)| *then == chosen).and_then(|(c, _)| self.key_of_chan(c)) {
+            Some(k) => self.osc.freq_sel = self.corrections().iter().position(|c| *c == k).map_or(0, |i| i as i32 + 1),
+            None => self.correct_by(choice, false),
+        }
         computed
     }
 }

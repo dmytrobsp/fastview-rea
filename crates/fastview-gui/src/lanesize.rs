@@ -16,17 +16,19 @@
 //!   gives the first form back takes the discrete rows' numbers away.
 //! - **Undo** (#394): each finished height drag, double-click reset, lane move, change of the display limits (#533) and
 //!   vertical zoom step (on the selected lanes, or with none selected on the document's height), and each finished panel-width drag or reset, is one step
-//!   of the document's undo history ([`ViewStep`]).
+//!   of the document's undo history ([`ViewStep`]). So are the other changes of the rows that leave the record as it is:
+//!   combining and separating channels (#556), the colours and the formats of their names, the added time axes. Such a
+//!   step holds only what it changed, so that its undo leaves alone what was made since (#638).
 //!
 //! The geometry is plain functions of the lane rectangles so that the painting, the hit tests and the tests read the
 //! same numbers; every length is the design's at 100 %, taken through `dpi::zs`.
 
-use crate::app::{ChanKey, Doc};
-use crate::timeaxis::AxisPlace;
+use crate::app::{ChanKey, ChanView, Computed, DigFlags, Doc, HVizir, NameStyle, StatRows, ValueMode};
+use crate::timeaxis::{AxisPlace, TimeAxis};
 use crate::oscgeom::Window;
 use crate::lanecmd::{LANE_H_MAX, LANE_H_MIN};
 use crate::lanes::Row;
-use eframe::egui::Pos2;
+use eframe::egui::{Color32, Pos2};
 
 /// How far a press may be above the border / below it and still grab it (100 % units).
 const BORDER_ABOVE: f32 = 3.0;
@@ -172,18 +174,84 @@ pub fn insertion_y(rows: &[Row], tops: &[f32], slot: usize) -> f32 {
     if slot < rows.len() { tops[slot] } else { tops.last().copied().unwrap_or(0.0) + rows.last().map_or(0.0, |r| r.h) }
 }
 
-/// What a [`LaneViewState`] holds of one lane; a value that is `None` is one the state does not touch.
+/// The colours of a channel and the format of its name.
 #[derive(Debug, Clone, Copy, PartialEq)]
+struct Look {
+    /// A discrete channel has none until it is given one.
+    color: Option<Color32>,
+    custom: bool,
+    name_color: Option<Color32>,
+    name_style: NameStyle,
+}
+
+/// How a channel is shown by the commands that are no steps of the history.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Shown {
+    visible: bool,
+    invert: bool,
+    remove_dc: bool,
+    adc_counts: bool,
+    stats: StatRows,
+    /// On the frequency, the vector and the circle diagram.
+    on: [bool; 3],
+    primary: bool,
+}
+
+/// What a [`LaneViewState`] holds of one lane; a value that is `None` is one the state does not touch.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct LaneView {
     height: Option<Option<f32>>,
     order: Option<Option<i32>>,
     /// The display limits, as [`crate::app::ChanView::window`] keeps them.
     window: Option<Option<Window>>,
+    /// The combined lane the channel is in.
+    group: Option<Option<u32>>,
+    mode: Option<ValueMode>,
+    look: Option<Look>,
+    shown: Option<Shown>,
 }
 
 impl LaneView {
-    fn of(height: Option<f32>, order: Option<i32>, window: Option<Window>) -> LaneView {
-        LaneView { height: Some(height), order: Some(order), window: Some(window) }
+    fn of_chan(c: &ChanView) -> LaneView {
+        LaneView {
+            height: Some(c.height),
+            order: Some(c.order),
+            window: Some(c.window),
+            group: Some(c.group),
+            mode: Some(c.mode),
+            look: Some(Look { color: Some(c.color), custom: c.custom_color, name_color: c.name_color, name_style: c.name_style }),
+            shown: Some(Shown { visible: c.visible, invert: c.invert, remove_dc: c.remove_dc, adc_counts: c.adc_counts, stats: c.stats, on: [c.on_freq, c.on_vector, c.on_circle], primary: c.primary }),
+        }
+    }
+
+    fn of_computed(c: &Computed) -> LaneView {
+        LaneView {
+            height: Some(c.height),
+            order: Some(c.order),
+            window: Some(c.window),
+            group: Some(c.group),
+            mode: Some(c.mode),
+            look: Some(Look { color: Some(c.color), custom: c.custom_color, name_color: c.name_color, name_style: c.name_style }),
+            shown: Some(Shown { visible: c.visible, invert: c.invert, remove_dc: c.remove_dc, adc_counts: c.adc_counts, stats: c.stats, on: [c.on_freq, c.on_vector, c.on_circle], primary: false }),
+        }
+    }
+
+    fn of_digital(visible: bool, f: &DigFlags) -> LaneView {
+        LaneView {
+            order: Some(f.order),
+            mode: Some(f.mode),
+            look: Some(Look { color: f.color, custom: false, name_color: f.name_color, name_style: f.name_style }),
+            shown: Some(Shown { visible, invert: f.invert, remove_dc: f.remove_dc, ..Shown::default() }),
+            ..LaneView::default()
+        }
+    }
+
+    fn only_place(self) -> LaneView {
+        LaneView { order: self.order, ..LaneView::default() }
+    }
+
+    fn without_place(self) -> LaneView {
+        LaneView { order: None, ..self }
     }
 
     /// The values that `other` has different; `None` when it has none.
@@ -192,19 +260,68 @@ impl LaneView {
             height: self.height.filter(|_| self.height != other.height),
             order: self.order.filter(|_| self.order != other.order),
             window: self.window.filter(|_| self.window != other.window),
+            group: self.group.filter(|_| self.group != other.group),
+            mode: self.mode.filter(|_| self.mode != other.mode),
+            look: self.look.filter(|_| self.look != other.look),
+            shown: self.shown.filter(|_| self.shown != other.shown),
         };
         (self != other).then_some(v)
     }
 
-    fn put(&self, height: &mut Option<f32>, order: &mut Option<i32>, window: &mut Option<Window>) {
-        *height = self.height.unwrap_or(*height);
-        *order = self.order.unwrap_or(*order);
-        *window = self.window.unwrap_or(*window);
+    fn put_chan(&self, c: &mut ChanView) {
+        c.height = self.height.unwrap_or(c.height);
+        c.order = self.order.unwrap_or(c.order);
+        c.window = self.window.unwrap_or(c.window);
+        c.group = self.group.unwrap_or(c.group);
+        c.mode = self.mode.unwrap_or(c.mode);
+        if let Some(l) = self.look {
+            (c.color, c.custom_color, c.name_color, c.name_style) = (l.color.unwrap_or(c.color), l.custom, l.name_color, l.name_style);
+        }
+        if let Some(s) = self.shown {
+            (c.visible, c.invert, c.remove_dc, c.adc_counts, c.stats, c.primary) = (s.visible, s.invert, s.remove_dc, s.adc_counts, s.stats, s.primary);
+            [c.on_freq, c.on_vector, c.on_circle] = s.on;
+        }
+    }
+
+    fn put_computed(&self, c: &mut Computed) {
+        c.height = self.height.unwrap_or(c.height);
+        c.order = self.order.unwrap_or(c.order);
+        c.window = self.window.unwrap_or(c.window);
+        c.group = self.group.unwrap_or(c.group);
+        c.mode = self.mode.unwrap_or(c.mode);
+        if let Some(l) = self.look {
+            (c.color, c.custom_color, c.name_color, c.name_style) = (l.color.unwrap_or(c.color), l.custom, l.name_color, l.name_style);
+        }
+        if let Some(s) = self.shown {
+            (c.visible, c.invert, c.remove_dc, c.adc_counts, c.stats) = (s.visible, s.invert, s.remove_dc, s.adc_counts, s.stats);
+            [c.on_freq, c.on_vector, c.on_circle] = s.on;
+        }
+    }
+
+    fn put_digital(&self, visible: &mut bool, f: &mut DigFlags) {
+        f.order = self.order.unwrap_or(f.order);
+        f.mode = self.mode.unwrap_or(f.mode);
+        if let Some(l) = self.look {
+            (f.color, f.name_color, f.name_style) = (l.color, l.name_color, l.name_style);
+        }
+        if let Some(s) = self.shown {
+            (*visible, f.invert, f.remove_dc) = (s.visible, s.invert, s.remove_dc);
+        }
     }
 }
 
-/// The lanes' heights, places and display limits (see [`Doc::lane_view_state`]): what an undo of a record step leaves
-/// alone, and, cut down to what a change touched, both sides of a lane step ([`ViewStep::Lanes`]).
+/// What one side of a lane step does with a horizontal visor, which separating channels takes off them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Level {
+    /// It comes back, while it is on no channel. A computed channel by its [`Computed::seq`].
+    Back(HVizir, Option<u64>),
+    /// It goes from this channel.
+    Off(ChanKey, Option<u64>),
+}
+
+/// The lanes' heights, places and display limits, which channels are combined, and how each is shown (see
+/// [`Doc::lane_view_state`]): what an undo of a record step leaves alone, and, cut down to what a change touched, both
+/// sides of a lane step ([`ViewStep::Lanes`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaneViewState {
     /// The file channels' ids, by which the state finds its channels again after a merge.
@@ -217,6 +334,11 @@ pub struct LaneViewState {
     computed: Vec<(String, u64, LaneView)>,
     /// The added time axes' places, by id.
     axes: Vec<(u32, AxisPlace)>,
+    /// The axes themselves: in a step only when it changed more of them than their places, and put in only by one.
+    list: Option<Vec<TimeAxis>>,
+    /// The horizontal visors as they are; in a step [`LaneViewState::levels`] instead.
+    hviz: [(HVizir, Option<u64>); 2],
+    levels: [Option<Level>; 2],
     /// The discrete channels' names in the file ([`Doc::file_key`]), which a rename leaves, by which they, and an axis among
     /// them, find their places again after a merge.
     digital: Vec<String>,
@@ -225,21 +347,28 @@ pub struct LaneViewState {
 }
 
 impl LaneViewState {
-    /// The state without the places, for a record step that gave them itself: they stay the step's own.
-    pub(crate) fn without_places(mut self) -> LaneViewState {
+    fn each(&mut self, f: impl Fn(LaneView) -> LaneView) {
         for v in self.chans.iter_mut().chain(&mut self.digs).flatten().chain(self.computed.iter_mut().map(|c| &mut c.2)) {
-            v.order = None;
+            *v = f(*v);
         }
-        self.axes.clear();
+    }
+
+    /// The state's places alone, for a deletion, whose undo gives them back and leaves the rest.
+    pub(crate) fn only_places(mut self) -> LaneViewState {
+        self.each(LaneView::only_place);
+        self.list = None;
         self
     }
 
-    /// The state's places alone, for a deletion, whose undo gives them back and leaves the heights and the limits.
-    pub(crate) fn only_places(mut self) -> LaneViewState {
-        for v in self.chans.iter_mut().chain(&mut self.digs).flatten().chain(self.computed.iter_mut().map(|c| &mut c.2)) {
-            (v.height, v.window) = (None, None);
-        }
-        self
+    /// Without the formula channels that are not among `these` ([`Computed::seq`]).
+    pub(crate) fn forget_formulas(&mut self, d: &Doc, these: &std::collections::BTreeSet<u64>) {
+        let formula = |seq: u64| d.computed.iter().any(|c| c.seq == seq && crate::setfile::is_formula(c));
+        self.computed.retain(|c| these.contains(&c.1) || !formula(c.1));
+    }
+
+    /// Whether it changes what the values of a channel are shown as, or which are combined: the diagrams follow.
+    fn of_values(&self) -> bool {
+        self.chans.iter().chain(&self.digs).flatten().chain(self.computed.iter().map(|c| &c.2)).any(|v| v.group.is_some() || v.mode.is_some())
     }
 
     fn of_computed(&self, c: &crate::app::Computed) -> Option<&LaneView> {
@@ -251,7 +380,7 @@ impl LaneViewState {
         !self.axes.is_empty() || self.chans.iter().chain(&self.digs).flatten().chain(self.computed.iter().map(|c| &c.2)).any(|v| v.order.is_some())
     }
 
-    /// Whether any row has another place in `other`, a state of the same channels.
+    /// Whether any row has another place in `other`, a state of the same channels; an added or a deleted axis makes it so.
     fn placed_unlike(&self, other: &LaneViewState) -> bool {
         let orders = |s: &LaneViewState| -> Vec<_> { s.chans.iter().chain(&s.digs).map(|v| v.and_then(|v| v.order)).collect() };
         let computed = |s: &LaneViewState| -> Vec<_> { s.computed.iter().map(|c| (c.1, c.2.order)).collect() };
@@ -260,7 +389,8 @@ impl LaneViewState {
 }
 
 /// A finished change of the view that is one undo step (#394): a lane-height drag or reset (every lane it acted on
-/// together), a lane move, a vertical zoom step on the selected lanes, a change of the display limits (#533); a vertical zoom step with no lane selected; a
+/// together), a lane move, a vertical zoom step on the selected lanes, a change of the display limits (#533), channels combined
+/// or separated (#556), their colours and the format of their names, an added time axis and what is done with it; a vertical zoom step with no lane selected; a
 /// panel-width drag or reset. It holds only what the change touched, as it was before and after, so undoing it leaves
 /// alone every other lane and every change made outside the history. The places are one thing, a number for each row in one
 /// count: a step that changed any holds all of them, as what comes in between may count the rows anew.
@@ -279,8 +409,8 @@ pub enum ViewStep {
 }
 
 impl ViewStep {
-    /// The lane step from `before` to `after` (both of the same document, taken around one change), cut down to the
-    /// heights, places and limits that changed; `None` when none did.
+    /// The lane step from `before` to `after` (both of the same document, taken around one change), cut down to what
+    /// changed; `None` when nothing did.
     pub(crate) fn lanes(before: LaneViewState, after: LaneViewState) -> Option<ViewStep> {
         if before.ids != after.ids || before.chans.len() != after.chans.len() {
             return None;
@@ -288,19 +418,43 @@ impl ViewStep {
         let placed = before.placed_unlike(&after);
         let unlike = |c: &LaneView, o: &LaneView| match c.unlike(o) {
             v if !placed => v,
-            v => Some(LaneView { order: c.order, ..v.unwrap_or(LaneView { height: None, order: None, window: None }) }),
+            v => Some(LaneView { order: c.order, ..v.unwrap_or_default() }),
         };
         let all = |s: &[Option<LaneView>], other: &[Option<LaneView>]| -> Vec<Option<LaneView>> { s.iter().zip(other).map(|(c, o)| unlike(c.as_ref()?, o.as_ref()?)).collect() };
+        let what = |s: &LaneViewState| s.list.iter().flatten().map(|a| TimeAxis { place: AxisPlace::Analog(None), ..a.clone() }).collect::<Vec<_>>();
+        let listed = what(&before) != what(&after);
+        let taken = [0, 1].map(|n| Some(before.hviz[n]).filter(|(h, _)| h.chan.is_some() && after.hviz[n].0.chan.is_none()));
         let cut = |s: &LaneViewState, other: &LaneViewState| LaneViewState {
             ids: s.ids.clone(),
             chans: all(&s.chans, &other.chans),
             computed: s.computed.iter().filter_map(|(n, seq, c)| Some((n.clone(), *seq, unlike(c, &other.computed.iter().find(|o| o.0 == *n)?.2)?))).collect(),
             axes: s.axes.iter().filter(|_| placed).copied().collect(),
+            list: s.list.clone().filter(|_| listed),
+            hviz: Default::default(),
+            levels: [None; 2],
             digital: s.digital.clone(),
             digs: all(&s.digs, &other.digs),
         };
-        let (b, a) = (cut(&before, &after), cut(&after, &before));
-        (a.chans.iter().chain(&a.digs).any(Option::is_some) || !a.computed.is_empty() || !a.axes.is_empty()).then_some(ViewStep::Lanes { before: Box::new(b), after: Box::new(a) })
+        let (mut b, mut a) = (cut(&before, &after), cut(&after, &before));
+        b.levels = taken.map(|t| t.map(|(h, seq)| Level::Back(h, seq)));
+        a.levels = taken.map(|t| t.and_then(|(h, seq)| Some(Level::Off(h.chan?, seq))));
+        (placed || listed || a.chans.iter().chain(&a.digs).any(Option::is_some) || !a.computed.is_empty()).then_some(ViewStep::Lanes { before: Box::new(b), after: Box::new(a) })
+    }
+
+    /// The step of the channels' colours and their names' formats alone, whatever else changed from `before` to `after`.
+    pub(crate) fn looks(mut before: LaneViewState, mut after: LaneViewState) -> Option<ViewStep> {
+        for s in [&mut before, &mut after] {
+            s.each(|v| LaneView { look: v.look, ..LaneView::default() });
+            (s.list, s.hviz) = (None, Default::default());
+        }
+        ViewStep::lanes(before, after)
+    }
+
+    /// Whether it changed no more than the heights, the places and the limits, or the whole view's sizes.
+    pub(crate) fn of_lanes_only(&self) -> bool {
+        let ViewStep::Lanes { after: s, .. } = self else { return true };
+        let more = |v: &LaneView| v.group.is_some() || v.mode.is_some() || v.look.is_some();
+        s.list.is_none() && s.levels == [None; 2] && !s.chans.iter().chain(&s.digs).flatten().chain(s.computed.iter().map(|c| &c.2)).any(more)
     }
 
     /// The panel step, `None` when the width did not change.
@@ -595,10 +749,60 @@ impl Doc {
         self.mixed().then(|| self.row_order().into_iter().rev().find_map(|k| self.lane_order_of(k).filter(|_| self.analog_lane(k)))).flatten()
     }
 
+    /// Runs `change` as one lane step of the history, if it changes anything such a step holds.
+    pub(crate) fn lane_step(&mut self, change: impl FnOnce(&mut Doc)) {
+        let before = self.lane_view_state();
+        change(self);
+        let step = ViewStep::lanes(before, self.lane_view_state());
+        self.push_view_step(step);
+    }
+
+    /// Pushes a finished change of the view, clearing the redo history; `None` (nothing changed) pushes nothing.
+    pub(crate) fn push_view_step(&mut self, step: Option<ViewStep>) {
+        if let Some(step) = step {
+            self.undo.push(crate::app::UndoStep::View(step));
+            self.redo.clear();
+        }
+    }
+
     /// One side of a lane step goes in, or the places from before a deletion ([`Doc::put_lane_view_state`]). A computed
-    /// channel made since does not know the count of its places: it comes where a new one does.
-    pub(crate) fn put_lane_step(&mut self, s: &LaneViewState) {
+    /// channel made since does not know the count of its places: it comes where a new one does. Returns whether the
+    /// diagrams have to follow.
+    pub(crate) fn put_lane_step(&mut self, s: &LaneViewState) -> bool {
+        if let Some(list) = &s.list {
+            self.axes.clone_from(list);
+            let gone: Vec<ChanKey> = self.selection.iter().copied().chain(self.sel_anchor).filter(|k| matches!(k, ChanKey::Axis(id) if self.axis(*id).is_none_or(|a| !a.visible))).collect();
+            gone.into_iter().for_each(|k| self.deselect(k));
+        }
         self.put_lane_view_state(s);
+        for (n, level) in s.levels.iter().enumerate() {
+            let key = |k: ChanKey, seq: Option<u64>| match (k, seq) {
+                (_, Some(seq)) => self.computed.iter().position(|c| c.seq == seq).map(ChanKey::Computed),
+                // (A merge since has moved it.)
+                (ChanKey::Analog(i), _) if s.ids.len() != self.osc.analog.len() => self.osc.analog.iter().position(|a| Some(&a.id) == s.ids.get(i)).map(ChanKey::Analog),
+                _ => Some(k),
+            };
+            match *level {
+                Some(Level::Back(h, seq)) if self.hviz[n].chan.is_none() => {
+                    if let Some(k) = h.chan.and_then(|k| key(k, seq)) {
+                        self.hviz[n] = HVizir { chan: Some(k), ..h };
+                    }
+                }
+                Some(Level::Off(k, seq)) if self.hviz[n].chan.is_some() && self.hviz[n].chan == key(k, seq) => self.hviz[n] = HVizir::default(),
+                _ => {}
+            }
+        }
+        // (The values of a computed channel are kept as it shows them.)
+        for j in 0..self.computed.len() {
+            if s.of_computed(&self.computed[j]).is_some_and(|v| v.mode.is_some()) {
+                self.reflag_computed(j);
+            }
+        }
+        self.put_places_of_new(s);
+        s.of_values()
+    }
+
+    fn put_places_of_new(&mut self, s: &LaneViewState) {
         if !s.has_places() {
             return;
         }
@@ -616,17 +820,20 @@ impl Doc {
         (0..self.osc.digital.len()).map(|i| self.file_key(na + i)).collect()
     }
 
-    /// Every lane's height, place and display limits. An undo of a record step must not take them back (they change by lane steps
-    /// only), so they are read before the snapshot is put in and given again after it (computed channels by name); a
+    /// Every lane's height, place and display limits, and the rest a [`LaneViewState`] holds. An undo of a record step must not take them back (they
+    /// change by lane steps, or outside the history), so they are read before the snapshot is put in and given again after it (computed channels by name); a
     /// lane step keeps this state, cut down, from before and after its change ([`ViewStep::lanes`]).
     pub(crate) fn lane_view_state(&self) -> LaneViewState {
         LaneViewState {
             ids: self.osc.analog.iter().map(|a| a.id.clone()).collect(),
-            chans: self.chans.iter().map(|c| Some(LaneView::of(c.height, c.order, c.window))).collect(),
-            computed: self.computed.iter().map(|c| (c.name.clone(), c.seq, LaneView::of(c.height, c.order, c.window))).collect(),
+            chans: self.chans.iter().map(|c| Some(LaneView::of_chan(c))).collect(),
+            computed: self.computed.iter().map(|c| (c.name.clone(), c.seq, LaneView::of_computed(c))).collect(),
             axes: self.axes.iter().map(|a| (a.id, a.place)).collect(),
+            list: Some(self.axes.clone()),
+            hviz: self.hviz.map(|h| (h, if let Some(ChanKey::Computed(j)) = h.chan { self.computed.get(j).map(|c| c.seq) } else { None })),
+            levels: [None; 2],
             digital: self.digital_keys(),
-            digs: self.digital_orders().map(|o| Some(LaneView { height: None, order: Some(o), window: None })).collect(),
+            digs: (0..self.osc.digital.len()).map(|i| Some(LaneView::of_digital(self.digital_visible.get(i).copied().unwrap_or(true), &self.dig(i)))).collect(),
         }
     }
 
@@ -637,6 +844,8 @@ impl Doc {
     /// (or does not touch) keeps what it has, as do all of them when ids repeat.
     ///
     /// The numbers of a mixed view count all its rows: when the channels of either kind cannot be told, no row takes one.
+    /// Nor does a channel go into a combined lane, whose other channels cannot be told; a combined lane one of whose channels is
+    /// gone is not made again.
     pub(crate) fn put_lane_view_state(&mut self, s: &LaneViewState) {
         // For each channel of `now` its number in `was`; `None` when that cannot be told.
         fn places(now: &[String], was: &[String]) -> Option<Vec<Option<usize>>> {
@@ -652,22 +861,33 @@ impl Doc {
         let mixed = self.mixed() || s.digs.iter().flatten().any(|v| matches!(v.order, Some(Some(_))));
         let numbers = !mixed || (analog.is_some() && digital.is_some());
         let ranked = analog.is_some() && numbers;
-        let of = |v: &LaneView| if numbers { *v } else { LaneView { order: None, ..*v } };
+        let told = analog.is_some();
+        let of = |v: &LaneView| if numbers { *v } else { v.without_place() };
+        let of = |v: &LaneView| if told { of(v) } else { LaneView { group: None, ..of(v) } };
         for (c, k) in self.chans.iter_mut().zip(analog.into_iter().flatten()) {
             if let Some(v) = k.and_then(|k| s.chans[k].as_ref()) {
-                of(v).put(&mut c.height, &mut c.order, &mut c.window);
+                of(v).put_chan(c);
             }
         }
-        for c in &mut self.computed {
+        for c in &mut *self.computed {
             if let Some(v) = s.of_computed(c) {
-                of(v).put(&mut c.height, &mut c.order, &mut c.window);
+                of(v).put_computed(c);
             }
         }
         for (i, k) in digital.into_iter().flatten().enumerate() {
-            let order = k.and_then(|k| of(s.digs[k].as_ref()?).order);
-            if let Some(order) = order.filter(|&o| o != self.dig(i).order) {
-                self.dig_mut(i).order = order;
+            let Some(v) = k.and_then(|k| s.digs[k].as_ref()) else { continue };
+            self.digital_visible.resize(self.osc.digital.len(), true);
+            let (mut visible, mut flags) = (self.digital_visible[i], self.dig(i));
+            of(v).put_digital(&mut visible, &mut flags);
+            self.digital_visible[i] = visible;
+            if flags != self.dig(i) {
+                *self.dig_mut(i) = flags;
             }
+        }
+        if told && s.chans.iter().flatten().chain(s.computed.iter().map(|c| &c.2)).any(|v| v.group.is_some()) {
+            let here = |c: &(String, u64, LaneView)| self.computed.iter().any(|x| x.seq == c.1 || x.name == c.0);
+            let broken = s.computed.iter().filter(|c| !here(c)).filter_map(|c| c.2.group.flatten()).collect();
+            self.settle_groups(&broken);
         }
         // The axes' places. A step across a merge has them in this document's numbers (`a.place`, as the record's side of the
         // step left it) and in the other list's (`s`); the second is taken only for what can be told from it.
@@ -876,17 +1096,19 @@ mod tests {
     #[test]
     fn a_new_step_clears_the_redo_history_whatever_its_kind() {
         let mut app = demo_app();
-        app.snapshot_undo();
-        app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let rate = |app: &App| app.active_doc().unwrap().osc.rate_r;
+        let own = rate(&app);
+        app.apply_file_rate(0, "1250").unwrap();
+        assert_ne!(rate(&app), own);
         app.dispatch(Command::Undo);
-        assert_eq!((app.active_doc().unwrap().computed.len(), app.active_doc().unwrap().redo.len()), (0, 1));
+        assert_eq!((rate(&app), app.active_doc().unwrap().redo.len()), (own, 1));
         app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
         app.dispatch(Command::ZoomY(true));
         let zoomed = app.active_doc().unwrap().chans[0].height;
         assert!(zoomed.is_some());
         assert!(app.active_doc().unwrap().redo.is_empty(), "the lane step cleared the redo of the record step");
         app.dispatch(Command::Redo);
-        assert_eq!((app.active_doc().unwrap().computed.len(), app.active_doc().unwrap().chans[0].height), (0, zoomed), "nothing to redo");
+        assert_eq!((rate(&app), app.active_doc().unwrap().chans[0].height), (own, zoomed), "nothing to redo");
         app.dispatch(Command::Undo);
         assert_eq!((app.active_doc().unwrap().chans[0].height, app.active_doc().unwrap().redo.len()), (None, 1));
         app.snapshot_undo();
@@ -955,7 +1177,7 @@ mod tests {
         d.chans[2].height = Some(2.0);
         let Some(ViewStep::Lanes { before, after }) = ViewStep::lanes(s0, d.lane_view_state()) else { panic!("a step") };
         assert_eq!(after.chans.iter().filter(|c| c.is_some()).count(), 1);
-        let height = |h| Some(LaneView { height: Some(h), order: None, window: None });
+        let height = |h| Some(LaneView { height: Some(h), ..LaneView::default() });
         assert_eq!((before.chans[2], after.chans[2]), (height(None), height(Some(2.0))));
         assert_eq!(ViewStep::panel(Some(300.0), Some(300.0)), None);
     }
@@ -1071,13 +1293,7 @@ mod tests {
         crate::dpi::set(96);
         let mut app = demo_app();
         let analog: Vec<ChanKey> = keys(&app).into_iter().filter(|k| !matches!(k, ChanKey::Digital(_))).collect();
-        app.snapshot_undo();
-        {
-            let d = app.active_doc_mut().unwrap();
-            d.selection = [analog[0], analog[1]].into_iter().collect();
-            assert!(d.combine_selected());
-            d.selection.clear();
-        }
+        app.apply_file_rate(0, "1250").unwrap();
         let moved_key = *analog.last().unwrap();
         {
             let d = app.active_doc_mut().unwrap();
@@ -1087,9 +1303,9 @@ mod tests {
         let (ranks, heights) = (app.active_doc().unwrap().chans.iter().map(|c| c.order).collect::<Vec<_>>(), (app.active_doc().unwrap().height_factor(analog[2]), app.active_doc().unwrap().height_factor(moved_key)));
         app.dispatch(Command::Undo);
         let d = app.active_doc().unwrap();
-        assert!(d.chans[0].group.is_none() && d.chans[1].group.is_none(), "the combine was undone");
+        assert_ne!(d.osc.rate_r, 1250.0, "the rate was undone");
         assert_eq!(d.chans.iter().map(|c| c.order).collect::<Vec<_>>(), ranks, "the places stay");
-        assert_eq!(keys(&app)[0], moved_key, "the moved lane is still first (the ungrouped lane shows again)");
+        assert_eq!(keys(&app)[0], moved_key, "the moved lane is still first");
         assert_eq!((d.height_factor(analog[2]), d.height_factor(moved_key)), heights, "the heights stay");
     }
 }

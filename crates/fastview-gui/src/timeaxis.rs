@@ -6,7 +6,7 @@
 //! - **Place**: among the analog-kind lanes, and anywhere in a view whose rows are mixed, an axis has a place number as the
 //!   rows there have (`lanesize`), so it is moved with them; among discrete rows in the record's order it stands before one
 //!   of them ([`AxisPlace`]).
-//! - **Undo**: adding, deleting and changing an axis are record steps; a move is a lane step.
+//! - **Undo**: adding, deleting, changing and moving an axis are lane steps, which leave all but the axes and the rows' places alone.
 //!
 //! An axis is no channel: it is known by an id that lasts ([`ChanKey::Axis`]), is never combined or resized, and the
 //! channel commands leave it alone.
@@ -373,22 +373,11 @@ impl Doc {
 }
 
 impl App {
-    /// Runs `change` on the document `ai` as one record step of its history, if it changes the axes.
+    /// Runs `change` on the document `ai` as one step of its history ([`Doc::lane_step`]), if it changes the axes.
     pub(crate) fn axis_step(&mut self, ai: usize, change: impl FnOnce(&mut Doc)) {
         if let Some(d) = self.docs.get_mut(ai) {
-            axis_step(d, change);
+            d.lane_step(change);
         }
-    }
-}
-
-/// [`App::axis_step`] on the document itself.
-pub(crate) fn axis_step(d: &mut Doc, change: impl FnOnce(&mut Doc)) {
-    let (mut before, axes, order) = (App::snapshot_of_doc(d), d.axes.clone(), d.lane_orders());
-    change(d);
-    if d.axes != axes {
-        // A deleted axis comes back at its number, which means its place only beside the other rows' ones from then.
-        before.places = d.lane_orders() != order || d.axes.len() < axes.len();
-        App::push_undo(d, before);
     }
 }
 
