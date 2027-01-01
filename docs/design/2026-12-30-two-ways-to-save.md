@@ -62,7 +62,8 @@ After Save As the new record stays in the tab. «Налаштування з ф�
    Undo starts anew when channels were made or merged by the save; without any (nothing computed or pasted) it stays as today.
 8. The originals are never written unless the user chooses them in the dialog and answers its question. The proposed name
    differs from the original's when the new record differs from it (`rec_merged` today; one rule for both).
-9. **The archive** (`.zip`) holds the record in the same form as today; it is not part of this.
+9. **The archive** (`.zip`) holds the record in the same form as today; it is not part of this. (0.12.0: it holds the record as
+   it is shown, [below](#the-archive-649-0120).)
 
 ## Texts
 
@@ -166,5 +167,23 @@ Save As asks before it empties or replaces a `.hdr`, beside a record file that i
 names the record file only. It does not ask for the comment the record came with, nor when the record file is not written.
 The rules are in [comtrade.md](../comtrade.md#a-records-comment-is-its-own).
 
-The archive (`.zip`) keeps its form (point 9 above) but writes its names in the page a new record would (#594): 1251 when a
-name needs it. When an open would guess another page from those names, it holds a `.set` with the page alone.
+## The settings of `rec.cfg` and `rec.cff` are their own (#650, 0.12.0)
+
+The `.set` went by the file's name only too, so each of the two opened with what the other had saved: the settings, the
+comment, the code page (and names read in the wrong one). The rule: **a `.set` says which of the two it was saved for, and the
+other one does not use it but has a file of its own, `rec.cfg.set` or `rec.cff.set`.** A `.set` without the note is for both; the
+first of the two that is saved then leaves it to the other. Nothing is asked, as nothing is replaced: a Save As of `rec.cff` as
+`rec.cfg` leaves the settings of `rec.cff` alone. Save As asks still about a file left from a record that is gone.
+
+Considered: one file with a question before the other record's settings are replaced (one of the two always loses them);
+one file with the settings of both (an older version would read, and write, the wrong half).
+
+## The archive (#649, 0.12.0)
+
+> так, додай .set і коментар до архіву у 0.12
+
+The archive holds the record as it is shown, so that what is unpacked on another computer looks as in the tab: the record's own
+files with what Save would write at that moment, or, after a paste, a merge or a deletion, the new record as Save As would write
+it in the record's own type, its computed channels staying formulas. The disk and the document stay as they are. The window of
+Save As is not shown; what its notes would say comes in one box after the archive is written. The rules are in
+[comtrade.md](../comtrade.md#the-archive-архів-осцилограми-zip).

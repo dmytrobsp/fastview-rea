@@ -3689,24 +3689,46 @@ impl App {
         });
     }
 
-    /// Archive the active record (COMTRADE + CSV) into a `.zip` for sending.
+    /// Archive the active record into a `.zip` for sending: its files with the settings and the comment, as it is shown
+    /// ([`App::pack_record`]), and a CSV of its values.
     pub fn archive_record(&mut self) {
         let Some(d) = self.active_doc() else {
             self.status = tr("status-no-record-archive");
             return;
         };
+        // Pasted channels go into the record: refused as «Об'єднати» is, before a file is asked for.
+        if let Some(why) = d.merge_refusal() {
+            self.dlg.push_alert_icon(why, crate::dialogs::MsgIcon::Error);
+            return;
+        }
         let (name, serial) = (format!("{}.zip", d.name), d.serial);
         let dlg = crate::dialogs::file_dialog().add_filter("ZIP", &["zip"]).set_file_name(name);
         self.pick(crate::sysdlg::Job::Save(dlg), move |app, _, picked| {
             let Some((path, _)) = picked else { return };
-            let Some(d) = app.doc_by_serial(serial).and_then(|i| app.docs.get_mut(i)) else { return };
-            d.drop_bar_position();
-            let csv = Self::csv_string(d);
-            let files = d.archive_files().into_iter().chain([("csv", csv.into_bytes())]);
-            let zip = crate::util::zip_store(&files.map(|(ext, b)| (format!("{}.{ext}", d.name), b)).collect::<Vec<_>>());
-            match std::fs::write(&path, zip) {
-                Ok(()) => app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]),
-                Err(e) => app.status = tr_args("status-archive-error", &[("error", e.to_string().into())]),
+            let Some(ai) = app.doc_by_serial(serial) else { return };
+            app.docs[ai].drop_bar_position();
+            let packed = match app.pack_record(ai, Self::csv_string) {
+                Ok(p) => p,
+                Err(e) => return app.dlg.push_alert_icon(e, crate::dialogs::MsgIcon::Error),
+            };
+            let name = &app.docs[ai].name;
+            let zip = crate::util::zip_store(&packed.files.into_iter().map(|(ext, b)| (format!("{name}.{ext}"), b)).collect::<Vec<_>>());
+            let zip = match zip {
+                Ok(z) => z,
+                Err(size) => {
+                    let size = format!("{:.1}", size as f64 / f64::from(1u32 << 30));
+                    return app.dlg.push_alert_icon(tr_args("archive-too-large", &[("size", size.into())]), crate::dialogs::MsgIcon::Error);
+                }
+            };
+            // (An archive that is there stays when the new one cannot be written.)
+            match crate::recfiles::write_all(&[(path.clone(), zip)]) {
+                Ok(()) => {
+                    app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]);
+                    if !packed.notes.is_empty() {
+                        app.dlg.push_alert(tr_args("archive-notes", &[("notes", packed.notes.join("\n").into())]));
+                    }
+                }
+                Err(e) => app.dlg.push_alert(crate::setfile::failed_save_text(&e.to_string(), &path)),
             }
         });
     }
@@ -6504,19 +6526,20 @@ mod undo_gap_tests {
         }
     }
 
-    /// #540: a `.cff` whose comment section has gained CRs is saved with one line end, as `.cff` and as `.cfg`.
+    /// #540: a `.cff` whose comment section has gained CRs is saved with one line end, as `.cff` and as `.cfg`. (The last one
+    /// is the section's own, #685.)
     #[test]
     fn a_damaged_cff_comment_section_heals() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened_cff(dir.path(), Some("one\r\r\r\ntwo\r\n"), None);
-        assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo\r\n"));
+        assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo"));
         assert!(!close_asks(&mut app), "not modified");
         save_as(&mut app, dir.path(), "copy.cff");
         let bytes = std::fs::read(dir.path().join("copy.cff")).unwrap();
         assert_eq!(fvb_core::comtrade::parse_cff(&bytes, Encoding::Cp1251).unwrap().1.hdr.as_deref(), Some("one\r\ntwo\r\n"));
-        assert_eq!(comment_of_file(dir.path(), "copy.cff"), "one\r\ntwo\r\n", "opened again");
+        assert_eq!(comment_of_file(dir.path(), "copy.cff"), "one\r\ntwo", "opened again");
         save_as(&mut app, dir.path(), "copy.cfg");
-        assert_eq!(std::fs::read(dir.path().join("copy.hdr")).unwrap(), b"one\r\ntwo\r\n");
+        assert_eq!(std::fs::read(dir.path().join("copy.hdr")).unwrap(), b"one\r\ntwo");
     }
 
     /// The document 0 saved as `name` in `dir`.

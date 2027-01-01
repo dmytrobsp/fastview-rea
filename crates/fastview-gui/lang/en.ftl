@@ -648,7 +648,15 @@ status-no-record-archive = No record to archive.
 
 status-archived = Archive saved: { $path }
 
-status-archive-error = Archive error: { $error }
+# $size: the gigabytes the archive would have.
+archive-too-large = The archive is not saved: it would have { $size } GB, and a .zip file holds less than 4 GB. Send the files of the oscillogram without an archive.
+
+# After the archive is written. $notes: what its files do not keep, a line each.
+archive-notes =
+    The archive is saved, but it does not have everything that is in this tab:
+    { $notes }
+# $names: channels.
+archive-note-angle = The angle of { $names } is lost: channels they were computed from have been deleted, and there is no formula for them any more.
 
 status-no-record-image = No record to print or export as an image.
 

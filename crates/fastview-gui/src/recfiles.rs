@@ -11,6 +11,12 @@ use tempfile::TempPath;
 const REPLACE: Duration = Duration::from_millis(500);
 const PUT_BACK: Duration = Duration::from_millis(2000);
 
+#[cfg(test)]
+thread_local! {
+    /// The disk is full after so many bytes of a file, on this thread.
+    pub static FULL_AFTER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 /// Writes `files`, all of them or none. Each is written whole to a temporary file in its folder first; then they take
 /// the places in the order given, the files there before set aside until the last one is in, and put back when one
 /// cannot be placed. So the disk has to hold the old and the new ones together, and the folder to take a new file.
@@ -31,6 +37,11 @@ pub fn write_all(files: &[(PathBuf, Vec<u8>)]) -> Result<()> {
             Err(e) => return Err(e),
         };
         let mut t = beside(&file, ".castor-")?;
+        #[cfg(test)]
+        if let Some(n) = FULL_AFTER.get().filter(|n| *n < bytes.len()) {
+            t.write_all(&bytes[..n])?;
+            return Err(ErrorKind::StorageFull.into());
+        }
         t.write_all(bytes)?;
         t.as_file().sync_all()?;
         #[cfg(unix)]
