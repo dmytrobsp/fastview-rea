@@ -266,9 +266,27 @@ pub fn scan(root: &Path, recursive: bool, cancel: &AtomicBool) -> Vec<Found> {
     out
 }
 
+/// The files deleted with all the records `chosen`, each once.
+pub fn companions_of_all(chosen: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for p in chosen.iter().flat_map(|p| companions_with(p, chosen)) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
 /// Files deleted together with `path`: the existing companions
-/// of its kind.
+/// of its kind, and of the settings those of this record, not of another one of the name (#650).
+#[cfg(test)]
 pub fn companions(path: &Path) -> Vec<PathBuf> {
+    companions_with(path, &[])
+}
+
+/// The existing companions of `path`, with the settings that are the other record's of the name too when that one is among
+/// the `chosen`.
+fn companions_with(path: &Path, chosen: &[PathBuf]) -> Vec<PathBuf> {
     let s = path.to_string_lossy().to_lowercase();
     let exts: &[&str] = match &s[s.len().saturating_sub(4)..] {
         ".cfg" => &["dat", "hdr", "ini", "inf", "set"],
@@ -282,6 +300,9 @@ pub fn companions(path: &Path) -> Vec<PathBuf> {
     let mut out = vec![path.to_path_buf()];
     let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) else { return out };
     let Ok(entries) = std::fs::read_dir(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }) else { return out };
+    let sets = fvb_core::recset::SetFiles::of(path);
+    let both = sets.other().is_some_and(|o| chosen.iter().any(|c| crate::app::same_file(c, o)));
+    let of_other = |p: &PathBuf| !both && sets.of_other().is_some_and(|s| crate::app::same_file(s, p));
     let mut found: Vec<(usize, PathBuf)> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
@@ -290,9 +311,10 @@ pub fn companions(path: &Path) -> Vec<PathBuf> {
             let ext = p.extension()?.to_string_lossy().to_lowercase();
             exts.iter().position(|e| *e == ext).map(|i| (i, p))
         })
+        .filter(|(i, p)| exts[*i] != "set" || !of_other(p))
         .collect();
     found.sort();
-    out.extend(found.into_iter().map(|(_, p)| p));
+    out.extend(found.into_iter().map(|(_, p)| p).chain(sets.named().map(Path::to_path_buf)));
     out
 }
 
@@ -1058,7 +1080,7 @@ impl App {
                     // Every selected file and its companions in
                     // one shell delete — to the recycle bin unless Shift is
                     // held; the shell asks, not the program.
-                    let paths: Vec<PathBuf> = f.selected.iter().flat_map(|&i| companions(&f.files[i].path)).collect();
+                    let paths: Vec<PathBuf> = companions_of_all(&f.selected.iter().map(|&i| f.files[i].path.clone()).collect::<Vec<_>>());
                     let permanent = ui.input(|i| i.modifiers.shift);
                     if cfg!(windows) {
                         delete_req = Some((paths, permanent));
