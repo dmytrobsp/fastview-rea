@@ -93,6 +93,35 @@ fn wave_app(chans: &[PhasorChan], hz: usize, harmonics: &[f64]) -> App {
     app
 }
 
+/// The text and the data of a record of `n` samples at 1000 Hz in a network of 50 Hz, revision 1999, ASCII: a voltage Ua
+/// whose number 0 is 500 V, a current Ia, and a frequency F of 49.5 Hz. `missing`: whether sample `k` of channel `i` is marked
+/// as missing.
+pub fn gap_files(n: usize, missing: &dyn Fn(usize, usize) -> bool) -> (String, String) {
+    let mut cfg = String::from("S,D,1999\n3,3A,1D\n1,Ua,A,,V,0.01,500,0,-99998,99998,1,1,S\n2,Ia,A,,A,0.001,0,0,-99998,99998,1,1,S\n3,F,,,Hz,0.01,0,0,-99998,99998,1,1,S\n1,D1,,,0\n");
+    cfg += &format!("50\n1\n1000,{n}\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
+    let mut dat = String::new();
+    for k in 0..n {
+        let at = std::f64::consts::TAU * k as f64 / 20.0;
+        let numbers = [(80.0 * at.sin() + 4.0 * (3.0 * at).sin() - 500.0) / 0.01, (5.0 * (at - 0.6).sin() + 0.5) / 0.001, 4950.0];
+        dat += &format!("{},{}", k + 1, k * 1000);
+        for (i, x) in numbers.iter().enumerate() {
+            dat += &if missing(i, k) { ",99999".to_string() } else { format!(",{}", x.round() as i64) };
+        }
+        dat += &format!(",{}\n", k / 50 % 2);
+    }
+    (cfg, dat)
+}
+
+/// The application with the record of [`gap_files`] as its only document, without a frequency correction.
+pub fn gap_app(n: usize, missing: &dyn Fn(usize, usize) -> bool) -> App {
+    let (cfg, dat) = gap_files(n, missing);
+    let mut app = App::new();
+    app.add_doc(Doc::new(fvb_core::comtrade::parse(&cfg, dat.as_bytes()).expect("the synthetic record"), "gaps".into()));
+    app.docs[0].osc.freq_sel = -1;
+    app.recompute_doc(0);
+    app
+}
+
 /// What [`plane_app`] adds to the synthetic record: impedances and powers for the circle diagram, pairs of currents for
 /// the differential one, up to six of each.
 #[derive(Clone, Copy, Default)]

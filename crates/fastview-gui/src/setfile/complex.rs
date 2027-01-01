@@ -725,7 +725,7 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, begi
         let mut c = Computed::new(name.clone(), formula, Vec::new(), eframe::egui::Color32::BLACK);
         let f = n.get_int("ShowFlags", 0) as u32;
         (c.invert, c.remove_dc) = (f & flag::INVERT != 0, f & flag::REMOVE_DC != 0);
-        let (samples, phasors) = c.flagged(&new.samples, new.phasors.as_deref(), period);
+        let (samples, phasors) = c.flagged(&new.samples, new.phasors.as_deref(), period, &new.gaps);
         for name in std::iter::once(name).chain(n.attrs.get("Key").cloned()) {
             done.push(ComputedChannel { name, samples: samples.clone(), phasors: phasors.clone(), ..new.clone() });
         }

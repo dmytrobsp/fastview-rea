@@ -199,9 +199,11 @@ impl Doc {
     pub fn unchanging_lanes(&self) -> Vec<ChanKey> {
         let n = self.osc.sample_count();
         let unchanging = |k: ChanKey| -> bool {
+            // (What it lacks is no change: the number that stands for the first samples is 0.)
+            let there = |s: &usize| !self.shown_gaps(k).at(*s);
             match k {
-                ChanKey::Analog(i) => series_unchanging((0..n).map(|s| crate::lanes::mode_raw(self, i, s))),
-                ChanKey::Computed(j) => series_unchanging(self.computed[j].shown_series().iter().copied()),
+                ChanKey::Analog(i) => series_unchanging((0..n).filter(there).map(|s| crate::lanes::mode_raw(self, i, s))),
+                ChanKey::Computed(j) => series_unchanging(self.computed[j].shown_series().iter().copied().enumerate().filter(|(s, _)| there(s)).map(|(_, v)| v)),
                 ChanKey::Digital(i) => {
                     let s = &self.osc.digital[i].samples;
                     s.iter().all(|&v| v == s.first().copied().unwrap_or(false))

@@ -674,7 +674,7 @@ impl Doc {
                     }
                 }
             } else if fvb_core::freqcorr::is_freq_unit(&c.unit) {
-                extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: c.samples.clone(), missing: Vec::new(), pos: n_analog, id: j });
+                extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: c.samples.clone(), missing: c.gaps.values.marks(c.samples.len()), pos: n_analog, id: j });
             }
         }
         self.osc.extra_freq = extra;

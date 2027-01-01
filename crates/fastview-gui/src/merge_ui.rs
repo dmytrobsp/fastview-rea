@@ -8,6 +8,7 @@ use crate::app::{App, ChanKey, ChanView, Computed, CopyFocus, Doc, UndoStep, Val
 use eframe::egui;
 use fvb_core::clipdata::{merged_header, ClipChannel, ClipRecord, HeaderSide};
 use fvb_core::comtrade::Angle;
+use fvb_core::gaps::Gaps;
 use fvb_core::merge::{self, Pasted, SyncChan, SyncMsg};
 use fvb_core::recset::flag;
 use num_complex::Complex64;
@@ -152,6 +153,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     name_format: v.name_style.bits(),
                     show_flags: view_flags(v.invert, v.remove_dc, v.adc_counts, v.mode),
                     data: a.samples.clone(),
+                    missing: Gaps::marked(&a.missing),
                     ..common(&a.id)
                 });
             }
@@ -245,7 +247,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     own_freq: net_freq.clone(),
                     own_freq_gen: fvb_core::comtrade::next_freq_gen(),
                     own_rate: 0.0,
-                    missing: Vec::new(),
+                    missing: c.missing.marks(c.data.len()),
                     // Between the steps of the scale: an ASCII record's own decimals.
                     decimals: c.mul != 0.0 && c.data.iter().any(|v| {
                         let x = (v - c.offset) / c.mul;
@@ -284,6 +286,13 @@ impl Doc {
         for p in &self.pending {
             let Some(c) = self.computed.iter_mut().find(|c| c.formula == PENDING && c.seq == p.lane) else { continue };
             let ts = &p.pasted.times;
+            // Between two samples there is a value when both have one.
+            let missing = p.pasted.channel.as_ref().map_or(&[][..], |a| &a.missing);
+            let none = |t: f64| {
+                let i = ts.partition_point(|&s| s < t);
+                i < ts.len() && t >= ts[0] && (missing.get(i) == Some(&true) || ts[i] > t && missing.get(i - 1) == Some(&true))
+            };
+            c.gaps.values = if missing.contains(&true) { Gaps::of(grid.len(), |k| none(grid[k])) } else { Gaps::default() };
             c.samples = grid
                 .iter()
                 .map(|&t| {
@@ -500,29 +509,50 @@ impl Doc {
             return None;
         }
         let mut osc = self.osc.clone();
-        osc.analog.extend(series.into_iter().map(|(_, samples, rate)| {
+        osc.analog.extend(series.into_iter().map(|(of, samples, rate)| {
             let (mut c, _) = fvb_core::comtrade::made_channel(&self.osc, "", "", &[]);
+            c.missing = self.series_gaps(of).marks(samples.len());
             (c.samples, c.own_rate) = (samples, rate);
             c
         }));
         Some(osc)
     }
 
+    /// Where the series `of` of [`Doc::series`] has no value.
+    fn series_gaps(&self, of: Series) -> &Gaps {
+        match of {
+            Series::Values(j) => &self.computed[j].gaps.values,
+            Series::Phasors(j) => &self.computed[j].gaps.phasors,
+            // (There these are no numbers.)
+            Series::Angle(_) => Gaps::NONE,
+        }
+    }
+
     /// Takes the series back out of the merged record, where they stand after the `nb` own channels.
     fn take_series(&mut self, merged: &mut fvb_core::Oscillogram, nb: usize) {
         let what: Vec<Series> = self.series().into_iter().map(|s| s.0).collect();
         let channels: Vec<_> = merged.analog.drain(nb..nb + what.len()).collect();
+        // Where one has gaps the merge has marked them; the numbers there stay.
+        let gaps: Vec<Option<Gaps>> = what.iter().zip(&channels).map(|(s, c)| (!self.series_gaps(*s).is_empty()).then(|| Gaps::marked(&c.missing))).collect();
         // What was no number is none again.
         let values = |c: &fvb_core::comtrade::AnalogChannel| -> Vec<f64> { c.samples.iter().enumerate().map(|(k, v)| if c.missing.get(k) == Some(&true) { f64::NAN } else { *v }).collect() };
         let complex = |i: usize| -> Vec<Complex64> { values(&channels[i]).into_iter().zip(values(&channels[i + 1])).map(|(re, im)| Complex64::new(re, im)).collect() };
         for (i, s) in what.iter().enumerate().filter(|(i, s)| matches!(s, Series::Values(_)) || what[..*i].iter().filter(|p| p == s).count() == 0) {
             match *s {
                 Series::Angle(a) => merged.analog[a].angle = Angle::Series(std::sync::Arc::new(complex(i))),
-                Series::Phasors(j) => self.computed[j].raw_phasors = Some(complex(i)),
+                Series::Phasors(j) => {
+                    let c = &mut self.computed[j];
+                    c.raw_phasors = Some(match &gaps[i] {
+                        Some(_) => channels[i].samples.iter().zip(&channels[i + 1].samples).map(|(re, im)| Complex64::new(*re, *im)).collect(),
+                        None => complex(i),
+                    });
+                    c.gaps.phasors = gaps[i].clone().unwrap_or_default();
+                }
                 Series::Values(j) => {
                     let c = &mut self.computed[j];
-                    let (k, z) = (c.raw_k, c.raw_phasors.take());
-                    c.set_values(values(&channels[i]), z);
+                    let (k, z, of_z) = (c.raw_k, c.raw_phasors.take(), std::mem::take(&mut c.gaps.phasors));
+                    c.set_values(if gaps[i].is_some() { channels[i].samples.clone() } else { values(&channels[i]) }, z);
+                    (c.gaps.values, c.gaps.phasors) = (gaps[i].clone().unwrap_or_default(), of_z);
                     c.raw_k = k;
                 }
             }
@@ -1060,13 +1090,14 @@ impl App {
                     // «Канал 1» lists channels only (`base_channels`).
                     ChanKey::Axis(_) => return,
                 };
-                let s1 = SyncChan { times: &t1, x: x1, n: n1, corr: corr1, gaps: fvb_core::gaps::Gaps::NONE };
+                let s1 = SyncChan { times: &t1, x: x1, n: n1, corr: corr1, gaps: d.gaps_of(c1) };
                 let corr2 = corr.map(|c| fvb_core::freqcorr::FreqCorr { chan: fvb_core::freqcorr::OTHER, ..c }.sampled_at(p.pasted.sampled_at().max(0.0)));
                 // The pasted channel through the value accessor (no
                 // bit-14 branch: its own samples, DC and invert applied —
                 // the lane's `pending_own`), not the clip's raw values.
-                let own = d.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane).map(|c| &c.pending_own).filter(|v| !v.is_empty());
-                let s2 = SyncChan { times: &p.pasted.times, x: own.unwrap_or(&a2.samples), n: n2, corr: corr2, gaps: fvb_core::gaps::Gaps::NONE };
+                let lane = d.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane);
+                let own = lane.map(|c| &c.pending_own).filter(|v| !v.is_empty());
+                let s2 = SyncChan { times: &p.pasted.times, x: own.unwrap_or(&a2.samples), n: n2, corr: corr2, gaps: lane.map_or(Gaps::NONE, |c| &c.gaps.own) };
                 let k1 = d.main_cursor;
                 let k2 = merge::cursor_in(k1, rate, p.pasted.rate, d.merge_offset);
                 if m == 1 {
