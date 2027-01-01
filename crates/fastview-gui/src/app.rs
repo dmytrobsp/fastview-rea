@@ -749,11 +749,11 @@ pub fn find_block(lib: &Library, name: &str) -> Option<usize> {
     })
 }
 
-/// Whether two paths name the same file (both made absolute where they
-/// exist; case ignored where the file system ignores it).
+/// Whether two paths name the same file (both with their links and short names followed, one that is not there by its
+/// folder; case ignored where the file system ignores it).
 pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
     let full = |p: &std::path::Path| {
-        let s = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().into_owned();
+        let s = crate::recfiles::full(p).to_string_lossy().into_owned();
         if cfg!(windows) {
             s.to_lowercase()
         } else {

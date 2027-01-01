@@ -1898,6 +1898,15 @@ impl App {
                 }
                 _ => path,
             };
+            if let Some(tab) = app.open_in_another_tab(serial, &path) {
+                let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let text = crate::i18n::tr_args("error-save-onto-open-file", &[("file", file.into()), ("tab", tab.into())]);
+                // Back to the dialog, for another name.
+                return app.pick(crate::sysdlg::Job::Notice { text, owner: crate::sysdlg::owner() }, move |app, ctx, _| match app.doc_by_serial(serial) {
+                    Some(ai) => app.ask_file(ai, how, cff, then),
+                    None => then(app, ctx, false),
+                });
+            }
             // (No goes back to the dialog.)
             let replaced = app.doc_by_serial(serial).map(|ai| app.docs[ai].replaced_unasked(&asked, &path, how)).unwrap_or_default();
             if replaced.is_empty() {
@@ -1913,6 +1922,22 @@ impl App {
                 }
             });
         });
+    }
+
+    /// The title of another tab than the one of the document with `serial` whose record a save to `target` would write over
+    /// (#573): one open from that file, or from the `.cfg` or `.dat` that go with it, or being opened from it.
+    fn open_in_another_tab(&self, serial: u64, target: &std::path::Path) -> Option<String> {
+        let whole = |p: &std::path::Path| -> Vec<std::path::PathBuf> {
+            let two = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cfg") || e.eq_ignore_ascii_case("dat"));
+            let there = two.then(|| comtrade::sibling_paths(p).ok()).flatten().map(|(cfg, dat)| [cfg, dat]);
+            let named = two.then(|| [p.with_extension("cfg"), p.with_extension("dat")]);
+            std::iter::once(p.to_path_buf()).chain(there.into_iter().chain(named).flatten()).collect()
+        };
+        let ours = whole(target);
+        let is = |p: &std::path::Path| whole(p).iter().any(|a| ours.iter().any(|b| crate::app::same_file(a, b)));
+        let other = self.docs.iter().filter(|d| d.serial != serial).find(|d| d.rec_path.as_ref().or(d.path.as_ref()).is_some_and(|p| is(p)));
+        let opening = || self.loading.iter().find(|l| is(&l.path)).and_then(|l| l.path.file_name()).map(|n| n.to_string_lossy().into_owned());
+        other.map(|d| d.title()).or_else(opening)
     }
 
     /// The save of the document with `serial` to the file picked for it; `then` gets whether it was saved.

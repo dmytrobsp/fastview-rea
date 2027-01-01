@@ -2,7 +2,7 @@
 //! (#601, #603, #609, #573, #667).
 
 use super::beside_tests::{names_of, record_of, save};
-use super::new_record_tests::{again, opened};
+use super::new_record_tests::{again, answered, opened};
 use super::own_set_tests::set;
 use crate::app::{App, ChanKey, Command};
 use crate::comments::{Comment, CommentKind};
@@ -350,5 +350,88 @@ fn an_undo_leaves_the_names_in_the_code_page_of_now() {
         assert_eq!(picks(&app), [names[3].clone(), names[3].clone()], "{what}");
         assert_eq!((app.docs[0].computed[0].formula.clone(), app.docs[0].loose_defs[0].1.clone()), (format!("\"{}\"*2", names[3]), format!("\"{}\"*3", names[3])), "{what}");
         assert!(matches!(app.docs[0].comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(1), .. }), "{what}");
+    }
+}
+
+/// The bytes of the files `name`.cfg and .dat in `dir`.
+fn bytes_of(dir: &Path, name: &str) -> [Vec<u8>; 2] {
+    ["cfg", "dat"].map(|e| std::fs::read(dir.join(name).with_extension(e)).unwrap())
+}
+
+/// #573: a Save As onto the file of another tab is refused with a message that names the tab; no file changes, and the file
+/// dialog is there again, for a name that the record is saved under then.
+#[test]
+fn a_save_as_onto_the_file_of_another_tab_is_refused() {
+    use crate::sysdlg::testing;
+    use std::{cell::Cell, rc::Rc};
+    let (_guard, first) = testing::gate();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let rec = dir.path().join("rec.cfg");
+    save(&mut app, &dir.path().join("other.cfg"));
+    super::own_set_tests::open(&mut app, &rec);
+    assert_eq!(app.docs.iter().map(|d| d.title()).collect::<Vec<_>>(), ["other.cfg", "rec.cfg"]);
+    app.docs[0].chans[0].invert = true;
+    app.append_computed(&[("K".into(), "Ua*2".into())]);
+    let files = (bytes_of(dir.path(), "rec"), bytes_of(dir.path(), "other"));
+    let saved = Rc::new(Cell::new(None));
+    let out = saved.clone();
+    let how = super::SaveHow { file: app.docs[0].osc.file_type(), complex: Default::default() };
+    app.ask_file(0, how, false, Box::new(move |_, _, ok| out.set(Some(ok))));
+    // The name in other letters, as Windows takes it.
+    let typed = if cfg!(windows) { dir.path().join("REC.CFG") } else { rec.clone() };
+    // (The dialog that follows one is asked for by its answer.)
+    let message = testing::next();
+    testing::PROPOSED.take();
+    first.send(Some((typed, None))).unwrap();
+    answered(&mut app, "a message", |_| testing::NOTICED.with_borrow(Option::is_some));
+    let text = testing::NOTICED.take().unwrap();
+    assert!(text.contains("«rec.cfg»") && text.to_lowercase().contains("файл rec.cfg"), "{text}");
+    assert!(testing::PROPOSED.take().is_none(), "the message first");
+    let second = testing::next();
+    message.send(None).unwrap();
+    answered(&mut app, "the file dialog again", |_| testing::PROPOSED.with_borrow(Option::is_some));
+    assert_eq!(saved.get(), None, "nothing is settled yet");
+    assert_eq!((bytes_of(dir.path(), "rec"), bytes_of(dir.path(), "other")), files);
+    second.send(Some((dir.path().join("third.cfg"), None))).unwrap();
+    answered(&mut app, "saved", |_| saved.get().is_some());
+    assert_eq!((saved.get(), app.docs[0].title().as_str()), (Some(true), "third.cfg"));
+    assert!(testing::NOTICED.take().is_none());
+}
+
+/// #573: the file of another tab by any spelling of its path, its `.cfg` or `.dat`; the document's own file is no other tab's.
+#[test]
+fn a_file_open_in_another_tab_is_known_by_any_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("in")).unwrap();
+    for by in ["cfg", "dat"] {
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        save(&mut app, &dir.path().join("other.cfg"));
+        super::own_set_tests::open(&mut app, &dir.path().join("rec").with_extension(by));
+        let [mine, its] = [0, 1].map(|i| app.docs[i].serial);
+        let tab = |serial: u64, name: &str| app.open_in_another_tab(serial, &dir.path().join(name));
+        let title = Some(format!("rec.{by}"));
+        for name in ["rec.cfg", "rec.dat", "in/../rec.cfg", "./rec.cfg"] {
+            assert_eq!(tab(mine, name), title, "{name}");
+            assert_eq!(tab(its, name), None, "its own: {name}");
+        }
+        if cfg!(windows) {
+            assert_eq!(tab(mine, "Rec.CFG"), title);
+        }
+        for name in ["rec.cff", "rec2.cfg", "in/rec.cfg"] {
+            assert_eq!(tab(mine, name), None, "{name}");
+        }
+        assert_eq!(tab(mine, "other.cfg"), None);
+        assert_eq!(tab(its, "other.cfg").as_deref(), Some("other.cfg"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path().join("rec.cfg"), dir.path().join(format!("link-{by}.cfg"))).unwrap();
+            assert_eq!(tab(mine, &format!("link-{by}.cfg")), title);
+        }
+        // The files gone from the disk: the tab still writes there.
+        for f in ["rec.cfg", "rec.dat"] {
+            std::fs::remove_file(dir.path().join(f)).unwrap();
+        }
+        assert_eq!(tab(mine, "in/../rec.cfg"), title);
     }
 }
