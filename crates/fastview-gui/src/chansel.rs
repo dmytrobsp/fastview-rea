@@ -378,14 +378,14 @@ impl Doc {
     }
 
     /// Whether each selected channel is in value mode `m`, no group expansion; digital ones, which carry the bits (0x80 by
-    /// default, set by the value modes and read by nothing else), count when no channel with a curve is selected.
+    /// default, set by the value modes and read by nothing else; the bits alone, whatever the harmonic), count when no channel with a curve is selected.
     fn in_mode(&self, m: ValueMode) -> Vec<bool> {
         let curves = self.curve_selected();
         self.selected_analog()
             .into_iter()
             .map(|i| self.chans[i].mode == m)
             .chain(self.selected_computed().into_iter().filter(|&j| !curves || !self.pending_digital(j)).map(|j| self.computed[j].mode == m))
-            .chain(self.selected_digital().into_iter().filter(|_| !curves).map(|i| self.dig(i).mode == m))
+            .chain(self.selected_digital().into_iter().filter(|_| !curves).map(|i| crate::setfile::mode_bits(self.dig(i).mode) == crate::setfile::mode_bits(m)))
             .collect()
     }
 
@@ -402,6 +402,7 @@ impl Doc {
     pub fn set_mode_selected(&mut self, m: ValueMode) {
         let sel: Vec<ChanKey> = self.selected_analog().into_iter().map(ChanKey::Analog).chain(self.selected_computed().into_iter().map(ChanKey::Computed)).collect();
         for k in self.with_groups(&sel) {
+            let m = self.fitted_mode(k, m);
             match k {
                 ChanKey::Analog(i) => self.chans[i].mode = m,
                 ChanKey::Computed(j) => {

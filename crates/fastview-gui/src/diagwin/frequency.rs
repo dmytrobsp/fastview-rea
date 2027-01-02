@@ -186,7 +186,7 @@ fn channels_table(r: &FreqReading) -> Table {
             Row { sample: Sample::Line(c.color), name: c.name.clone(), cells: [h1, c.rms].map(|v| table::value_text(v, of, &c.shown)).to_vec() }
         })
         .collect();
-    Table { key: "freq-chans", title: tr("diag-channels"), of: None, scale: String::new(), cols: vec![col("dw-h1"), col("dw-rms")], rows, numbered: false }
+    Table { key: "freq-chans", title: tr("diag-channels"), of: None, scale: Default::default(), cols: vec![col("dw-h1"), col("dw-rms")], rows, numbered: false }
 }
 
 /// A percent in the table: five characters at most before its sign; «—» for none.
@@ -233,7 +233,7 @@ fn harmonics_table(r: &FreqReading, c: &Spectrum) -> Table {
             Row { sample: Sample::None, name, cells: vec![hz(k), percent_text(r.percent_of(c, k)), table::value_text(c.bins[k], top, &c.shown)] }
         })
         .collect();
-    Table { key: "freq-harmonics", title: tr("dw-harmonics"), of: Some((c.name.clone(), c.color)), scale: String::new(), cols, rows, numbered: true }
+    Table { key: "freq-harmonics", title: tr("dw-harmonics"), of: Some((c.name.clone(), c.color)), scale: Default::default(), cols, rows, numbered: true }
 }
 
 /// Number field `k` of diagram `uid` (0 «Періодів», 1 «Гармонік»). It is the record's: what is typed for one is never applied to

@@ -14,11 +14,11 @@ impl OscView<'_> {
     /// «Абсолютний час» is the start's time of day plus it (a quirk with
     /// a trigger sample, which no record we open has now, #59); samples print k − trigger + 1.
     /// Past the record's end the times run on at its rate:
-    /// the ruler labels the ticks out to the plot's edge.
-    fn label_at(&self, k: usize) -> (f64, i64) {
-        let (osc, trig) = (&self.doc.osc, self.doc.osc.trigger_sample);
-        let us = |i| g::time_us(&osc.time, osc.rate_r, i);
-        ((us(k) - us(trig)) / 1e6, k as i64 - trig as i64)
+    /// the ruler labels the ticks out to the plot's edge. Between two samples the time is between theirs, and the sample the
+    /// nearer one.
+    fn label_at(&self, k: f64) -> (f64, i64) {
+        let trig = self.doc.osc.trigger_sample;
+        ((self.doc.us_at(k) - self.doc.us_at(trig as f64)) / 1e6, k.round() as i64 - trig as i64)
     }
 
     /// The time ruler (flat: design §3.4) with its bottom at `bottom`: a white
@@ -49,8 +49,7 @@ impl OscView<'_> {
         for t in g::ruler_ticks(left, plot_right) {
             painter.px_vline(g::px_at(t.x, w), ruler_top..=ruler_top + t.len, Stroke::new(w, crate::theme::ICON));
             if t.labelled {
-                let k = g::tick_sample(first, t.i, f);
-                let (tk, kr) = self.label_at(k);
+                let (tk, kr) = self.label_at(g::tick_place(first, t.i, f));
                 let s = g::ruler_label(self.unit, tk, kr, start_tod);
                 painter.text(Pos2::new(t.x, bottom - crate::dpi::zs(20.0)), Align2::CENTER_TOP, s, font.clone(), text_col);
             }
@@ -99,7 +98,7 @@ impl OscView<'_> {
             if x <= left {
                 continue;
             }
-            let (t, kr) = self.label_at(k);
+            let (t, kr) = self.label_at(k as f64);
             let s = g::mark_label(self.unit, t, kr, start_tod);
             let galley = painter.layout_no_wrap(s, font.clone(), text_col);
             let (l, r) = (x - (galley.size().x / 2.0).trunc(), x + (galley.size().x / 2.0).trunc() + 1.0);

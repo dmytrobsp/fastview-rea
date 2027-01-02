@@ -27,6 +27,7 @@ mod menu;
 mod paint;
 mod ruler;
 mod snapping;
+mod timezoom;
 use input::*;
 use paint::*;
 pub use input::{visor_key_presses, ChanDrag, MOVE_DROP_CURSOR};
@@ -43,6 +44,7 @@ pub(crate) use menu::MenuCmd;
 pub use paint::OscView;
 pub use ruler::paint_hvizirs;
 pub use snapping::Snapped;
+pub use timezoom::TimeZoom;
 pub(crate) use ruler::ruler_font;
 
 /// Stats-panel width before the first measurement: the header's minimum.
@@ -194,8 +196,9 @@ pub fn band_h(doc: &crate::app::Doc) -> f32 {
 /// Where the lanes are put: what the screen and the print work out each in its own way before they share one
 /// [`LaneFrame`].
 pub struct LanePlace {
-    /// The first drawn sample.
+    /// The first drawn sample and the scale.
     pub first: usize,
+    pub f: f64,
     /// The view's left edge, the plot's left edge (the stats panel's right one) and the plot's right edge.
     pub x0: f32,
     pub left: f32,
@@ -235,12 +238,12 @@ pub struct LaneFrame<'a> {
 
 impl<'a> LaneFrame<'a> {
     pub fn new(doc: &'a crate::app::Doc, rows: Vec<Row>, tops: Vec<f32>, at: LanePlace) -> LaneFrame<'a> {
-        let LanePlace { first, x0, left, right, top, ruler_bottom } = at;
+        let LanePlace { first, f, x0, left, right, top, ruler_bottom } = at;
         let ranges: Vec<(f64, f64)> = rows.iter().map(|r| row_range(doc, r)).collect();
         let vranges: Vec<(f64, f64)> = rows.iter().zip(&ranges).map(|(r, &rg)| visor_window(doc, r, rg)).collect();
         let ruler_top = ruler_bottom - g::ruler_h();
         let v_bottom = if doc.diff_band { g::band_visor_end(ruler_top) } else { ruler_top };
-        let (f, n) = (doc.xscale.unwrap_or(1.0), doc.osc.sample_count());
+        let n = doc.osc.sample_count();
         LaneFrame { doc, f, first, n, x0, left, right, top, plot_bottom: ruler_bottom - band_h(doc), v_bottom, ruler_top, ruler_bottom, rows, tops, ranges, vranges }
     }
 
@@ -307,7 +310,7 @@ struct LaneView<'a> {
 impl<'a> LaneView<'a> {
     fn new(doc: &'a crate::app::Doc, full: Rect) -> LaneView<'a> {
         let n = doc.osc.sample_count();
-        let f = doc.xscale.unwrap_or(1.0);
+        let kept = doc.xscale.unwrap_or(1.0);
         let band = band_h(doc);
         let rows = lane_layout(doc);
         let left_w = crate::laneheader::panel_width_set(doc, full.width(), doc.panel_w);
@@ -316,7 +319,9 @@ impl<'a> LaneView<'a> {
         // (with the whole record and every lane in view
         // neither is shown); each takes room from the other's test.
         // Without the H bar: if the record fits, that layout stands.
-        let (hbar_on, vbar) = view_bars(full, content_h, band, n, left_w, f);
+        let bars = |f: f64| view_bars(full, content_h, band, n, left_w, f);
+        let f = g::shown_scale(kept, full.width() - left_w - if bars(kept).1 { scroll_w() } else { 0.0 }, n);
+        let (hbar_on, vbar) = bars(f);
         let client = Rect::from_min_max(full.min, Pos2::new(full.right(), full.bottom() - if hbar_on { scroll_h() } else { 0.0 }));
         let plot_right = client.right() - if vbar { scroll_w() } else { 0.0 };
         let left = client.left() + left_w;
@@ -335,7 +340,7 @@ impl<'a> LaneView<'a> {
             tops.push(y);
             y += r.h;
         }
-        let fr = LaneFrame::new(doc, rows, tops, LanePlace { first, x0: client.left(), left, right: plot_right, top: client.top(), ruler_bottom });
+        let fr = LaneFrame::new(doc, rows, tops, LanePlace { first, f, x0: client.left(), left, right: plot_right, top: client.top(), ruler_bottom });
         LaneView { fr, full, client, hbar_on, vbar, left_w, band, content_h, vscroll, vmin, visible, hmax }
     }
 
@@ -400,7 +405,7 @@ fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) -> (f64, f64)
         // (What stands for a missing sample is none.)
         Lane::Analog(i) => doc.shown_samples(*i).iter().enumerate().any(|(s, v)| v.is_finite() && !doc.gaps_of(*k).at(s)),
         Lane::Computed(j) if doc.pending_of(*j).is_none() => {
-            let (lo, hi) = doc.computed.shown_range(*j).finite;
+            let (lo, hi) = doc.computed_range(*j).finite;
             lo <= hi
         }
         _ => true,
@@ -443,7 +448,7 @@ pub(crate) fn key_icons(doc: &crate::app::Doc, k: ChanKey) -> Vec<&'static str> 
             // A pasted lane read ×k in its copied mode («*K» on a
             // pasted channel with a ratio, shown secondary).
             let scaled = c.formula == crate::merge_ui::PENDING && doc.pending.iter().find(|p| p.lane == c.seq).is_some_and(|p| p.ratio_icon());
-            [(c.remove_dc, "DC"), (c.invert, "−"), (scaled, "*K"), (c.mode == ValueMode::Rms, "~"), (c.mode == ValueMode::FirstHarmonic, "1"), (c.adc_counts, "#")]
+            [(c.remove_dc, "DC"), (c.invert, "−"), (scaled, "*K"), (c.mode == ValueMode::Rms, "~"), (c.mode.harm().is_some(), "1"), (c.adc_counts, "#")]
                 .into_iter()
                 .filter_map(|(on, g)| on.then_some(g))
                 .collect()
@@ -471,6 +476,11 @@ pub(crate) fn hscroll_page(first: usize, n: usize, visible: usize, up: bool, kep
         return (0, kept.unwrap_or(1));
     }
     let step = visible * 10000 / n;
+    if step == 0 {
+        // (The bar's own steps are longer than a screen: a page is as many samples as are shown.)
+        let first = if up { first.saturating_sub(visible) } else { (first + visible).min(range) };
+        return (first, first * 10000 / range + 1);
+    }
     let pos = kept.unwrap_or_else(|| first * 10000 / range + 1);
     let (new_pos, first) = if up {
         let p = pos.saturating_sub(step);
@@ -501,7 +511,7 @@ fn chan_icons(doc: &crate::app::Doc, i: usize) -> Vec<&'static str> {
         // The coefficient's «*K» (the ratio applied).
         (scaled, "*K"),
         (c.mode == ValueMode::Rms, "~"),
-        (c.mode == ValueMode::FirstHarmonic, "1"),
+        (c.mode.harm().is_some(), "1"),
         (c.adc_counts, "#"),
     ]
     .into_iter()
@@ -537,12 +547,12 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
         }
         // A pasted channel's own samples.
         Lane::Computed(i) => match doc.pending_of(i).map(|p| &p.pasted.channel) {
-            Some(Ok(_)) => (lo, hi) = doc.computed.own_range(i).all,
+            Some(Ok(_)) => (lo, hi) = doc.computed_range(i).all,
             Some(Err(_)) => return (0.0, 1.0),
             // A formula lane's range counts the finite samples only: the min / max loop takes a value
             // strictly between -DBL_MAX and DBL_MAX, so an infinite or NaN sample is
             // out of it and a lane of none has the flat range (#243).
-            None => (lo, hi) = doc.shown_window(r.key).unwrap_or_else(|| doc.computed.shown_range(i).finite),
+            None => (lo, hi) = doc.shown_window(r.key).unwrap_or_else(|| doc.computed_range(i).finite),
         },
         Lane::Digital(_) | Lane::Axis(_) => return (0.0, 1.0),
     }
@@ -572,7 +582,7 @@ pub(crate) fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
     match k {
         Lane::Analog(i) => chan_range(doc, i),
         Lane::Computed(j) => {
-            let (lo, hi) = doc.shown_window(k).unwrap_or_else(|| doc.computed.shown_range(j).finite);
+            let (lo, hi) = doc.shown_window(k).unwrap_or_else(|| doc.computed_range(j).finite);
             if lo > hi {
                 (0.0, 0.0)
             } else {
@@ -731,6 +741,7 @@ impl App {
         let grip_pressed = self.grip_input(ui, &inp, &mut actions);
         self.press_input(&inp, grip_pressed, &mut actions);
         self.drag_input(ui, &inp, &mut actions);
+        self.time_zoom_input(ui, &paint.painter, &inp, &mut actions);
         self.click_input(&inp, &name_rects, &mut actions);
         let (mut arm, mut drag_doc) = (self.drags.stats_drag_arm.take(), self.drags.drag_doc);
         self.stats_drag_input(ui, &inp, grip_pressed, &mut arm, &mut drag_doc);
@@ -786,6 +797,7 @@ impl App {
         if level_own {
             self.level_edit_ui(ui, ai, level_rect);
         }
+        self.docs[ai].tend_harmonics(ui.ctx());
         self.lane_menu_ui(ui.ctx(), ai);
         if self.lane_menu_eat && !ui.input(|i| i.pointer.any_down()) {
             self.lane_menu_eat = false;
@@ -849,32 +861,31 @@ impl App {
 /// An analog channel's plotted / read-out value in the display mode, before any factor:
 /// an instantaneous value is the channel's shown series (the accessor: x·k − dc·k with
 /// «Видалити постійну складову», read with the channel's own factor), RMS and first harmonic are
-/// sums over those same shown samples.
+/// sums over those same shown samples. For many samples ask [`crate::app::Doc::values_of`] once.
 pub(crate) fn mode_raw(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {
-    match doc.chans[i].mode {
-        ValueMode::Instant => doc.shown_samples(i).get(k).copied().unwrap_or(0.0),
-        ValueMode::Rms => doc.rms_at(i, k),
-        ValueMode::FirstHarmonic => doc.harmonic_at(i, k) * doc.osc.harmonic1_gain,
-    }
+    doc.values_of(Lane::Analog(i)).at(k)
 }
 
 /// [finite min, finite max, min, max] of channel `i`'s display series, the
 /// scan cached per (channel, mode, `series_gen`).
 fn scaled_minmax(doc: &crate::app::Doc, i: usize) -> [f64; 4] {
+    if let Some(r) = doc.harm_range(Lane::Analog(i)) {
+        return [r.finite.0, r.finite.1, r.all.0.min(f64::MAX), r.all.1.max(f64::MIN)];
+    }
     let key = (i, doc.chans[i].mode);
     let cached = doc.minmax_cache.borrow().get(&key).filter(|c| c.0 == doc.series_gen).map(|c| c.1);
     cached.unwrap_or_else(|| {
         #[cfg(test)]
         crate::app::SCANS.set(crate::app::SCANS.get() + 1);
         let mut m = [f64::INFINITY, f64::NEG_INFINITY, f64::MAX, f64::MIN];
-        let gaps = doc.shown_gaps(Lane::Analog(i));
+        let (values, gaps) = (doc.values_of(Lane::Analog(i)), doc.no_values_of(Lane::Analog(i)));
         let lacks = !gaps.is_empty();
         for k in 0..doc.osc.sample_count() {
             // (What stands for a missing value is none.)
             if lacks && gaps.at(k) {
                 continue;
             }
-            let v = mode_raw(doc, i, k);
+            let v = values.at(k);
             if v.is_finite() {
                 m[0] = m[0].min(v);
                 m[1] = m[1].max(v);
@@ -896,15 +907,11 @@ pub(crate) fn scan_shown(doc: &crate::app::Doc) {
                 scaled_minmax(doc, i);
             }
             Lane::Computed(j) => {
-                doc.computed.shown_range(j);
+                doc.computed_range(j);
             }
             Lane::Digital(_) | Lane::Axis(_) => {}
         }
     }
-}
-
-fn mode_disp(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {
-    mode_raw(doc, i, k)
 }
 
 pub(crate) fn analog_unit(doc: &crate::app::Doc, i: usize) -> fvb_core::units::Shown {
@@ -917,15 +924,22 @@ pub(crate) fn analog_unit(doc: &crate::app::Doc, i: usize) -> fvb_core::units::S
     }
 }
 
-/// A lane's (max, min, RMS, A1, value) as its header shows them: what is only rounding of samples as large as `scale`,
-/// their size in the window at the visor, reads 0 (#695). Max and Min are of the whole record, so they are judged by the
+/// Lane `k`'s (max, min, RMS, A1, value) as its header shows them at its sample `at`: what is only rounding of samples as large
+/// as they are in the window there reads 0 (#695). Max and Min are of the whole record, so they are judged by the
 /// range as well (but where there is none, ±`f64::MAX`); the others never by it: a peak elsewhere says nothing of them.
-pub(crate) fn shown_quiet(scale: f64, values: [f64; 5]) -> [f64; 5] {
+fn shown_quiet(doc: &crate::app::Doc, k: Lane, at: usize, values: [f64; 5]) -> [f64; 5] {
+    let scale = doc.noise_scale(k, at, 1);
+    // A harmonic's window may be longer; in percent it has its zeros already ([`fvb_core::harmonic`]).
+    let of_mode = match doc.mode_of(k).harm() {
+        Some(h) if h.percent() => 0.0,
+        Some(h) if h.periods > 1 => doc.noise_scale(k, at, h.periods as usize),
+        _ => scale,
+    };
     let size = |v: f64| if v.abs() < f64::MAX { v.abs() } else { 0.0 };
     let [max, min, rms, a1, val] = values;
-    let range = scale.max(size(max)).max(size(min));
-    let [rms, a1, val] = [rms, a1, val].map(|v| fvb_core::views::quiet(v, scale));
-    [fvb_core::views::quiet(max, range), fvb_core::views::quiet(min, range), rms, a1, val]
+    let range = of_mode.max(size(max)).max(size(min));
+    let [rms, a1] = [rms, a1].map(|v| fvb_core::views::quiet(v, scale));
+    [fvb_core::views::quiet(max, range), fvb_core::views::quiet(min, range), rms, a1, fvb_core::views::quiet(val, of_mode)]
 }
 
 /// The size of channel `k`'s samples over the whole record, what a level on its lane is rounding against: its shown
@@ -937,12 +951,14 @@ pub(crate) fn level_scale(doc: &crate::app::Doc, k: Lane) -> f64 {
             [lo, hi]
         }
         Lane::Computed(j) if j < doc.computed.len() => {
-            let (lo, hi) = doc.computed.shown_range(j).all;
+            let (lo, hi) = doc.computed_range(j).all;
             [lo, hi]
         }
         _ => return 0.0,
     };
-    range.into_iter().filter(|v| v.is_finite() && v.abs() < f64::MAX).fold(doc.noise_scale(k, 0, 1), |m, v| m.max(v.abs()))
+    // (Percents have no more to do with the size of the samples.)
+    let least = if doc.shows_percent(k) { 0.0 } else { doc.noise_scale(k, 0, 1) };
+    range.into_iter().filter(|v| v.is_finite() && v.abs() < f64::MAX).fold(least, |m, v| m.max(v.abs()))
 }
 
 /// Compute (name, unit, color, max, min, rms, a1, value@cursor) for a lane.
@@ -959,8 +975,8 @@ pub(crate) fn lane_stats(
             let [.., mn, mx] = scaled_minmax(doc, *i);
             let rms = doc.stat_rms(*i, k_main);
             let a1 = doc.stat_a1(*i, k_main) * doc.osc.harmonic1_gain;
-            let val = mode_disp(doc, *i, k_main);
-            let [mx, mn, rms, a1, val] = shown_quiet(doc.noise_scale(*lane, k_main, 1), [mx, mn, rms, a1, val]);
+            let val = mode_raw(doc, *i, k_main);
+            let [mx, mn, rms, a1, val] = shown_quiet(doc, *lane, k_main, [mx, mn, rms, a1, val]);
             (ch.id.clone(), analog_unit(doc, *i), doc.chans[*i].color, mx, mn, rms, a1, val)
         }
         Lane::Computed(i) => {
@@ -969,8 +985,8 @@ pub(crate) fn lane_stats(
             let n = doc.osc.samples_per_cycle().max(2);
             let n_own = doc.computed_period(*i);
             // Value and Max / Min from the display cache (mode, invert, DC).
-            let series = |k: usize| c.shown(k);
-            let (lo, hi) = doc.computed.shown_range(*i).all;
+            let series = doc.values_of(*lane);
+            let (lo, hi) = doc.computed_range(*i).all;
             let (mx, mn) = (hi.max(f64::MIN), lo.min(f64::MAX));
             let corr = doc.computed_corr(*i);
             // The uncorrected A1 carries the record's harmonic-1 gain.
@@ -985,24 +1001,24 @@ pub(crate) fn lane_stats(
                 let p = t.own_period(n, doc.osc.line_freq);
                 // NaN and samples past the values read 0; the
                 // flags applied (`Computed::pending_own`).
-                let mut x: Vec<f64> = c.pending_own.clone();
+                let mut x: Vec<f64> = c.pending_own.to_vec();
                 x.resize(x.len().max(i_hi + 1).max(len), 0.0);
                 let own_corr = corr.map(|c| c.sampled_at(sampled_at));
                 let rms = t.stat_at(k_main, len, &|m| fvb_core::freqcorr::rms_at(own_corr, fvb_core::freqcorr::OTHER, &x, m, p, 1));
                 let a1 = t.stat_at(k_main, len, &|m| fvb_core::freqcorr::fundamental_at(own_corr, fvb_core::freqcorr::OTHER, &x, m, p) * gain);
-                let val = t.value_at(k_main, len, &|m| c.own_shown(m));
-                let (lo, hi) = doc.computed.own_range(*i).finite;
+                let val = t.value_at(k_main, len, &|m| series.at(m));
+                let (lo, hi) = doc.computed_range(*i).finite;
                 let (mx, mn) = (hi.max(f64::MIN), lo.min(f64::MAX));
                 let unit = if c.adc_counts { fvb_core::units::Shown::default() } else { fvb_core::units::Shown::computed(&c.unit) };
-                let [mx, mn, rms, a1, val] = shown_quiet(doc.noise_scale(*lane, i_hi, 1), [mx, mn, rms, a1, val]);
+                let [mx, mn, rms, a1, val] = shown_quiet(doc, *lane, i_hi, [mx, mn, rms, a1, val]);
                 return (c.name.clone(), unit, c.color, mx, mn, rms, a1, val);
             }
             let rms = fvb_core::freqcorr::rms_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k_main, n_own, 1);
             let a1 = fvb_core::freqcorr::fundamental_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k_main, n_own) * gain;
             // A NaN sample reads 0 through the accessor: the header shows «0 В» for an all-NaN
             // formula lane (#243).
-            let val = Some(series(k_main)).filter(|v| !v.is_nan()).unwrap_or(0.0);
-            let [mx, mn, rms, a1, val] = shown_quiet(doc.noise_scale(*lane, k_main, 1), [mx, mn, rms, a1, val]);
+            let val = Some(series.at(k_main)).filter(|v| !v.is_nan()).unwrap_or(0.0);
+            let [mx, mn, rms, a1, val] = shown_quiet(doc, *lane, k_main, [mx, mn, rms, a1, val]);
             (c.name.clone(), fvb_core::units::Shown::computed(&c.unit), c.color, mx, mn, rms, a1, val)
         }
         Lane::Digital(i) => {
@@ -1026,21 +1042,22 @@ pub(crate) struct NoStats {
 }
 
 pub(crate) fn lane_lacks(doc: &crate::app::Doc, lane: &Lane, k_main: usize) -> NoStats {
-    if doc.gaps_of(*lane).is_empty() && !matches!(lane, Lane::Computed(j) if !doc.computed[*j].gaps.own.is_empty()) {
+    // (A harmonic may have no value over samples that are all there: percents of nothing, or while it is being worked out.)
+    if doc.mode_of(*lane).harm().is_none() && doc.gaps_of(*lane).is_empty() && !matches!(lane, Lane::Computed(j) if !doc.computed[*j].gaps.own.is_empty()) {
         return NoStats::default();
     }
     if let Lane::Computed(j) = lane {
         if let Some((t, Ok(a))) = doc.pasted_times(*j).map(|(t, p)| (t, &p.pasted.channel)) {
             // A pasted channel's own samples on both sides of the visor's moment, by their part in the value.
-            let (c, len) = (&doc.computed[*j], a.samples.len());
+            let (none, len) = (doc.no_values_of(*lane), a.samples.len());
             let (before, after, part) = t.bracket(k_main, len);
             let n = t.own_period(doc.osc.samples_per_cycle().max(2), doc.osc.line_freq);
             let windows = fvb_core::gaps::Windows { n, ..doc.pending_windows(*j, 1) };
-            let (window, value) = (|k| k < len && windows.at(k), |k| c.own_shown_gaps().at(k));
-            return NoStats { window: window(before) || part != 0.0 && window(after), value: part != 1.0 && value(before) || part != 0.0 && value(after), range: c.own_shown_gaps().runs() == [(0, len)] };
+            let (window, value) = (|k| k < len && windows.at(k), |k| none.at(k));
+            return NoStats { window: window(before) || part != 0.0 && window(after), value: part != 1.0 && value(before) || part != 0.0 && value(after), range: none.runs() == [(0, len)] };
         }
     }
-    let shown = doc.shown_gaps(*lane);
+    let shown = doc.no_values_of(*lane);
     NoStats { window: doc.windows_of(*lane, 1).at(k_main), value: shown.at(k_main), range: shown.runs() == [(0, doc.osc.sample_count())] }
 }
 
@@ -1078,4 +1095,11 @@ mod gap_tests;
 mod skew_tests;
 
 #[cfg(test)]
+mod harmonic_tests;
+
+#[cfg(test)]
 mod snapping_tests;
+#[cfg(test)]
+mod any_scale_tests;
+#[cfg(test)]
+mod time_zoom_tests;

@@ -23,6 +23,7 @@ use crate::oscgeom::Window;
 use crate::timeaxis::{AxisPlace, AxisZero, TimeAxis};
 use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
+use fvb_core::harmonic::Harm;
 use fvb_core::recset::{self, flag, ChannelRec, CommentKindRec, CommentRec, PairRec, SetNode, SetTree};
 
 /// Per document: the settings tree, the modified flag
@@ -238,7 +239,7 @@ fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::
 }
 
 /// A channel's display limits (`DisplayLimits`, #533): the lower and the upper end in the units of its stored samples (a
-/// formula channel's in the values it has from the stored ones, no ratio applied) and the display mode they were set in (0 instantaneous, 1 RMS, 2 first harmonic), apart by blanks. The numbers are written
+/// formula channel's in the values it has from the stored ones, no ratio applied) and the display mode they were set in (0 instantaneous, 1 RMS, 2 a harmonic, 3 a harmonic's percents, which an older release takes for no limits), apart by blanks. The numbers are written
 /// so that they read back to the last bit; absent = the channel's own range.
 const KEY_LIMITS: &str = "DisplayLimits";
 
@@ -256,7 +257,7 @@ fn read_limits(sec: &SetNode) -> Option<Window> {
     let parts: Vec<&str> = sec.attrs.get(KEY_LIMITS)?.split_whitespace().collect();
     let &[lo, hi, kind] = parts.as_slice() else { return None };
     let w = Window { lo: lo.parse().ok()?, hi: hi.parse().ok()?, kind: kind.parse().ok()? };
-    (w.lo.is_finite() && w.hi.is_finite() && w.lo < w.hi && w.kind <= 2).then_some(w)
+    (w.lo.is_finite() && w.hi.is_finite() && w.lo < w.hi && w.kind <= crate::limits::PERCENT).then_some(w)
 }
 
 /// The added time axes (#357), a child of `View` ([`crate::timeaxis`]): one node each, named by its place in the list,
@@ -997,6 +998,7 @@ impl Doc {
             recset::write_channel(t.section_mut(&key), &rec);
             write_view_extras(t.section_mut(&key), self.chans[i].height, self.chans[i].name_color, self.chans[i].name_style, self.chans[i].order);
             write_limits(t.section_mut(&key), self.chans[i].window);
+            write_harmonic(t.section_mut(&key), self.chans[i].mode);
             if print {
                 recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
             } else {
@@ -1040,6 +1042,7 @@ impl Doc {
             recset::write_channel(t.section_mut(&key), &rec);
             write_view_extras(t.section_mut(&key), c.height, c.name_color, c.name_style, c.order);
             write_limits(t.section_mut(&key), c.window);
+            write_harmonic(t.section_mut(&key), c.mode);
             match c.is_copy() {
                 true => t.section_mut(&key).set_int(KEY_COPY, 1),
                 false => {
@@ -1212,7 +1215,7 @@ pub(crate) fn mode_bits(m: ValueMode) -> u32 {
     match m {
         ValueMode::Instant => flag::MODE_INSTANT,
         ValueMode::Rms => flag::MODE_RMS,
-        ValueMode::FirstHarmonic => flag::MODE_HARMONIC,
+        ValueMode::Harmonic(_) => flag::MODE_HARMONIC,
     }
 }
 
@@ -1220,9 +1223,32 @@ pub(crate) fn mode_of(f: u32) -> ValueMode {
     if f & flag::MODE_RMS != 0 {
         ValueMode::Rms
     } else if f & flag::MODE_HARMONIC != 0 {
-        ValueMode::FirstHarmonic
+        ValueMode::H1
     } else {
         ValueMode::Instant
+    }
+}
+
+/// Which harmonic a channel shows whose mode is that of the first one (`Harmonic`, [`Harm`]'s text «n p norm»: its number, 0 the
+/// constant part; over how many periods; 0 in the channel's unit, 1 in percent of the first harmonic, 2 of the RMS value). It is
+/// there only for another one than the first over one period in the channel's unit. An older release reads the mode alone, and
+/// shows that one.
+const KEY_HARMONIC: &str = "Harmonic";
+
+fn write_harmonic(sec: &mut SetNode, m: ValueMode) {
+    match m.harm().filter(|h| *h != Harm::FIRST) {
+        Some(h) => sec.set_str(KEY_HARMONIC, &h.to_string()),
+        None => {
+            sec.attrs.remove(KEY_HARMONIC);
+        }
+    }
+}
+
+/// The mode of a section's `ShowFlags`, with the harmonic [`write_harmonic`] wrote; a text that is none is the first one.
+fn read_mode(sec: &SetNode, flags: u32) -> ValueMode {
+    match mode_of(flags) {
+        ValueMode::H1 => sec.attrs.get(KEY_HARMONIC).and_then(|t| Harm::parse(t)).map_or(ValueMode::H1, ValueMode::Harmonic),
+        m => m,
     }
 }
 
@@ -1375,6 +1401,7 @@ impl Doc {
                 };
                 let r = recset::read_channel(&sec, &cur);
                 d.set_analog_flags(i, r.show_flags);
+                d.chans[i].mode = read_mode(&sec, r.show_flags);
                 let a = &mut d.osc.analog[i];
                 a.own_freq = recset::read_net_freq(&sec, a.samples.len(), &a.own_freq).into();
                 a.own_freq_gen = fvb_core::comtrade::next_freq_gen();
@@ -1411,7 +1438,7 @@ impl Doc {
         d.dif_pairs = pairs(d.set.tree.section("Diff Chart"), recset::DIFF_KEYS).into_iter().map(|p| crate::diagram::ChanPair { a: p.b, b: p.a, on: p.on }).collect();
         d.rx_pairs = pairs(d.set.tree.section("Circle Chart"), recset::CIRCLE_KEYS);
         let view = recset::read_view(d.set.tree.section("View"));
-        if let Some(x) = view.xscale.filter(|f| *f > 0.0 && *f <= 1.0) {
+        if let Some(x) = view.xscale.filter(|f| *f > 0.0 && f.is_finite()) {
             // The file's own, also when it is the one a narrow pane gave: it follows nothing.
             (d.xscale, d.open_fit) = (Some(x), None);
         }
@@ -1487,7 +1514,7 @@ impl Doc {
             // without re-evaluating.
             c.invert = r.show_flags & flag::INVERT != 0;
             c.remove_dc = r.show_flags & flag::REMOVE_DC != 0;
-            c.mode = mode_of(r.show_flags);
+            c.mode = read_mode(&sec, r.show_flags);
             if let Some(v) = r.custom_color {
                 (c.color, c.custom_color) = (from_colorref(v), true);
             }
@@ -2610,6 +2637,8 @@ mod names_model_tests;
 mod names_tests;
 #[cfg(test)]
 mod gap_tests;
+#[cfg(test)]
+mod harmonic_tests;
 #[cfg(test)]
 mod skew_tests;
 #[cfg(test)]

@@ -424,7 +424,7 @@ fn buttons() -> Vec<(&'static str, Of)> {
     vec![
         ("cmenu-btn-instant", mode(ValueMode::Instant)),
         ("cmenu-btn-rms", mode(ValueMode::Rms)),
-        ("cmenu-btn-dft", mode(ValueMode::FirstHarmonic)),
+        ("cmenu-btn-dft", mode(ValueMode::H1)),
         ("cmenu-btn-dc", Box::new(|p| p.dc)),
         ("cmenu-btn-invert", Box::new(|p| Some(p.invert))),
         ("cmenu-btn-adc", Box::new(|p| p.adc)),
@@ -473,7 +473,7 @@ fn the_buttons_are_as_a_plain_model_has_them() {
                     let bits = random(1024);
                     let b = |n: usize| bits >> n & 1 == 1;
                     NamePart::ALL.into_iter().enumerate().for_each(|(n, p)| { d.set_name_part(k, p, b(n)); });
-                    let mode = [ValueMode::Instant, ValueMode::Rms, ValueMode::FirstHarmonic][random(3)];
+                    let mode = [ValueMode::Instant, ValueMode::Rms, ValueMode::H1][random(3)];
                     match k {
                         ChanKey::Analog(i) => {
                             let c = &mut d.chans[i];
@@ -529,7 +529,7 @@ fn the_buttons_are_as_a_plain_model_has_them() {
                             continue;
                         }
                         match n {
-                            0..=2 => p.mode = Some([ValueMode::Instant, ValueMode::Rms, ValueMode::FirstHarmonic][n]),
+                            0..=2 => p.mode = Some([ValueMode::Instant, ValueMode::Rms, ValueMode::H1][n]),
                             3 => p.dc = Some(on),
                             4 => p.invert = on,
                             5 => p.adc = Some(on),

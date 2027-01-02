@@ -62,6 +62,7 @@ layout), the wheel over a table scrolls it. Whole rows only. When any of a panel
 gutter, so columns stay aligned. A name that does not fit is cut with «…» and its tooltip has it whole.
 In a narrow table the name gives way first, down to its sample and «…», before any number is cut. The number columns are as
 wide as fixed widest samples need, not the values of the moment, so they do not jump as a visor moves (#481).
+The scale in a header gives way like a number: fewer digits, then «…» beside its name. Where a phasor reads 0 its angle is «—» (#703).
 - Docked: at most four rows a table.
 - Window: two tables share the height: each gets half, and what one leaves goes to the other.
 - A table without channels is not drawn, header included.
@@ -102,6 +103,10 @@ rules reach them as well: the names (when on) and the circle's scale by channels
 - The panel (window): «Канали» with H1 and RMS of each, and «Гармоніки» of the chosen one: number, frequency, percent,
   value. The percent is of the norm chosen in «Значення», of H1 while absolute is chosen. Docked: only «Канали».
   Where that norm is 0, or only the rounding of the others, there is no percentage: «—», and no bar (#622).
+  Nor is there one of a fundamental that is no more than what the frequency correction leaves of the other harmonics: its window
+  ends between two samples, and the part there is interpolated by a straight line, so a second harmonic alone had a
+  fundamental of some ten thousandths of it, and percentages in hundreds of thousands (#660). The limit goes by the sharpest bend
+  of the channel in the window; of a second harmonic it is 0.34 % at 20 samples a period and 0.006 % at 80. The absolute values are as they were.
   Likewise any value read on the screen that is only the rounding of its computation (below 1e-9 of the channel's
   samples in the window; a Max or a Min, of its range too) reads 0, and a number that does not fit its room has fewer digits or «…», never a cut one (#695).
   Over missing samples no diagram has a value: «—», no bar, no arrow, no point of a path (#587; [comtrade.md](../comtrade.md)).

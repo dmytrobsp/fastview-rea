@@ -7,6 +7,7 @@ use super::formats_tests::{source_at, types};
 use super::own_set_tests::{new_app, open};
 use super::{ComplexAs, SaveHow};
 use crate::app::{App, ChanKey, Doc, ValueMode};
+use fvb_core::harmonic::{Harm, Norm};
 use crate::i18n::tr_args;
 use fvb_core::comtrade::{self, Encoding};
 use fvb_core::gaps::Gaps;
@@ -83,13 +84,14 @@ fn chain(seed: u64) -> [usize; 3] {
         match random(15) {
             0 | 1 => {
                 let v = &mut app.docs[0].chans[random(na)];
-                match random(7) {
+                match random(8) {
                     0 => v.invert ^= true,
                     1 => v.remove_dc ^= true,
                     2 => v.adc_counts ^= true,
                     3 => (v.adc_counts, v.remove_dc) = (true, true),
                     4 => v.primary ^= true,
                     5 => v.visible ^= true,
+                    6 => v.mode = ValueMode::Harmonic(Harm { n: 2, periods: 3, norm: Norm::Absolute }),
                     _ => v.mode = ValueMode::Rms,
                 }
                 let p = app.docs[0].chans[0].primary;

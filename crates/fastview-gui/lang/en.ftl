@@ -299,7 +299,7 @@ tip-zoom-v-out-desc = Make the selected channels shorter, or all when none is se
 tip-zoom-h-in-title = Zoom in horizontally
 
 # Tooltip sentence: Zoom in horizontally.
-tip-zoom-h-in-desc = Stretch the oscillogram in time (Ctrl + mouse wheel).
+tip-zoom-h-in-desc = Stretch the oscillogram in time (Ctrl + mouse wheel). Ctrl + right mouse button: select a stretch of time.
 
 # Tooltip title: Zoom out horizontally.
 tip-zoom-h-out-title = Zoom out horizontally
@@ -477,7 +477,9 @@ lane-toggle-dc = -DC
 lane-toggle-invert = -1
 lane-toggle-rms = RMS
 lane-chip-ratio = K
-lane-chip-h1 = H1
+lane-chip-harmonic = H{ $n }
+lane-chip-harmonic-percent = H{ $n } %
+lane-working = Working out…
 lane-chip-adc = #
 lane-stat-rms = RMS:
 lane-stat-h1 = H1:

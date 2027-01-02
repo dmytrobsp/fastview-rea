@@ -114,9 +114,9 @@ pub struct AxisTick {
 /// both sides, at the main axis' step, wherever it lies; `None`: the main axis' own ticks.
 pub fn axis_ticks(zero: Option<f64>, first: usize, f: f64, left: f32, right: f32) -> Vec<AxisTick> {
     let Some(zero) = zero else {
-        return g::ruler_ticks(left, right).into_iter().map(|t| AxisTick { n: t.i as i64, sample: g::tick_sample(first, t.i, f) as f64, x: t.x, len: t.len, labelled: t.labelled }).collect();
+        return g::ruler_ticks(left, right).into_iter().map(|t| AxisTick { n: t.i as i64, sample: g::tick_place(first, t.i, f), x: t.x, len: t.len, labelled: t.labelled }).collect();
     };
-    let step = g::tick_sample(0, 1, f) as f64;
+    let step = g::tick_place(0, 1, f);
     let from = first as f64 - zero;
     let to = from + f64::from((right - left).max(0.0)) / (g::px_per_sample() * f);
     // A tick on the plot's very edge stays, whatever the last bit of the division.
@@ -195,7 +195,7 @@ impl Doc {
     }
 
     /// The time in µs from the record's start at `sample`, which may lie between two.
-    fn us_at(&self, sample: f64) -> f64 {
+    pub(crate) fn us_at(&self, sample: f64) -> f64 {
         let k = sample.max(0.0).floor();
         let (a, part) = (self.sample_us(k as usize), sample.max(0.0) - k);
         if part == 0.0 { a } else { a + (self.sample_us(k as usize + 1) - a) * part }
@@ -237,7 +237,7 @@ impl Doc {
             None => {
                 let trig = self.osc.trigger_sample;
                 let us = self.us_at(t.sample) - self.sample_us(trig);
-                g::ruler_label(a.unit, us / 1e6, t.sample as i64 - trig as i64, start)
+                g::ruler_label(a.unit, us / 1e6, t.sample.round() as i64 - trig as i64, start)
             }
             // The main axis numbers the samples from 1; from a zero they are counted, 0 at it.
             Some(o) => {
@@ -460,7 +460,7 @@ mod tests {
             let main = g::ruler_ticks(100.0, 1100.0);
             assert_eq!(got.len(), main.len());
             for (t, m) in got.iter().zip(main) {
-                assert_eq!((t.x, t.len, t.labelled, t.sample), (m.x, m.len, m.labelled, g::tick_sample(first, m.i, f) as f64));
+                assert_eq!((t.x, t.len, t.labelled, t.sample), (m.x, m.len, m.labelled, g::tick_place(first, m.i, f)));
             }
         }
     }

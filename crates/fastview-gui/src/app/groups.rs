@@ -142,6 +142,8 @@ pub struct ViewDrags {
     pub lane_resize: Option<crate::lanesize::LaneResize>,
     /// A panel-width drag under way (`lanesize`).
     pub panel_resize: Option<crate::lanesize::PanelResize>,
+    /// The stretch of time being selected by Ctrl + the right button.
+    pub time_zoom: Option<crate::lanes::TimeZoom>,
     /// A pending lane being dragged in time: start x and start offset.
     pub merge_drag: Option<(f32, f64)>,
     /// A stats-panel drag waiting to start (on a move past the slack, or once
@@ -194,9 +196,14 @@ pub struct PressedRow {
 }
 
 impl ViewDrags {
-    /// Is a pointer drag begun in a record's view under way (a grip, a visor, a comment, a
+    /// Is a pointer drag begun in a record's view under way (a grip, a visor, a comment, a stretch of time, a
     /// pasted lane in time, the channel drag's arming)? Every field is named, so that a new one is decided on here.
     pub fn under_way(&self) -> bool {
+        self.time_zoom.as_ref().is_some_and(|z| z.live) || self.left_under_way()
+    }
+
+    /// [`Self::under_way`] of the left button's drags: all but the stretch of time.
+    pub fn left_under_way(&self) -> bool {
         let ViewDrags {
             comment_drag,
             vizir_drag,
@@ -204,8 +211,9 @@ impl ViewDrags {
             panel_resize,
             merge_drag,
             stats_drag_arm,
-            // A press, which the drag's arming follows; what goes with a drag, the scrolling of a channel drag under way (egui's own drag), the in-place edits.
+            // A press, which the drag's arming follows; the right button's drag; what goes with a drag, the scrolling of a channel drag under way (egui's own drag), the in-place edits.
             pressed_row: _,
+            time_zoom: _,
             vizir_from: _,
             snapped: _,
             drag_doc: _,

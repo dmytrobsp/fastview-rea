@@ -8,7 +8,7 @@ pub(super) struct LaneInput<'a> {
     pub(super) lv: &'a LaneView<'a>,
     resp: &'a egui::Response,
     hover: Option<Pos2>,
-    menu_busy: bool,
+    pub(super) menu_busy: bool,
     /// The selected comment, the horizontal visors' rows and the vertical ones (sample, shown).
     hot: Option<usize>,
     hrows: [Option<f32>; 2],
@@ -18,8 +18,10 @@ pub(super) struct LaneInput<'a> {
     pub(super) alt: bool,
     pressed_l: bool,
     pressed_r: bool,
+    /// Ctrl + the right button pressed in the plot: it selects a stretch of time ([`TimeZoom`]), and is no press for anything else.
+    pub(super) time_press: Option<Pos2>,
     press_pos: Option<Pos2>,
-    primary_down: bool,
+    pub(super) primary_down: bool,
     released: bool,
     latest: Option<Pos2>,
     pub(super) now_t: f64,
@@ -41,7 +43,14 @@ impl<'a> LaneInput<'a> {
         let grips = !menu_busy && !shift && doc.comment_mode == 0 && app.drags.vizir_drag.is_none() && app.drags.comment_drag.is_none() && app.drags.merge_drag.is_none() && !app.slots.modal_up;
         let own = app.drags.drag_doc.is_none_or(|s| s == doc.serial);
         let viz = paint.ov.viz().map(|(k, shown, ..)| (k, shown));
-        LaneInput { lv, resp, hover: paint.hover, menu_busy, hot, hrows, viz, shift, ctrl, alt, pressed_l, pressed_r, press_pos, primary_down, released, latest, now_t, dbl_delay, grips, own }
+        // (The keys held at the press: in a slow frame they may be up by its end. With Shift it is a horizontal visor's place.)
+        let ctrl_held = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Secondary, pressed: true, modifiers: m, .. } if (m.ctrl || m.command) && !m.shift)));
+        let in_plot = |p: &Pos2| lv.client.contains(*p) && p.x < lv.fr.right && hit_test(*p, &lv.fr.geo()) == Hit::Plot;
+        let time_press = press_pos.filter(|p| pressed_r && ctrl_held && !menu_busy && resp.hovered() && in_plot(p));
+        let pressed_r = pressed_r && time_press.is_none();
+        // While the stretch is dragged the left button does nothing in the view.
+        let pressed_l = pressed_l && time_press.is_none() && !app.drags.time_zoom.as_ref().is_some_and(|z| z.live && z.of(doc));
+        LaneInput { lv, resp, hover: paint.hover, menu_busy, hot, hrows, viz, shift, ctrl, alt, pressed_l, pressed_r, time_press, press_pos, primary_down, released, latest, now_t, dbl_delay, grips, own }
     }
 
     /// Hit test (on integer pixels): a visor at
@@ -213,6 +222,9 @@ pub(super) enum Act {
     EndCommentDrag,
     MergeDrag(Option<(f32, f64)>),
     MergeOffset(f64),
+    TimeZoom(Option<TimeZoom>),
+    /// The view from this sample on at this scale.
+    ShowTime(usize, f64),
     EditComment(usize),
     Hot(Option<usize>),
     Rename(ChanKey),
@@ -401,6 +413,7 @@ impl App {
         let ActFrame { vmin: vmin_c, hmax: hmax_c, .. } = *at;
         let v_before = self.docs.get(ai).map(|d| d.vscroll);
         let sel_before = self.docs.get(ai).map(|d| d.selection.clone());
+        let scale_before = self.docs.get(ai).and_then(|d| d.xscale);
         let paste_dragged = actions.iter().any(|a| matches!(a, Act::MergeOffset(_)));
         for a in actions {
             self.apply_act(ui, ai, a, at);
@@ -408,7 +421,10 @@ impl App {
         // Only a document that needs it is written to (a frame with no change takes no mutable access, #323).
         if self.docs.get(ai).is_some_and(|d| d.first > hmax_c || d.vscroll.clamp(vmin_c, 0.0) != d.vscroll) {
             let d: &mut Doc = &mut self.docs[ai];
-            d.first = d.first.min(hmax_c);
+            // (A new scale has another last screen: what set it has kept the first sample within.)
+            if d.xscale == scale_before {
+                d.first = d.first.min(hmax_c);
+            }
             let clamped = d.vscroll.clamp(vmin_c, 0.0);
             if clamped != d.vscroll {
                 d.vscroll = clamped;
@@ -497,6 +513,11 @@ impl App {
                 self.drags.merge_drag = s;
             }
             Act::MergeOffset(o) => d.set_merge_offset(o),
+            Act::TimeZoom(z) => self.drags.time_zoom = z,
+            Act::ShowTime(first, f) => {
+                d.show_time(first, f);
+                ui.ctx().request_repaint();
+            }
             Act::MoveComment(i, part, k, under) => {
                 if let Some(c) = d.comments.get_mut(i) {
                     c.drag(part, k, under);
@@ -637,7 +658,7 @@ impl App {
     }
 
     /// Is no document of this serial open any more?
-    fn doc_gone(&self, serial: u64) -> bool {
+    pub(super) fn doc_gone(&self, serial: u64) -> bool {
         !self.docs.iter().any(|d| d.serial == serial)
     }
 
@@ -887,7 +908,9 @@ impl App {
                 }
             }
         }
-        if !menu_busy && resp.secondary_clicked() {
+        // (A press that selected a stretch of time, or would have, opens no menu.)
+        let time = inp.time_press.is_some() || self.drags.time_zoom.as_ref().is_some_and(|z| z.of(doc));
+        if !menu_busy && resp.secondary_clicked() && !time {
             if let Some(pos) = resp.interact_pointer_pos() {
                 match hit_test(pos, &geo) {
                     Hit::Axis => actions.push(Act::OpenMenu(pos, LaneMenuKind::TimeAxis)),
@@ -1130,6 +1153,9 @@ impl App {
     pub(super) fn view_cursor(&self, ui: &egui::Ui, inp: &LaneInput) {
         let LaneInput { lv, hover, .. } = *inp;
         let client = lv.client;
+        if self.drags.time_zoom.as_ref().is_some_and(|z| z.live) {
+            return;
+        }
         if self.drags.lane_resize.is_some() || hover.is_some_and(|p| client.contains(p) && inp.border_of(p).is_some()) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         } else if self.drags.panel_resize.is_some() || hover.is_some_and(|p| client.contains(p) && inp.edge_of(p)) {

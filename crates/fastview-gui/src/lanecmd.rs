@@ -210,10 +210,13 @@ impl Doc {
         let n = self.osc.sample_count();
         let unchanging = |k: ChanKey| -> bool {
             // (What it lacks is no change: the number that stands for the first samples is 0.)
-            let there = |s: &usize| !self.shown_gaps(k).at(*s);
+            let (values, none) = (self.values_of(k), self.no_values_of(k));
+            let there = |s: &usize| !none.at(*s);
             match k {
-                ChanKey::Analog(i) => series_unchanging((0..n).filter(there).map(|s| crate::lanes::mode_raw(self, i, s))),
-                ChanKey::Computed(j) => series_unchanging(self.computed[j].shown_series().iter().copied().enumerate().filter(|(s, _)| there(s)).map(|(_, v)| v)),
+                // (Of one that is being worked out nothing is known yet.)
+                _ if values.working() => false,
+                ChanKey::Analog(_) => series_unchanging((0..n).filter(there).map(|s| values.at(s))),
+                ChanKey::Computed(j) => series_unchanging((0..self.computed[j].samples.len()).filter(there).map(|s| values.at(s))),
                 ChanKey::Digital(i) => {
                     let s = &self.osc.digital[i].samples;
                     s.iter().all(|&v| v == s.first().copied().unwrap_or(false))

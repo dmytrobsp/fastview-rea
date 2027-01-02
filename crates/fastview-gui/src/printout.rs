@@ -443,7 +443,7 @@ impl App {
         let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
         let paged = paged_tops(&heights, band, plan.page_h);
         let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
-        let fr = LaneFrame::new(doc, rows, tops, LanePlace { first, x0, left, right, top: dy, ruler_bottom: dy + total });
+        let fr = LaneFrame::new(doc, rows, tops, LanePlace { first, f: g::shown_scale(doc.xscale.unwrap_or(1.0), right - left, n), x0, left, right, top: dy, ruler_bottom: dy + total });
         let LaneFrame { rows, tops, ranges, v_bottom, ruler_top, .. } = &fr;
         let (v_bottom, ruler_top) = (*v_bottom, *ruler_top);
         let image = Rect::from_min_max(Pos2::new(x0, dy), Pos2::new(right, dy + total));
@@ -588,6 +588,7 @@ impl App {
             // A margin rectangle with no width or height has no slice (an empty R holds no picture).
             PageKind::Osc(_) if rdev.width() < 1.0 || rdev.height() < 1.0 => scene.layers.push(decor(self)),
             PageKind::Osc(slice) => {
+                self.docs[job.di].finish_harmonics();
                 scene.layers.push(decor(self));
                 scene.layers.push(scene::flat(flat.as_ref(), size, vec![egui::Shape::rect_filled(Rect::from_min_size(rdev.min, Vec2::new(rw as f32, rh as f32)), 0.0, Color32::WHITE)]));
                 // The slice at `ppp` px a point, printed as vector (sharp at any printer resolution).
@@ -677,6 +678,9 @@ impl App {
     /// the screen's resolution — what Copy blits into its EMF.
     pub fn view_picture(&mut self) -> Option<Canvas> {
         let (full, client) = self.geo.view_rects?;
+        if let Some(d) = self.active_doc() {
+            d.finish_harmonics();
+        }
         let fonts = self.print.fonts.clone();
         let saved = (self.lane_menu.take(), self.drags.rename_edit.take(), self.drags.level_edit.take());
         let ppp = self.geo.ppp;
@@ -2768,11 +2772,12 @@ mod dump {
 
     /// The curves, the sample marks and the discrete bars of a printed page do not depend on the display scale or the
     /// channel-area scale (unit D): a record at 25 px a sample (marks, bars with their run ends and the data-end stub)
-    /// and one zoomed out (columns of samples, transition ticks) give the same page at every scale.
+    /// and one zoomed out (columns of samples, transition ticks) give the same page at every scale; a record zoomed in on a
+    /// few samples (#358) does too.
     #[test]
     fn the_curves_marks_and_bars_of_a_page_are_identical_at_every_scale() {
         let screen = Vec2::new(1200.0, 1500.0);
-        for xscale in [1.0, 0.01] {
+        for xscale in [1.0, 0.01, 7.3] {
             let page = |dpi: u32, zoom: f32| {
                 let mut app = drawn_at(dpi, zoom, screen, Some(xscale));
                 // The page starts just before the first transition of a discrete channel.
@@ -2794,13 +2799,13 @@ mod dump {
             let meshes: Vec<&egui::epaint::Mesh> = base.iter().filter_map(|c| match &c.shape { egui::Shape::Mesh(m) => Some(m), _ => None }).collect();
             assert!(meshes.len() >= 3, "xscale {xscale}: the curves are on the page");
             let with_marks = meshes.iter().filter(|m| m.vertices.len() == 12 && m.calc_bounds().size() == Vec2::splat(3.0)).count();
-            assert_eq!(with_marks > 0, xscale == 1.0, "xscale {xscale}: sample marks (dots of 3 x 3) only while zoomed in");
+            assert_eq!(with_marks > 0, xscale >= 1.0, "xscale {xscale}: sample marks (dots of 3 x 3) only while zoomed in");
             let bar_h = 2.0 * 6.0;
             let bars: Vec<f32> = base.iter().filter_map(|c| match &c.shape { egui::Shape::Rect(r) if (r.rect.height() - bar_h).abs() < 0.01 => Some(r.rect.width()), _ => None }).collect();
             assert!(!bars.is_empty(), "xscale {xscale}: discrete bars on the page");
             if xscale == 1.0 {
                 assert!(bars.iter().any(|w| (w - 1.0) % 25.0 == 0.0), "a run end of one pixel: {bars:?}");
-            } else {
+            } else if xscale < 1.0 {
                 assert!(bars.contains(&1.0), "a transition tick 1 px wide: {bars:?}");
             }
             let base = format!("{base:?}");

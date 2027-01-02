@@ -339,7 +339,7 @@ fn channel_menu(doc: &crate::app::Doc, can_paste: bool, diagrams: &[Vec<(PaneId,
     let flag = |key: &str, tip: &str, f: ChanFlag| button(key, tip, doc.flag_share(f), MenuCmd::Flag(f));
     let mut values = Vec::new();
     if curves {
-        for (key, tip, m) in [("cmenu-btn-instant", "cmenu-instant", ValueMode::Instant), ("cmenu-btn-rms", "cmenu-rms", ValueMode::Rms), ("cmenu-btn-dft", "cmenu-h1", ValueMode::FirstHarmonic)] {
+        for (key, tip, m) in [("cmenu-btn-instant", "cmenu-instant", ValueMode::Instant), ("cmenu-btn-rms", "cmenu-rms", ValueMode::Rms), ("cmenu-btn-dft", "cmenu-h1", ValueMode::H1)] {
             values.push(button(key, tip, doc.mode_share(m), MenuCmd::Mode(m)));
         }
         values.push(flag("cmenu-btn-dc", "cmenu-remove-dc", ChanFlag::RemoveDc));

@@ -1,5 +1,5 @@
 //! Geometry of the oscillogram view: a sample-indexed horizontal scale
-//! (first visible sample, power-of-two `f`, `px_per_sample()` = 25·k·zoom px per sample at `f = 1`),
+//! (first visible sample, a scale `f`, `px_per_sample()` = 25·k·zoom px per sample at `f = 1`; the wheel's are powers of two),
 //! fixed lane heights, the per-channel min..max amplitude mapping, the time
 //! ruler and the wheel zoom steps.
 
@@ -204,6 +204,37 @@ pub fn initial_scale(stored: Option<f64>, width: f32, n: usize) -> f64 {
     stored.unwrap_or_else(|| 2.0 * fit_scale_at(width, n, 25.0))
 }
 
+/// The fewest steps from one sample to the next that a view shows at a scale over the wheel's. With four, five samples, a curve
+/// still has its bend, and the scroll bar, its page and the arrow keys have whole samples to go by.
+pub const CLOSEST_STEPS: usize = 4;
+
+/// The scale of a stretch of `steps` steps in a plot `plot` wide: its first sample is on the first column of pixels, its last
+/// one on the last, where the line of a visor is still seen.
+pub fn stretch_scale(plot: f32, steps: usize) -> f64 {
+    // (A quarter of a pixel, for the curves round the place and the visors cut it.)
+    let last = f64::from((plot - line_w()).floor().max(1.0)) + 0.25;
+    last / (steps.max(1) as f64 * px_per_sample())
+}
+
+/// The first sample and the steps of a view of the samples `a..=b` of `n`: these, or at the closest [`CLOSEST_STEPS`], as many more
+/// on both sides of them but where the record ends.
+pub fn closest_stretch(a: usize, b: usize, n: usize) -> (usize, usize) {
+    let (own, all) = (b.saturating_sub(a), n.saturating_sub(1));
+    let least = CLOSEST_STEPS.min(all);
+    if own >= least {
+        return (a, own);
+    }
+    let steps = (least + (least - own) % 2).min(all);
+    (a.saturating_sub((steps - own) / 2).min(all - steps), steps)
+}
+
+/// The scale a plot `plot` wide shows a record of `n` samples with that is kept at the scale `f`: one over those of a record just
+/// opened (2 at most) only so large that [`CLOSEST_STEPS`] fit. So a view stays one where the pane is narrower than it was.
+pub fn shown_scale(f: f64, plot: f32, n: usize) -> f64 {
+    const OPENED: f64 = 2.0;
+    if f <= OPENED { f } else { f.min(stretch_scale(plot, closest_stretch(0, 0, n).1).max(OPENED)) }
+}
+
 /// Samples in view: `(width − left)/25/f − 1`.
 pub fn visible_count(width: f32, left: f32, f: f64) -> usize {
     let v = (f64::from(width - left) / px_per_sample() / f).floor() - 1.0;
@@ -244,7 +275,7 @@ pub fn sample_at(x: f32, first: usize, f: f64, left: f32) -> i64 {
 }
 
 /// Ctrl+wheel up (`Command::ZoomX(true)`): `f ×2` while below 1.0, anchored on a visor:
-/// `first' = c − (c − first)/2`. A scale over a half (a merge may leave one, `crate::places`) grows to 1.0.
+/// `first' = c − (c − first)/2`. A scale over a half (a stretch of time shown, a merge) grows to 1.0.
 pub fn zoom_in(f: f64, first: usize, anchor: Option<usize>) -> (f64, usize) {
     if f >= 1.0 {
         return (f, first);
@@ -260,11 +291,14 @@ pub fn zoom_in(f: f64, first: usize, anchor: Option<usize>) -> (f64, usize) {
     (f * 2.0, first)
 }
 
-/// Ctrl+wheel down (`Command::ZoomX(false)`): `f ÷2`, not below the fit scale:
+/// Ctrl+wheel down (`Command::ZoomX(false)`): `f ÷2`, not below the fit scale, to which a scale less than twice as large goes:
 /// `first' = 2·first − c`.
 pub fn zoom_out(f: f64, fit: f64, first: usize, anchor: Option<usize>) -> (f64, usize) {
-    if f / 2.0 < fit {
+    if f <= fit {
         return (f, first);
+    }
+    if f / 2.0 < fit {
+        return (fit, anchor.map_or(first, |c| (c as f64 - (c as f64 - first as f64) * f / fit).round().max(0.0) as usize));
     }
     let first = match anchor {
         Some(c) => (2 * first).saturating_sub(c),
@@ -460,9 +494,10 @@ pub fn grid_xs(left: f32, width: f32) -> Vec<f32> {
     ruler_ticks(left, width).into_iter().filter(|t| t.labelled && t.i > 0 && t.x < width).map(|t| t.x).collect()
 }
 
-/// The sample a ruler tick stands for: `first + i·⌊1/f⌋`.
-pub fn tick_sample(first: usize, i: usize, f: f64) -> usize {
-    first + i * (1.0 / f).floor().max(1.0) as usize
+/// The place of ruler tick `i` among the samples, [`tick_pitch`] pixels from one to the next: `first + i/f`, between two samples
+/// at a scale of which a tick is no whole number of them.
+pub fn tick_place(first: usize, i: usize, f: f64) -> f64 {
+    first as f64 + i as f64 / f
 }
 
 /// An integer with spaces between thousands groups (`-12 345`).
@@ -696,6 +731,28 @@ mod tests {
         assert_eq!(zoom_in(1.0, 100, Some(300)), (1.0, 100), "never above 25 px/sample");
         assert_eq!(zoom_out(0.0625, 0.0625, 100, Some(300)), (0.0625, 100), "never below fit");
         assert_eq!(zoom_in(0.25, 100, None), (0.5, 100), "no візир: left edge stays");
+        // From a scale that is no power of two to the largest and to the fit one, about the visor; over the largest nothing.
+        assert_eq!(zoom_in(0.8, 100, Some(300)), (1.0, 140));
+        assert_eq!(zoom_out(0.1, 0.0625, 200, Some(300)), (0.0625, 140));
+        assert_eq!(zoom_out(0.1, 0.0625, 200, None), (0.0625, 200));
+        assert_eq!((zoom_in(3.0, 100, Some(300)), zoom_out(3.0, 0.0625, 100, Some(102))), ((3.0, 100), (1.5, 98)));
+        assert_eq!(zoom_out(0.05, 0.0625, 100, None), (0.05, 100), "below fit");
+    }
+
+    #[test]
+    fn a_stretch_fills_the_plot_and_keeps_a_few_samples() {
+        for (plot, steps) in [(1000.0, 40), (1000.0, 4), (873.0, 7), (640.0, 100_000), (1.0, 4), (0.0, 1)] {
+            let px = stretch_scale(plot, steps) * px_per_sample() * steps as f64;
+            let last = f64::max(f64::from(plot) - 1.0, 1.0);
+            assert_eq!((px.round(), px.trunc()), (last, last), "{steps} in {plot}");
+        }
+        assert_eq!(closest_stretch(100, 140, 1000), (100, 40));
+        assert_eq!(closest_stretch(100, 104, 1000), (100, 4));
+        assert_eq!([closest_stretch(100, 103, 1000), closest_stretch(100, 102, 1000), closest_stretch(100, 101, 1000)], [(99, 5), (99, 4), (98, 5)], "in the middle");
+        assert_eq!([closest_stretch(0, 1, 1000), closest_stretch(998, 999, 1000)], [(0, 5), (994, 5)], "within the record");
+        assert_eq!([closest_stretch(0, 1, 3), closest_stretch(1, 2, 3), closest_stretch(0, 0, 1), closest_stretch(0, 0, 0)], [(0, 2), (0, 2), (0, 0), (0, 0)], "a short record");
+        assert_eq!((shown_scale(2.0, 10.0, 1000), shown_scale(0.3, 10.0, 1000)), (2.0, 0.3), "an opened record's scale is left");
+        assert_eq!((shown_scale(50.0, 1000.0, 1000), shown_scale(5.0, 1000.0, 1000)), (stretch_scale(1000.0, 4), 5.0));
     }
 
     #[test]
@@ -732,7 +789,7 @@ mod tests {
         let lens: Vec<f32> = t.iter().map(|t| t.len).collect();
         assert_eq!(lens, [10.0, 5.0, 7.0, 5.0, 10.0, 5.0, 7.0, 5.0, 10.0]);
         assert_eq!(t.iter().filter(|t| t.labelled).map(|t| t.x).collect::<Vec<_>>(), [125.0, 225.0, 325.0]);
-        assert_eq!(tick_sample(10, 4, 0.25), 26);
+        assert_eq!((tick_place(10, 4, 0.25), tick_place(10, 4, 1.6)), (26.0, 12.5));
         assert_eq!(ruler_label(TimeUnit::Milli, 0.0123, 0, 0.0), "12 мс");
         assert_eq!(ruler_label(TimeUnit::Micro, 1.2345678, 0, 0.0), "1 234 568 мкс");
         assert_eq!(ruler_label(TimeUnit::Sec, 0.0004, 0, 0.0), "0.000 с");

@@ -115,6 +115,14 @@ impl SetNode {
         self.attrs.insert(k.into(), format!("{v:.6}"));
     }
 
+    /// [`Self::set_dbl`] where its six decimals say all of `v`, else with as many as bring `v` back to the last bit.
+    pub fn set_dbl_whole(&mut self, k: &str, v: f64) {
+        self.set_dbl(k, v);
+        if self.get_dbl(k, v) != v {
+            self.attrs.insert(k.into(), v.to_string());
+        }
+    }
+
     pub fn child(&self, k: &str) -> Option<&SetNode> {
         self.children.get(k)
     }
@@ -819,7 +827,7 @@ pub fn read_view(sec: Option<&SetNode>) -> ViewRec {
 
 pub fn write_view(sec: &mut SetNode, v: &ViewRec) {
     if let Some(x) = v.xscale {
-        sec.set_dbl("XScale", x);
+        sec.set_dbl_whole("XScale", x);
     }
     sec.set_int("RulerState", v.ruler_state);
     sec.set_int("YAnalogSize", v.y_analog);

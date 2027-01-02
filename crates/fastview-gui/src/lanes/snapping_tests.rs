@@ -60,7 +60,7 @@ fn at(h: &Harness, key: ChanKey, k: usize) -> Pos2 {
 fn on_curve(h: &Harness, key: ChanKey, k: usize) -> Pos2 {
     let lv = view(h);
     let li = lv.fr.rows.iter().position(|r| r.has(key)).expect("a lane");
-    let v = match key { ChanKey::Analog(i) => mode_disp(h.doc(), i, k), ChanKey::Computed(j) => h.doc().computed[j].shown(k), _ => unreachable!() };
+    let v = h.doc().values_of(key).at(k);
     let (lo, hi) = lv.fr.ranges[li];
     Pos2::new(lv.x_of(k as f64), g::value_y(v, lv.fr.tops[li], lv.fr.rows[li].h, lo, hi))
 }
@@ -380,7 +380,7 @@ fn a_bound_visor_passes_from_lane_to_lane() {
     assert_eq!(h.doc().hviz[0], HVizir { shown: true, chan: Some(UB), value: h.doc().shown_samples(1)[99] });
     let to = on_curve(&h, x, 109);
     move_to(&mut h, to, Modifiers::NONE);
-    let on_x = HVizir { shown: true, chan: Some(x), value: h.doc().computed[0].shown(109) };
+    let on_x = HVizir { shown: true, chan: Some(x), value: h.doc().values_of(x).at(109) };
     assert_eq!(h.doc().hviz[0], on_x);
     assert_eq!(rings(&h)[0].0, on_curve(&h, x, 109) + Vec2::splat(0.5));
     let to = at(&h, D1, 50);
@@ -478,7 +478,7 @@ fn the_peak_is_of_the_curve_as_it_is_shown() {
         match change {
             0 => d.chans[0].mode = ValueMode::Rms,
             1 => d.chans[0].invert = true,
-            _ => d.chans[0].mode = ValueMode::FirstHarmonic,
+            _ => d.chans[0].mode = ValueMode::H1,
         }
         h.app.recompute_doc(0);
         h.app.dispatch(Command::BindVisors);
@@ -486,7 +486,7 @@ fn the_peak_is_of_the_curve_as_it_is_shown() {
         for k in [30, 105, 150] {
             let p = on_curve(&h, UA, k);
             let Some(peak) = view(&h).peak_near(p) else { panic!("{change}: {k}") };
-            assert_eq!(peak.value, mode_disp(h.doc(), 0, peak.k));
+            assert_eq!(peak.value, mode_raw(h.doc(), 0, peak.k));
             assert!(h.doc().first <= peak.k && peak.value.is_finite());
             if change == 1 {
                 assert_eq!(peak.value < 0.0, peak.k % 20 == 5, "{}", peak.k);
@@ -505,7 +505,7 @@ fn missing_values_are_no_peaks() {
     let d = h.app.active_doc_mut().unwrap();
     d.xscale = Some(0.2);
     h.idle(2);
-    let gaps = h.doc().shown_gaps(UA);
+    let gaps = h.doc().no_values_of(UA);
     for k in 90..115 {
         for dy in [-30.0, 0.0, 30.0] {
             let p = view(&h).peak_near(at(&h, UA, k) + Vec2::new(0.0, dy)).expect("a peak");
@@ -565,7 +565,8 @@ fn true_places(h: &Harness) -> Vec<Pos2> {
         let Some((li, r)) = hv.chan.and_then(|c| fr.rows.iter().enumerate().find(|(_, r)| r.has(c))) else { continue };
         let y = g::value_y(hv.value, fr.tops[li], r.h, fr.ranges[li].0, fr.ranges[li].1);
         for &m in &r.members {
-            let v = |k| match m { ChanKey::Analog(i) => mode_disp(d, i, k), ChanKey::Computed(j) => d.computed[j].shown(k), _ => f64::NAN };
+            let values = d.values_of(m);
+            let v = |k| if matches!(m, ChanKey::Digital(_) | ChanKey::Axis(_)) { f64::NAN } else { values.at(k) };
             out.extend((fr.first..=last).filter(|&k| v(k) == hv.value).map(|k| Pos2::new(lv.x_of(k as f64) + 0.5, y + 0.5)));
         }
     }
@@ -808,7 +809,7 @@ fn snap_timing() {
             t.sort_by(f64::total_cmp);
             t[4]
         };
-        for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::FirstHarmonic] {
+        for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::H1] {
             h.app.active_doc_mut().unwrap().chans.iter_mut().for_each(|c| c.mode = mode);
             h.idle(2);
             let frame = ms(&mut || h.idle(1));

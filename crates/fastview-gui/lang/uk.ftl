@@ -300,7 +300,7 @@ tip-zoom-v-out-desc = Зменшити висоту вибраних канал�
 tip-zoom-h-in-title = Збільшити по горизонталі
 
 # Tooltip sentence: Zoom in horizontally.
-tip-zoom-h-in-desc = Розтягнути осцилограму за часом (Ctrl + колесо миші).
+tip-zoom-h-in-desc = Розтягнути осцилограму за часом (Ctrl + колесо миші). Ctrl + права кнопка миші: виділити відрізок часу.
 
 # Tooltip title: Zoom out horizontally.
 tip-zoom-h-out-title = Зменшити по горизонталі
@@ -478,7 +478,9 @@ lane-toggle-dc = -DC
 lane-toggle-invert = -1
 lane-toggle-rms = RMS
 lane-chip-ratio = K
-lane-chip-h1 = H1
+lane-chip-harmonic = H{ $n }
+lane-chip-harmonic-percent = H{ $n } %
+lane-working = Обчислюється…
 lane-chip-adc = #
 lane-stat-rms = RMS:
 lane-stat-h1 = H1:

@@ -19,7 +19,7 @@
 use crate::outline::Outline;
 use crate::app::{ChanKey, Command, Doc, NameStyle, ValueMode};
 use crate::chansel::ChanFlag;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_args};
 use crate::lanes::{lane_stats, stat_rows, Row};
 use crate::theme;
 use crate::widgets::text::{cut_in, font_w, number_in, EPS};
@@ -332,7 +332,7 @@ pub fn shown_name(ctx: &egui::Context, doc: &Doc, key: ChanKey, discrete: bool, 
         discrete_name_w(ctx, &m, &Cols::discrete(ctx, &m, panel_w), panel_w, matches!(key, ChanKey::Digital(_)), matches!(key, ChanKey::Digital(i) if doc.dig(i).invert))
     } else {
         let st = lane_stats(doc, &key, k_main);
-        let number = number_unit(st.7, &st.1).map(|(n, _)| n);
+        let number = number_unit(st.7, &unit_of_line(doc, Line { member: key, stat: None }, &st.1)).map(|(n, _)| n);
         Cols::for_units(ctx, panel_w, doc, unit_w).name_w(ctx, &m, number.as_deref())
     };
     cut_in(ctx, name, &m.name_font_in(ctx, doc.name_style_of(key)), w)
@@ -398,9 +398,18 @@ pub fn line_texts(doc: &Doc, r: &Row, k_main: usize) -> Vec<LineText> {
                 Some(Stat::Min) => minv,
                 Some(Stat::Max) => maxv,
             };
-            LineText { line, name, value: if lacks(doc, line, k_main) { Some((NONE.into(), String::new())) } else { number_unit(v, &unit) } }
+            LineText { line, name, value: if lacks(doc, line, k_main) { Some((NONE.into(), String::new())) } else { number_unit(v, &unit_of_line(doc, line, &unit)) } }
         })
         .collect()
+}
+
+/// The unit of row `line`: the value, the lowest and the highest are in that of the channel's mode, percent for one, the RMS value
+/// and the fundamental in the channel's `own`.
+fn unit_of_line(doc: &Doc, line: Line, own: &fvb_core::units::Shown) -> fvb_core::units::Shown {
+    match line.stat {
+        None | Some(Stat::Min | Stat::Max) if doc.shows_percent(line.member) => doc.shown_unit_of(line.member),
+        _ => own.clone(),
+    }
 }
 
 /// What stands for a value that there is none of.
@@ -531,7 +540,7 @@ pub fn cut_value_tip(doc: &Doc, r: &Row, ctx: &egui::Context, (x_rel, y_rel): (f
         Some(Stat::Min) => minv,
         Some(Stat::Max) => maxv,
     };
-    let (n, u) = number_unit(v, &unit)?;
+    let (n, u) = number_unit(v, &unit_of_line(doc, line, &unit))?;
     let cols = Cols::for_units(ctx, panel_w, doc, unit_w);
     let room = match line.stat {
         None => cols.value_room,
@@ -648,11 +657,19 @@ pub fn cut_limits_tip(doc: &Doc, r: &Row, ctx: &egui::Context, (x_rel, y_rel): (
     (f.cut && x_rel < right.max(m.pad_x + m.gap)).then(|| limits_text(doc, r)).flatten()
 }
 
-/// The state chips of a lane's channels, in drawing order, left to right: ratio «K», first-harmonic
-/// mode «H1», ADC counts «#». Only those on; a group shows a chip when any member has it.
+/// The state chips of a lane's channels, in drawing order, left to right: ratio «K», the harmonics they show («H1», in percent
+/// «H3 %»), ADC counts «#». Only those on; a group shows a chip when any member has it.
 pub fn chips(doc: &Doc, members: &[ChanKey]) -> Vec<String> {
     let on: Vec<&'static str> = members.iter().flat_map(|&k| crate::lanes::key_icons(doc, k)).collect();
-    [("*K", "lane-chip-ratio"), ("1", "lane-chip-h1"), ("#", "lane-chip-adc")].into_iter().filter(|(src, _)| on.contains(src)).map(|(_, key)| tr(key)).collect()
+    let chip = |src: &str, key: &str| on.contains(&src).then(|| tr(key));
+    let mut harmonics: Vec<String> = Vec::new();
+    for h in members.iter().filter(|k| !matches!(k, ChanKey::Digital(_))).filter_map(|&k| doc.mode_of(k).harm()) {
+        let text = tr_args(if h.percent() { "lane-chip-harmonic-percent" } else { "lane-chip-harmonic" }, &[("n", h.n.to_string().into())]);
+        if !harmonics.contains(&text) {
+            harmonics.push(text);
+        }
+    }
+    chip("*K", "lane-chip-ratio").into_iter().chain(harmonics).chain(chip("#", "lane-chip-adc")).collect()
 }
 
 /// A marker's face: no fill, a thin `text` outline (radius 6), `sunken` under the pointer.
@@ -1056,7 +1073,7 @@ mod tests {
             let mut app = demo_app();
             let d = app.active_doc_mut().unwrap();
             d.osc.analog[0].unit = "V".into();
-            (d.chans[0].invert, d.chans[0].remove_dc, d.chans[0].mode) = (true, true, ValueMode::FirstHarmonic);
+            (d.chans[0].invert, d.chans[0].remove_dc, d.chans[0].mode) = (true, true, ValueMode::H1);
             d.set_shown_window(ChanKey::Analog(0), 123.456, 987654.0);
             let r = crate::lanes::lane_layout(d).into_iter().find(|r| r.has(ChanKey::Analog(0))).unwrap();
             let h = r.h.max(lane_need(d, &r));
@@ -1066,7 +1083,7 @@ mod tests {
             for w in (100..=500).step_by(5) {
                 let w = crate::dpi::zs(w as f32);
                 let texts = painted(&ctx, d, &r, w, false);
-                let chip = texts.iter().find(|t| t.0 == tr("lane-chip-h1")).expect("the H1 chip").2;
+                let chip = texts.iter().find(|t| t.0 == "H1").expect("the H1 chip").2;
                 let tip = cut_limits_tip(d, &r, &ctx, (metrics().pad_x + 1.0, y), w, h);
                 let Some((t, size, at)) = texts.iter().find(|t| t.0.starts_with('[') || t.0 == "…") else {
                     assert_eq!(tip.as_deref(), Some(whole.as_str()), "no room at all: {w}");
@@ -1694,7 +1711,7 @@ mod limits_tests {
         let mut app = crate::testkit::demo_app();
         let d = app.active_doc_mut().unwrap();
         d.osc.analog[0].unit = "V".into();
-        (d.chans[0].invert, d.chans[0].remove_dc, d.chans[0].mode) = (true, true, ValueMode::FirstHarmonic);
+        (d.chans[0].invert, d.chans[0].remove_dc, d.chans[0].mode) = (true, true, ValueMode::H1);
         d.chans[0].mode = ValueMode::Instant;
         for (lo, hi) in [(99.5, 100.4), (-100.4, -99.5), (12340.2, 12340.4)] {
             d.set_shown_window(ChanKey::Analog(0), lo, hi);

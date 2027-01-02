@@ -3,6 +3,7 @@
 
 use super::{clip_chans, clip_record, has_pending_paste, scale_in, PENDING};
 use crate::app::{App, ChanKey, Doc, ValueMode};
+use fvb_core::harmonic::{Harm, Norm};
 use crate::lanes::mode_raw;
 use fvb_core::clipdata::{ClipChannel, ClipRecord};
 use fvb_core::comtrade::Oscillogram;
@@ -94,7 +95,8 @@ fn views() -> Vec<View> {
         View { adc: true, ..PLAIN },
         View { primary: true, ..PLAIN },
         View { mode: ValueMode::Rms, ..PLAIN },
-        View { mode: ValueMode::FirstHarmonic, ..PLAIN },
+        View { mode: ValueMode::H1, ..PLAIN },
+        View { mode: ValueMode::Harmonic(Harm { n: 3, periods: 2, norm: Norm::OfRms }), ..PLAIN },
     ];
     let mut all = one.to_vec();
     all.push(View { invert: true, adc: true, primary: true, ..PLAIN });
@@ -110,8 +112,8 @@ fn shown(d: &Doc, k: ChanKey) -> Vec<f64> {
         ChanKey::Analog(i) => (0..d.osc.time.len()).map(|s| mode_raw(d, i, s)).collect(),
         ChanKey::Digital(i) => (0..d.osc.time.len()).map(|s| f64::from(u8::from(d.dig_on(i, s)))).collect(),
         // A discrete lane has no display mode, only its mark.
-        ChanKey::Computed(j) if d.pending_digital(j) => d.computed[j].pending_own.clone(),
-        ChanKey::Computed(j) if d.computed[j].formula == PENDING => d.computed[j].own_series().to_vec(),
+        ChanKey::Computed(j) if d.pending_digital(j) => d.computed[j].pending_own.to_vec(),
+        ChanKey::Computed(j) if d.computed[j].formula == PENDING => d.series_of(k),
         ChanKey::Computed(j) => d.computed[j].samples.to_vec(),
         ChanKey::Axis(_) => unreachable!(),
     }
@@ -142,7 +144,7 @@ fn without_dc_in_adc_counts_a_channel_stands_round_zero() {
     for (ratio, b) in [((100.0, 1.0), 0.5), ((100.0, 1.0), 0.0), ((1.0, 100.0), -7.25), ((1.0, 1.0), 0.5)] {
         for is_primary in [false, true] {
             for primary in [false, true] {
-                for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::FirstHarmonic] {
+                for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::H1] {
                     let what = format!("{ratio:?}, b {b}, stored in primary values {is_primary}, shown {primary}, {mode:?}");
                     let mut osc = record(1000, 20 * N, 0.0);
                     let a = &mut osc.analog[0];
@@ -238,7 +240,9 @@ fn a_merge_keeps_each_channels_values_and_view() {
                 same(files[i], &d.osc.analog[i].samples, &format!("{view:?}, {state}: stored analog {i}"));
                 assert_eq!(bits[i][..d.osc.time.len()], d.osc.digital[i].samples[..], "{view:?}, {state}: stored discrete {i}");
                 assert_eq!(View::of(d, i), view, "{state}: analog {i}");
-                assert_eq!((d.dig(i).invert, d.dig(i).mode), (view.invert, view.mode), "{state}: discrete {i}");
+                // (A discrete channel has the bits of a mode, not the harmonic.)
+                let bits = crate::setfile::mode_bits;
+                assert_eq!((d.dig(i).invert, bits(d.dig(i).mode)), (view.invert, bits(view.mode)), "{state}: discrete {i}");
             }
             for (k, was) in lanes(d).into_iter().zip(&before) {
                 same(was, &shown(d, k), &format!("{view:?}, {state}: shown {k:?}"));

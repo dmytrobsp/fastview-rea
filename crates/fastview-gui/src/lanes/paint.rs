@@ -283,14 +283,18 @@ impl OscView<'_> {
                 let order = doc.group_paint_order(&r.members);
                 // (A lane of nothing but NaN, a 0 / 0 ratio, or on an infinite range draws none: #170.)
                 let only_nan = order.iter().all(|m| matches!(m, Lane::Analog(i) if doc.shown_samples(*i).iter().all(|v| v.is_nan())));
-                if lo <= 0.0 && 0.0 <= hi && !only_nan && lo.is_finite() && hi.is_finite() {
+                // (Nor has one whose curves are still being worked out.)
+                let working = order.iter().filter(|&&m| doc.values_of(m).working()).count();
+                if working < order.len() && lo <= 0.0 && 0.0 <= hi && !only_nan && lo.is_finite() && hi.is_finite() {
                     let zy = g::value_y(0.0, top, h, lo, hi);
                     let w = g::line_w();
                     line_painter.px_hline(left..=plot_right, g::px_at(zy, w), Stroke::new(w, crate::theme::ZERO_LINE));
                 }
                 // Offsets 0..min(⌈W/(k·R/r)⌉, len − first), R the record's integer rate and r the lane's
                 // own rate, if it has one.
-                let last_of = |m: ChanKey| g::drawn_last(n, first, f, plot_right - left, doc.lane_ratio(m)).unwrap_or(first.saturating_sub(1));
+                // At a scale over the wheel's the next one too, or the curve would end as much as a sample before the edge.
+                let more = usize::from(f > 1.0);
+                let last_of = |m: ChanKey| g::drawn_last(n, first, f, plot_right - left, doc.lane_ratio(m)).map_or(first.saturating_sub(1), |k| (k + more).min(n - 1));
                 for &m in &order {
                     let last = last_of(m);
                     match m {
@@ -298,8 +302,9 @@ impl OscView<'_> {
                             let c = doc.chans[i].color;
                             // A lane of nothing but NaN (a 0 / 0 ratio) shows nothing, not even sample marks.
                             if !doc.shown_samples(i).iter().all(|v| v.is_nan()) {
+                                let (values, none) = (doc.values_of(m), doc.no_values_of(m));
                                 let finite = doc.shown_samples(i).iter().any(|v| v.is_finite());
-                                let draw = |p: &egui::Painter, span, x_of: &dyn Fn(f64) -> f32| draw_series(p, span, &|k| mode_disp(doc, i, k), x_of, top, h, (lo, hi), c, f, finite, (doc.shown_gaps(m), n));
+                                let draw = |p: &egui::Painter, span, x_of: &dyn Fn(f64) -> f32| draw_series(p, span, &|k| values.at(k), x_of, top, h, (lo, hi), c, f, finite, (&none, n));
                                 match self.skewed(i, (first, last)) {
                                     Some((from, places)) => {
                                         // With the samples that it brings into the view, cut at the plot's left edge.
@@ -317,10 +322,15 @@ impl OscView<'_> {
                         Lane::Computed(j) => {
                             // The display cache.
                             let c = &doc.computed[j];
-                            draw_series(series_painter, (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true, (c.shown_gaps(), n));
+                            let (values, none) = (doc.values_of(m), doc.no_values_of(m));
+                            draw_series(series_painter, (first, last.min(c.samples.len().saturating_sub(1))), &|k| values.at(k), &x_of, top, h, (lo, hi), c.color, f, true, (&none, n));
                         }
                         Lane::Digital(_) | Lane::Axis(_) => {}
                     }
+                }
+                if working > 0 {
+                    let at = Pos2::new((left + plot_right) / 2.0, top + h / 2.0);
+                    pp.text(at, Align2::CENTER_CENTER, tr("lane-working"), FontId::proportional(crate::dpi::zfont(13.0)), crate::theme::MUTED);
                 }
             }
         }
@@ -361,13 +371,21 @@ impl OscView<'_> {
         if end <= k {
             return;
         }
+        // At a scale over the wheel's with the samples next to the view, cut at the plot's left edge, or the curve would begin and
+        // end as much as a sample within it.
+        let cut;
+        let (pp, k, end) = if self.f > 1.0 {
+            cut = pp.with_clip_rect(pp.clip_rect().intersect(Rect::from_min_max(Pos2::new(self.left, f32::NEG_INFINITY), Pos2::new(f32::INFINITY, f32::INFINITY))));
+            (&cut, k.saturating_sub(1), (end + 1).min(n))
+        } else {
+            (pp, k, end)
+        };
         let xs = t.xs(k, end, self.first, self.f);
         // The display cache (flags and mode over its own samples).
-        let c = &self.doc.computed[j];
+        let (values, gaps) = (self.doc.values_of(ChanKey::Computed(j)), self.doc.no_values_of(ChanKey::Computed(j)));
         let vm = g::ValueMargins::now();
-        let pts: Vec<Pos2> = xs.iter().zip(k..end).map(|(&x, i)| Pos2::new(self.left + x, g::value_y_m(c.own_shown(i), top, h, range.0, range.1, vm))).collect();
+        let pts: Vec<Pos2> = xs.iter().zip(k..end).map(|(&x, i)| Pos2::new(self.left + x, g::value_y_m(values.at(i), top, h, range.0, range.1, vm))).collect();
         // A line for each run of samples with values; a dot for one on a single pixel ([`draw_series`]).
-        let gaps = c.own_shown_gaps();
         let runs = gaps.between(k, end - 1);
         for &(a, b) in &runs {
             pp.add(Shape::line(pts[a - k..=b - k].to_vec(), Stroke::new(g::line_w(), color)));
@@ -377,7 +395,7 @@ impl OscView<'_> {
                 sample_mark(pp, *q, color);
             }
         } else {
-            small_runs(pp, (k, end - 1), gaps, n, &|i| pts[i - k], color);
+            small_runs(pp, (k, end - 1), &gaps, n, &|i| pts[i - k], color);
         }
     }
 
@@ -677,7 +695,7 @@ impl App {
         let (lv, menu_busy) = (paint.lv, paint.menu_busy);
         let LaneView { ref fr, vscroll, .. } = *lv;
         let LaneFrame { doc, left, .. } = *fr;
-        let idle = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none();
+        let idle = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !self.drags.time_zoom.as_ref().is_some_and(|z| z.live);
         // A popup menu is modal: the view gets no mouse moves under it, so
         // the element stays picked through the menu and after it (the
         // level stays selected for «Змінити рівень»).
