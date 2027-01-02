@@ -264,9 +264,15 @@ impl<'a> LaneFrame<'a> {
 
     /// A level line, `v` as the mark keeps it, uses its channel's current
     /// range — a digital channel its raw 0 / 1 window, the line snapped —
-    /// outside it the line is neither drawn nor hit.
+    /// outside it the line is neither drawn nor hit; but one so far off that the lane was not made high enough for it
+    /// ([`Doc::levels_on`]) stands at the lane's edge.
     pub fn level_y(&self, k: ChanKey, v: f64) -> Option<g::LevelY> {
-        level_place(self.doc, (&self.rows, &self.tops, &self.ranges), k, self.doc.shown_level(k, v))
+        let mut v = self.doc.shown_level(k, v);
+        if let Some(li) = self.rows.iter().position(|r| r.has(k)).filter(|&li| analog_kind(self.doc, k) && !self.doc.limited(&self.rows[li].members)) {
+            let (lo, hi) = self.ranges[li];
+            v = v.max(lo).min(hi);
+        }
+        level_place(self.doc, (&self.rows, &self.tops, &self.ranges), k, v)
     }
 
     /// `f` with what the marks need of the frame. `x_of` is the caller's: the screen takes [`g::x_at`], the print
@@ -552,7 +558,7 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
     }
     // A level above or below the curve is seen too, but for limits of the user's own.
     if lo <= hi && !doc.limited(&r.members) {
-        for v in doc.levels_on(&r.members) {
+        for v in doc.levels_on(&r.members, (lo, hi)) {
             (lo, hi) = (lo.min(v), hi.max(v));
         }
     }

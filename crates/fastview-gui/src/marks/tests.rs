@@ -281,6 +281,49 @@ fn a_level_beyond_the_curve_widens_the_lane() {
     assert_eq!(range(&app, Analog(0)), own);
 }
 
+/// A level so far off that the curve would be a flat line, more than [`crate::limits::MOST_WIDER`] times its largest value, leaves
+/// the lane as it is and is drawn and hit at its edge, where it can be reached; over a curve of nothing but 0 any is in the lane, but
+/// for a number that is none.
+#[test]
+fn a_level_far_beyond_the_curve_is_at_the_edge() {
+    let mut app = gap_app(400, &|_, _| false);
+    let frame = |app: &App, f: &mut dyn FnMut(&crate::lanes::LaneFrame)| {
+        let d = &app.docs[0];
+        let rows = crate::lanes::lane_layout(d);
+        let tops = rows.iter().scan(0.0, |y, r| Some(std::mem::replace(y, *y + r.h))).collect();
+        f(&crate::lanes::LaneFrame::new(d, rows, tops, crate::lanes::LanePlace { first: 0, x0: 0.0, left: 200.0, right: 900.0, top: 0.0, ruler_bottom: 800.0 }));
+    };
+    let of = |app: &App, v: f64| {
+        let mut out = None;
+        frame(app, &mut |f| out = Some((f.ranges[0], f.level_y(Analog(0), v).map(|l| (l.draw, l.hit)))));
+        out.unwrap()
+    };
+    let (own, _) = of(&app, 0.0);
+    let top = own.1.max(-own.0);
+    for (v, edge) in [(99.0 * top, None), (101.0 * top, Some(own.1)), (-101.0 * top, Some(own.0)), (1e308, Some(own.1)), (-1e308, Some(own.0))] {
+        app.docs[0].marks = vec![Mark::level(Analog(0), v, 0, 9)];
+        let (range, y) = of(&app, v);
+        match edge {
+            None => assert_eq!(range, (own.0, v)),
+            Some(at) => {
+                assert_eq!(range, own, "{v}");
+                assert_eq!((y, y.is_some()), (of(&app, at).1, true), "{v}");
+            }
+        }
+    }
+    // Both ways at once, and with limits: these are the user's, and a level out of them is not drawn.
+    app.docs[0].marks = vec![Mark::level(Analog(0), 1e308, 0, 9), Mark::level(Analog(0), -1e308, 0, 9), Mark::level(Analog(0), 2.0 * top, 0, 9)];
+    assert_eq!(of(&app, 0.0).0, (own.0, 2.0 * top));
+    assert!(app.docs[0].set_shown_window(Analog(0), -5.0, 5.0));
+    assert_eq!(of(&app, 1e308), ((-5.0, 5.0), None));
+    app.docs[0].chans[0].window = None;
+    let n = app.docs[0].osc.time.len();
+    app.docs[0].osc.analog[0].samples = vec![0.0; n].into();
+    app.recompute_doc(0);
+    app.docs[0].marks = vec![Mark::level(Analog(0), 12.0, 0, 9), Mark::level(Analog(0), 1e308, 0, 9)];
+    assert_eq!(of(&app, 12.0).0, (0.0, 12.0));
+}
+
 #[test]
 fn words_and_the_live_value_under_them() {
     let words = |m: &Mark| m.words(|f| format!("[{f:?}]"));

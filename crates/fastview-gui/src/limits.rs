@@ -17,6 +17,13 @@ use crate::marks::MarkKind;
 use crate::oscgeom::Window;
 use fvb_core::units::Shown;
 
+/// How many times as large as the curve's largest value a level may be for its lane to be made high enough for it: beyond that the
+/// curve would be a flat line.
+pub(crate) const MOST_WIDER: f64 = 100.0;
+
+/// And over a curve of nothing but 0.
+const MOST_OVER_ZERO: f64 = 1e15;
+
 /// What a channel measures: channels of one quantity share a pair of limits, whatever their SI prefixes are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Quantity {
@@ -230,11 +237,13 @@ impl Doc {
         if v.is_finite() { v } else { y }
     }
 
-    /// The levels on the channels `members` that are seen now, as they are shown: a lane without limits of its own is so high
-    /// that they are in it.
-    pub(crate) fn levels_on<'a>(&'a self, members: &'a [ChanKey]) -> impl Iterator<Item = f64> + 'a {
+    /// The levels on the channels `members` that are seen now, as they are shown: a lane without limits of its own, whose curves
+    /// go from `lo` to `hi`, is so high that they are in it. One too far off ([`MOST_WIDER`]) is none of them.
+    pub(crate) fn levels_on<'a>(&'a self, members: &'a [ChanKey], (lo, hi): (f64, f64)) -> impl Iterator<Item = f64> + 'a {
+        let largest = lo.abs().max(hi.abs());
+        let most = if largest == 0.0 { MOST_OVER_ZERO } else { largest * MOST_WIDER };
         self.marks.iter().filter_map(move |m| match m.kind {
-            MarkKind::Level { chan, value, .. } if members.contains(&chan) && self.mark_applies(m) => Some(self.shown_level(chan, value)).filter(|v| v.is_finite()),
+            MarkKind::Level { chan, value, .. } if members.contains(&chan) && self.mark_applies(m) => Some(self.shown_level(chan, value)).filter(|v| v.abs() <= most),
             _ => None,
         })
     }
