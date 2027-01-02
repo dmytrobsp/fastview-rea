@@ -809,6 +809,14 @@ fn the_tab_lists_popup_is_walked_by_the_arrows() {
     w.idle(1);
     let first = bars(&w);
     assert!(first.len() == 1 && first[0] < under[0], "{first:?}, was {under:?}");
+    // From the pointer's row, which is the first now.
+    w.run(vec![egui::Event::PointerMoved(Pos2::new(second.x, first[0]))]);
+    w.idle(1);
+    w.key(egui::Key::ArrowDown);
+    w.idle(1);
+    assert_eq!(bars(&w), under);
+    w.key(egui::Key::ArrowDown);
+    w.idle(1);
     w.key(egui::Key::Enter);
     w.idle(2);
     assert!(!w.app.mdi.doc_list_open, "Enter picked and closed it");
