@@ -15,10 +15,13 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
   devices; no sample record is available to build and verify a reader against. Such a file fails to open like any
   unreadable record. ([#49](https://github.com/dmytrobsp/fastview-rea/issues/49),
   [#59](https://github.com/dmytrobsp/fastview-rea/issues/59))
-- **COMTRADE: two fields are kept but not used.** A channel's `skew` (every revision) is not applied to its samples
-  ([#467](https://github.com/dmytrobsp/fastview-rea/issues/467)), and the 2013 time-quality fields `tmq_code` /
-  `leapsec` are not shown ([#468](https://github.com/dmytrobsp/fastview-rea/issues/468)); the rules CASTOR follows are
-  in [docs/comtrade.md](comtrade.md).
+- **No frequency correction in a record of several sampling rates.** «Частота для корекції розрахункових значень» is off for it in
+  «Параметри файлу», and a choice that an older `.set` stored does nothing; correcting section by section would be a new function
+  ([#681](https://github.com/dmytrobsp/fastview-rea/issues/681)).
+- **Channels with different skews** ([#467](https://github.com/dmytrobsp/fastview-rea/issues/467),
+  [docs/comtrade.md](comtrade.md#the-skew-of-a-channel)). Angles are right, but a formula over instantaneous values (`Ua-Ub`) takes
+  the samples of a row as they are, though they were taken up to a part of a sample period apart: its curve and RMS are a little
+  off. Zoomed in, the value at the visor is that of the row's sample, which the curve has a little beside the visor.
 - **Records up to 100 million analog values** (samples × analog channels). That is the size CASTOR is built and checked
   for, for now (the maintainer's decision of 2026-12-29): about 4 to 5 GB of memory, a BINARY file of 200 to 300 MB; with
   8 analog channels 12.5 million samples, with 32 about 3 million. Before a larger one is opened the program says how much
