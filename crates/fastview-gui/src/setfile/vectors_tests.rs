@@ -440,3 +440,31 @@ fn an_angle_over_what_stands_for_no_value_is_told_of() {
     }
     assert_eq!(told, 2, "it is lost in both");
 }
+
+/// A quotient by noise is another curve between the samples than its formula gives: a merge takes its angle, and what is said of
+/// it in the window of Save As is said of the archive too.
+#[test]
+fn an_angle_that_a_merge_takes_is_told_of_with_the_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let noise = |k: u32| f64::from(k.wrapping_mul(2_654_435_761) >> 16) / 65536.0 - 0.5;
+    let path = line(dir.path(), file(2013, DataFormat::Float32), 600, |k| (wave(k, 100.0, 0.0), noise(k)));
+    let mut app = new_app();
+    open(&mut app, &path);
+    app.append_computed(&[("Q".into(), "Mod:(U/I)".into()), ("P".into(), "Mod:(U*2)".into())]).unwrap();
+    app.save_doc_to(0, &dir.path().join("first.cfg")).unwrap();
+    assert!(has_angle(&app, "Q") && has_angle(&app, "P"));
+    paste(&mut app, 3.0, 0.0);
+    let text = crate::i18n::tr_args("save-note-angle-merged", &[("names", "Q".into())]);
+    let mut w = window(&mut app);
+    w.told.look(w.how, &mut app.docs[0], Encoding::Cp1251, true);
+    assert_eq!(w.notes(), [text.as_str()]);
+    let packed = app.pack_record(0, App::csv_string).unwrap();
+    assert_eq!(packed.notes, [text.as_str()]);
+    assert!(!app.docs[0].pending.is_empty() && has_angle(&app, "Q"), "the document stays as it is");
+    let out = tempfile::tempdir().unwrap();
+    for (ext, bytes) in &packed.files {
+        std::fs::write(out.path().join(format!("rec.{ext}")), bytes).unwrap();
+    }
+    let app = again(&out.path().join("rec.cfg"));
+    assert!(!has_angle(&app, "Q") && has_angle(&app, "P"));
+}

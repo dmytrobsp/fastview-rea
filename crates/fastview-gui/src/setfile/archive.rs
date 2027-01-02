@@ -5,10 +5,13 @@
 use super::complex::ComplexAs;
 use super::save_kind;
 use crate::app::{App, ChanKey, Doc};
+use crate::dialogs::MsgIcon;
+use crate::i18n::tr_args;
 use eframe::egui::Color32;
 use fvb_core::comtrade::{self, Encoding};
 use fvb_core::recset::{self, SetTree};
 use fvb_core::Oscillogram;
+use std::path::{Path, PathBuf};
 
 /// What goes into the archive: each file with its extension, and what the files do not keep of the document.
 pub(crate) struct Packed {
@@ -17,6 +20,70 @@ pub(crate) struct Packed {
 }
 
 impl App {
+    /// The file dialog for the archive of the document with `serial`, and the archive in the file it gives; `typed`: what has been
+    /// given in it and was not taken, which it opens with again.
+    ///
+    /// The file is a `.zip`, whatever the name given: one without the ending gets it (#689). So an archive never takes the
+    /// place of a record's file.
+    pub(crate) fn ask_archive(&mut self, serial: u64, typed: Option<PathBuf>) {
+        let Some(d) = self.doc_by_serial(serial).map(|i| &self.docs[i]) else { return };
+        let mut dlg = crate::dialogs::file_dialog().add_filter("ZIP", &["zip"]).set_file_name(format!("{}.zip", d.name));
+        if let Some((folder, file)) = typed.as_deref().and_then(|p| Some((p.parent()?, p.file_name()?))) {
+            dlg = dlg.set_directory(folder).set_file_name(file.to_string_lossy());
+        }
+        self.pick(crate::sysdlg::Job::Save(dlg), move |app, _, picked| {
+            let Some((asked, _)) = picked else { return };
+            let path = match asked.extension() {
+                Some(e) if e.eq_ignore_ascii_case("zip") => asked.clone(),
+                _ => {
+                    let mut name = asked.clone().into_os_string();
+                    name.push(".zip");
+                    PathBuf::from(name)
+                }
+            };
+            // (The dialog has asked about the name as it was given.)
+            if path == asked || !path.exists() {
+                return app.write_archive(serial, &path);
+            }
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let text = tr_args("prompt-replace-file", &[("count", 1.into()), ("name", name.into())]);
+            let owner = crate::sysdlg::owner();
+            app.pick(crate::sysdlg::Job::Task(Box::new(move || crate::sysdlg::confirm(&text, owner))), move |app, _, yes| match yes {
+                Some(_) => app.write_archive(serial, &path),
+                None => app.ask_archive(serial, Some(asked)),
+            });
+        });
+    }
+
+    /// Writes the archive of the document with `serial` to `path`; an archive that is there stays when that fails.
+    fn write_archive(&mut self, serial: u64, path: &Path) {
+        let Some(ai) = self.doc_by_serial(serial) else { return };
+        self.docs[ai].drop_bar_position();
+        // (Whatever it says is of something before.)
+        self.status.clear();
+        let packed = match self.pack_record(ai, App::csv_string) {
+            Ok(p) => p,
+            Err(e) => return self.dlg.push_alert_icon(e, MsgIcon::Error),
+        };
+        let name = &self.docs[ai].name;
+        let zip = match crate::util::zip_store(&packed.files.into_iter().map(|(ext, b)| (format!("{name}.{ext}"), b)).collect::<Vec<_>>()) {
+            Ok(z) => z,
+            Err(size) => {
+                let size = format!("{:.1}", size as f64 / f64::from(1u32 << 30));
+                return self.dlg.push_alert_icon(tr_args("archive-too-large", &[("size", size.into())]), MsgIcon::Error);
+            }
+        };
+        match crate::recfiles::write_all(&[(path.to_path_buf(), zip)]) {
+            Ok(()) => {
+                self.status = tr_args("status-archived", &[("path", path.display().to_string().into())]);
+                if !packed.notes.is_empty() {
+                    self.dlg.push_alert(tr_args("archive-notes", &[("notes", packed.notes.join("\n").into())]));
+                }
+            }
+            Err(e) => self.dlg.push_alert(super::failed_save_text(&e.to_string(), path)),
+        }
+    }
+
     /// The files of document `di` for the archive. A record that is the one in its file goes in with the file's own bytes
     /// and the settings that Save would write now. Any other one, with channels pasted, merged or deleted, is what Save As
     /// would write in the record's own type, but for the formula channels, which stay formulas in the settings. `csv`: the
@@ -74,10 +141,13 @@ impl Doc {
         let mut notes = self.ohm_notes(&self.ohm_limits_but(&complex, ComplexAs::One, None, true));
         let [_, lost] = self.complex_names(&[], &complex);
         if !lost.is_empty() {
-            notes.push(crate::i18n::tr_args("archive-note-angle", &[("names", lost.into())]));
+            notes.push(tr_args("archive-note-angle", &[("names", lost.into())]));
         }
         let mut new = self.record_with(ComplexAs::One, true);
         let (record, _) = new.record(self, None);
+        if !new.lost.is_empty() {
+            notes.push(tr_args("save-note-angle-merged", &[("names", new.names_lost().into())]));
+        }
         let mut files = self.written(&record, new.codepage)?;
         let mut t = new.tree;
         self.settle_for_others(&mut t, new.codepage, &files[0].1);
@@ -108,7 +178,7 @@ impl Doc {
                 files.extend(self.comment_bytes(text).map(|b| ("hdr", b)));
             }
         }
-        recset::note_record(&mut t, std::path::Path::new(&format!("{}.{}", self.name, if self.is_cff() { "cff" } else { "cfg" })));
+        recset::note_record(&mut t, Path::new(&format!("{}.{}", self.name, if self.is_cff() { "cff" } else { "cfg" })));
         files.push(("set", t.to_file_bytes()));
         files
     }

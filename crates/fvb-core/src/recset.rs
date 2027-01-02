@@ -300,11 +300,12 @@ pub fn note_record(t: &mut SetTree, record: &Path) {
 }
 
 /// `cfg` or `cff`, as the note in the settings `t`, read from the file `set`, says; `None` without one, and for a note of a
-/// record of another name: that came from elsewhere, or the record has been renamed since.
-fn noted_kind(t: &SetTree, set: &Path) -> Option<&'static str> {
+/// record of another name: that came from elsewhere, or the record has been renamed since. Where `both` records of the name are
+/// there, they have been renamed together (#689), and the note says whose the settings are all the same.
+fn noted_kind(t: &SetTree, set: &Path, both: bool) -> Option<&'static str> {
     let note = Path::new(t.section("Oscillogram")?.attrs.get(SAVED_FOR)?);
     let low = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().to_lowercase());
-    kind_of(note).filter(|_| low(note) == low(set))
+    kind_of(note).filter(|_| both || low(note) == low(set))
 }
 
 /// Where the settings of `rec.cfg` and `rec.cff`, two records of one name in one folder, are (#650). `rec.set` is that of
@@ -332,7 +333,7 @@ impl SetFiles {
         let other: &[&str] = if kind == "cfg" { &["cff", "CFF", "Cff"] } else { &["cfg", "CFG", "Cfg"] };
         let there = other.iter().map(|e| record.with_extension(e)).find(|p| p.is_file());
         let mut t = SetTree::default();
-        let said = if shared.exists() && t.load_path(&shared) { noted_kind(&t, &shared).map(|k| k == kind) } else { None };
+        let said = if shared.exists() && t.load_path(&shared) { noted_kind(&t, &shared, there.is_some()).map(|k| k == kind) } else { None };
         let others = there.unwrap_or_else(|| record.with_extension(other[0]));
         SetFiles { record: record.to_path_buf(), shared, own: Some((named(".set"), others)), said }
     }

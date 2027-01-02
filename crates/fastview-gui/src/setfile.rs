@@ -377,7 +377,7 @@ fn save_kind(p: &std::path::Path) -> Option<&'static str> {
 }
 
 /// The box of a save to `path` that failed with `e`: "<reason> - <file>", then the further lines of `e`.
-pub(crate) fn failed_save_text(e: &str, path: &std::path::Path) -> String {
+fn failed_save_text(e: &str, path: &std::path::Path) -> String {
     let (reason, rest) = e.find('\n').map_or((e, ""), |i| e.split_at(i));
     format!("{reason} - {}{rest}", path.display())
 }
@@ -414,6 +414,12 @@ fn set_file(record: &std::path::Path, t: &SetTree) -> (std::path::PathBuf, Vec<u
     let mut t = t.clone();
     recset::note_record(&mut t, record);
     (recset::SetFiles::of(record).to_write(), t.to_file_bytes())
+}
+
+/// Whether two `.hdr` files have one comment: but for a line end after the last line, which is no part of it (#689).
+fn same_comment(a: &[u8], b: &[u8]) -> bool {
+    let text = |t: &[u8]| t.strip_suffix(b"\n").map_or(t.len(), |t| t.strip_suffix(b"\r").unwrap_or(t).len());
+    a[..text(a)] == b[..text(b)]
 }
 
 /// Whether nothing of the record `p` is on the disk any more: neither file of a `.cfg` one.
@@ -2374,7 +2380,7 @@ impl Doc {
                 out.push(dat);
             }
             // Without a comment the save empties it.
-            if hdr.exists() && !std::fs::read(&hdr).is_ok_and(|f| f.is_empty() || f == self.new_comment_bytes().unwrap_or_default()) {
+            if hdr.exists() && !std::fs::read(&hdr).is_ok_and(|f| f.is_empty() || same_comment(&f, &self.new_comment_bytes().unwrap_or_default())) {
                 out.push(hdr);
             }
         }
@@ -2406,12 +2412,12 @@ impl Doc {
         let hdr = target.with_extension("hdr");
         let there = std::fs::read(&hdr).ok()?;
         // (An empty one says nothing.)
-        if there.is_empty() || there == self.new_comment_bytes().unwrap_or_default() {
+        if there.is_empty() || same_comment(&there, &self.new_comment_bytes().unwrap_or_default()) {
             return None;
         }
         // (Its text as an open reads it, whatever its line ends.)
         let text = self.comment_bytes(fvb_core::settree::one_cr(&comtrade::decode_bytes(&there, self.hdr_cp)));
-        let own = text.is_some() && text == self.hdr_saved;
+        let own = text.as_deref().zip(self.hdr_saved.as_deref()).is_some_and(|(a, b)| same_comment(a, b));
         (!own && self.rewrites(target, how)).then_some(hdr)
     }
 

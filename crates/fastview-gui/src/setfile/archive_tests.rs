@@ -443,6 +443,82 @@ fn a_failed_archive_leaves_the_old_one() {
     assert!(archived(&mut app, &zip).starts_with(b"PK") && app.dlg.alert().is_none());
 }
 
+/// The command «Архів осцилограми (.zip)» with each of `answers` given to the next dialog or question, until nothing more is asked.
+fn archive_answering(app: &mut App, answers: &[Option<&Path>]) {
+    let (_guard, answer) = crate::sysdlg::testing::gate();
+    answer.send(answers[0].map(|p| (p.to_path_buf(), None))).unwrap();
+    app.dispatch(Command::Archive);
+    let ctx = egui::Context::default();
+    let mut left = answers[1..].iter();
+    for a in left.by_ref() {
+        // (The next one is asked for while this one's answer is taken.)
+        crate::sysdlg::testing::next().send(a.map(|p| (p.to_path_buf(), None))).unwrap();
+        answered(app, &ctx, true);
+    }
+    answered(app, &ctx, false);
+}
+
+/// The dialog under way has its answer; `more`: and another one is asked for.
+fn answered(app: &mut App, ctx: &egui::Context, more: bool) {
+    for _ in crate::testkit::patience() {
+        app.poll_sysdlg(ctx);
+        let waits = crate::sysdlg::testing::ANSWER.lock().unwrap().is_some();
+        if if more { !waits } else { !app.sysdlg_busy() } {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("the dialog did not answer");
+}
+
+/// #689: an archive goes into a `.zip` only, whatever name the dialog gives: never in the place of the record's own file, nor of an
+/// archive that the dialog has not asked about.
+#[test]
+fn an_archive_is_a_zip_and_never_a_records_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let was = listing(dir.path());
+    for name in ["rec.cfg", "rec.dat", "rec"] {
+        let (to, zip) = (dir.path().join(name), dir.path().join(format!("{name}.zip")));
+        archive_answering(&mut app, &[Some(&to)]);
+        let mut now = listing(dir.path());
+        let made = now.remove(&format!("{name}.zip")).unwrap_or_else(|| panic!("no archive for {name}"));
+        assert!(made.starts_with(b"PK") && app.status.contains(&format!("{name}.zip")), "{}", app.status);
+        assert!(now == was, "{name}: nothing else is written");
+        // One that is there is asked about: no goes back to the dialog, where nothing is chosen then.
+        std::fs::write(&zip, "the old one").unwrap();
+        archive_answering(&mut app, &[Some(&to), None, None]);
+        assert_eq!(std::fs::read(&zip).unwrap(), b"the old one");
+        archive_answering(&mut app, &[Some(&to), Some(&to)]);
+        assert!(std::fs::read(&zip).unwrap().starts_with(b"PK"));
+        std::fs::remove_file(&zip).unwrap();
+    }
+    // (By any spelling.)
+    let zip = dir.path().join("rec.ZIP");
+    archive_answering(&mut app, &[Some(&zip)]);
+    assert!(listing(dir.path()).contains_key("rec.ZIP"));
+}
+
+/// #689: after an archive that failed the status line does not tell of the one before.
+#[test]
+fn a_failed_archive_is_not_told_as_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let out = tempfile::tempdir().unwrap();
+    let zip = out.path().join("the.zip");
+    archived(&mut app, &zip);
+    assert!(app.status.contains("the.zip"));
+    crate::recfiles::FULL_AFTER.set(Some(1000));
+    archived(&mut app, &zip);
+    crate::recfiles::FULL_AFTER.set(None);
+    assert_eq!((app.status.as_str(), app.dlg.alerts.len()), ("", 1));
+    archived(&mut app, &zip);
+    crate::util::MOST_ZIP.set(Some(10));
+    archived(&mut app, &zip);
+    crate::util::MOST_ZIP.set(None);
+    assert_eq!((app.status.as_str(), app.dlg.alerts.len()), ("", 2));
+}
+
 /// An archive of more bytes than a `.zip` can count is refused before anything is written.
 #[test]
 fn an_archive_too_large_is_refused() {

@@ -87,6 +87,31 @@ fn two_records_of_one_name_keep_their_own_settings() {
     }
 }
 
+/// #689: both renamed by hand, with the settings that only one of them had: the other one takes nothing over.
+#[test]
+fn two_records_renamed_together_keep_their_own_settings() {
+    for first in [0, 1] {
+        let dir = tempfile::tempdir().unwrap();
+        let records = two_records(dir.path());
+        let plain = seen(&again(&records[1 - first]));
+        let mut a = again(&records[first]);
+        a.docs[0].chans[0].invert = true;
+        a.docs[0].type_record_comment("the first");
+        a.docs[0].set_codepage(Encoding::Cp866);
+        let of_a = seen(&a);
+        save(&mut a);
+        for ext in ["cfg", "dat", "cff", "set"] {
+            std::fs::rename(dir.path().join(format!("rec.{ext}")), dir.path().join(format!("new.{ext}"))).unwrap();
+        }
+        let renamed = records.map(|r| r.with_file_name("new").with_extension(r.extension().unwrap()));
+        assert_eq!(seen(&again(&renamed[1 - first])), plain, "the other one");
+        assert_eq!(seen(&again(&renamed[first])), of_a);
+        // Alone it has them, whichever it is: the note is of a record of another name.
+        std::fs::remove_file(&renamed[first]).unwrap();
+        assert_eq!(seen(&again(&renamed[1 - first])).comment, "the first");
+    }
+}
+
 /// A `.set` that does not say whose it is, an older version's, is read by both; the first save of one leaves it to the
 /// other.
 #[test]

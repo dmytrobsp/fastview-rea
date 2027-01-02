@@ -369,7 +369,8 @@ are [below](#the-settings-of-two-records-of-one-name)):
   whenever it is there, else `rec.set`.
 - A `rec.set` that does not say, an older version's, is read by both, and so is one that names a record of another name
   (letter case aside): an older version carries the note into the `.set` of a new record, and a record may have been renamed
-  with its files. While the other record is there and has no file of its
+  with its files. Where both records are there, both have been renamed, and the note says still whose the settings are, by the
+  kind of the file it names (#689). While the other record is there and has no file of its
   own, a save leaves it to that one and writes the record's own file; else it writes `rec.set`.
 - The archive search deletes with a record its own settings only, and all of them when both records are chosen.
 - CASTOR 0.11 and older read `rec.set` for either record, the note does not hinder them, and do not know the other file.
@@ -391,7 +392,9 @@ is, modified too.
 - With channels pasted, merged or deleted the archive has what «Зберегти як…» would write in the record's own standard, data
   format and kind of file, but for the computed channels: they stay formulas in the `.set`. One whose formula is gone, as a
   channel it was over has been deleted, is a channel of the record. Nothing is asked; what the files cannot keep (an impedance
-  over the type's limit, the angle of a channel without a formula) is said in one box after the archive is written.
+  over the type's limit, the angle of a channel without a formula, or whose curve is another one since the merge) is said in one box after the archive is written.
+- The archive is a `.zip` whatever name is given for it: one without the ending gets it, and a file there that the dialog has not
+  asked about is asked about (#689). So no file of a record is replaced by an archive.
 - An archive of 4 GB or more is refused, for the `.zip` format counts no further (#686). One that is there stays until the
   new one is written whole.
 - The `.set` has the comment too when it is not plain ASCII, and the code page of a record that is read in KOI8-R, as the

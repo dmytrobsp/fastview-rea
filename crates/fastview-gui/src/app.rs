@@ -3946,36 +3946,8 @@ impl App {
             self.dlg.push_alert_icon(why, crate::dialogs::MsgIcon::Error);
             return;
         }
-        let (name, serial) = (format!("{}.zip", d.name), d.serial);
-        let dlg = crate::dialogs::file_dialog().add_filter("ZIP", &["zip"]).set_file_name(name);
-        self.pick(crate::sysdlg::Job::Save(dlg), move |app, _, picked| {
-            let Some((path, _)) = picked else { return };
-            let Some(ai) = app.doc_by_serial(serial) else { return };
-            app.docs[ai].drop_bar_position();
-            let packed = match app.pack_record(ai, Self::csv_string) {
-                Ok(p) => p,
-                Err(e) => return app.dlg.push_alert_icon(e, crate::dialogs::MsgIcon::Error),
-            };
-            let name = &app.docs[ai].name;
-            let zip = crate::util::zip_store(&packed.files.into_iter().map(|(ext, b)| (format!("{name}.{ext}"), b)).collect::<Vec<_>>());
-            let zip = match zip {
-                Ok(z) => z,
-                Err(size) => {
-                    let size = format!("{:.1}", size as f64 / f64::from(1u32 << 30));
-                    return app.dlg.push_alert_icon(tr_args("archive-too-large", &[("size", size.into())]), crate::dialogs::MsgIcon::Error);
-                }
-            };
-            // (An archive that is there stays when the new one cannot be written.)
-            match crate::recfiles::write_all(&[(path.clone(), zip)]) {
-                Ok(()) => {
-                    app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]);
-                    if !packed.notes.is_empty() {
-                        app.dlg.push_alert(tr_args("archive-notes", &[("notes", packed.notes.join("\n").into())]));
-                    }
-                }
-                Err(e) => app.dlg.push_alert(crate::setfile::failed_save_text(&e.to_string(), &path)),
-            }
-        });
+        let serial = d.serial;
+        self.ask_archive(serial, None);
     }
 
     /// Ask for an export path and flag that the next frame's screenshot should be

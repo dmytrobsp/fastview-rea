@@ -151,6 +151,11 @@ impl NewRecord {
         (osc, anew)
     }
 
+    /// The channels [`NewRecord::lost`] by the names shown, a few of them.
+    pub fn names_lost(&self) -> String {
+        complex::some_of(self.lost.iter().map(|&i| self.shown[i].clone()))
+    }
+
     /// The settings for the file, without the diagrams `idle`. The pairs of channels that were one before stand for its
     /// place on the circle diagram, so they are there in any case.
     pub fn file_tree(&self, idle: &[&str]) -> SetTree {
@@ -403,7 +408,7 @@ impl Doc {
     pub(super) fn angles_lost(&self, how: ComplexAs, from: Option<FileType>) -> String {
         let mut new = self.new_record(how);
         let _ = new.record(self, from);
-        complex::some_of(new.lost.iter().map(|&i| new.shown[i].clone()))
+        new.names_lost()
     }
 
     /// The impedances that a file of the record's type cuts or lets stand for samples without a value
