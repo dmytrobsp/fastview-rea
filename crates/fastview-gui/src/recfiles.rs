@@ -121,7 +121,7 @@ fn patiently(time: Duration, mut f: impl FnMut() -> Result<()>) -> Result<()> {
 }
 
 /// `file` with its links followed, in the form that Windows takes at any length; one not there yet by its folder.
-fn full(file: &Path) -> PathBuf {
+pub(crate) fn full(file: &Path) -> PathBuf {
     std::fs::canonicalize(file).unwrap_or_else(|_| match file.file_name() {
         Some(name) => std::fs::canonicalize(folder(file)).map_or_else(|_| file.to_path_buf(), |d| d.join(name)),
         None => file.to_path_buf(),

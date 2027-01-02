@@ -25,7 +25,7 @@ fn paste(app: &mut App) {
     assert!(!app.docs[0].pending.is_empty());
 }
 
-fn save(app: &mut App, path: &Path) {
+pub(super) fn save(app: &mut App, path: &Path) {
     app.save_doc_to(0, path).unwrap();
 }
 
@@ -188,7 +188,7 @@ fn a_restored_record_leaves_a_comment_file_alone() {
 }
 
 /// The names of the station, the device and the channels.
-fn names_of(app: &App) -> Vec<String> {
+pub(super) fn names_of(app: &App) -> Vec<String> {
     let o = &app.docs[0].osc;
     [&o.station, &o.device].into_iter().chain(o.analog.iter().map(|c| &c.id)).chain(o.digital.iter().map(|c| &c.id)).cloned().collect()
 }
@@ -286,7 +286,7 @@ fn the_archive_keeps_a_name_that_no_code_page_holds() {
 }
 
 /// A record in `dir` of revision 1999 with `names` (station, `Ua`, `Ia`, `D1`) as the bytes of `page`.
-fn record_of(dir: &Path, names: [&str; 4], page: Encoding) -> std::path::PathBuf {
+pub(super) fn record_of(dir: &Path, names: [&str; 4], page: Encoding) -> std::path::PathBuf {
     drop(opened(dir, "BINARY", 1999));
     let rec = dir.join("rec.cfg");
     let mut bytes = std::fs::read(&rec).unwrap();
@@ -299,7 +299,7 @@ fn record_of(dir: &Path, names: [&str; 4], page: Encoding) -> std::path::PathBuf
 }
 
 /// A `.set` beside `rec` that says the code page, and nothing else.
-fn set_page(rec: &Path, number: i32, named: Option<&str>) {
+pub(super) fn set_page(rec: &Path, number: i32, named: Option<&str>) {
     let mut t = fvb_core::recset::SetTree::default();
     t.section_mut("Oscillogram").set_int("Codepage", number);
     if let Some(n) = named {
@@ -504,7 +504,7 @@ fn random_chains_of_pages_and_saves_keep_names_and_settings() {
         let t: String = comtrade::decode_bytes(b, page).chars().map(comtrade::best_fit_1251).collect();
         if page == Encoding::Cp1251 { t.trim_matches(|c: char| c == '\u{a0}' || c == ' ').to_string() } else { t }
     };
-    let mut modelled = 0;
+    let mut lossy = 0;
     for seed in 0..120u64 {
         let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03;
         let mut random = |n: u64| {
@@ -517,7 +517,7 @@ fn random_chains_of_pages_and_saves_keep_names_and_settings() {
         let bytes: Vec<Vec<u8>> = ["S", "U", "I", "D"]
             .iter()
             .map(|first| {
-                let word = ["", "ab", "фаз", "Напруг"][random(4) as usize];
+                let word = ["", "ab", "фаз", "Напруг", "іє"][random(5) as usize];
                 let page = if random(2) == 0 { Encoding::Cp866 } else { Encoding::Cp1251 };
                 let mut b = comtrade::encode_text(&format!("{first}{word}"), page);
                 if random(2) == 0 {
@@ -538,12 +538,9 @@ fn random_chains_of_pages_and_saves_keep_names_and_settings() {
         let blankless = |b: &[u8]| b.strip_suffix(&[0xA0]).unwrap_or(b).to_vec();
         let counted: Vec<u8> = [&bytes[0][..], b"D", &bytes[1], &bytes[2], b"F", &bytes[3], b"D2"].iter().flat_map(|b| blankless(b)).collect();
         let guess = comtrade::detect_codepage(&counted);
-        // (A name that the guessed page cannot say byte for byte has a settings key that loses a part of it: not modelled.)
-        let whole = |b: &[u8]| comtrade::encode_text(&shown(&blankless(b), guess), guess) == blankless(b);
-        if !bytes.iter().all(|b| whole(b)) {
-            continue;
-        }
-        modelled += 1;
+        // (A name that the guessed page cannot say byte for byte had a settings key that lost a part of it, #667.)
+        let older = |b: &[u8]| comtrade::encode_text(&shown(b, Encoding::Cp866), Encoding::Cp866);
+        lossy += usize::from(guess == Encoding::Cp866 && bytes[1..].iter().any(|b| older(b) != *b));
         let mut app = again(&rec);
         let mut model = Model { page: guess, flags: [false; 2] };
         let mut disk: Option<(Encoding, [bool; 2])> = None;
@@ -580,13 +577,20 @@ fn random_chains_of_pages_and_saves_keep_names_and_settings() {
                     app.docs[0].set.modified = true;
                     app.dispatch(Command::Save);
                     disk = Some((model.page, model.flags));
-                    // A copy of it, half of the time with its keys cut as an older version wrote them.
+                    // A copy of it, half of the time with its keys as an older version wrote them: cut, and without the
+                    // letters that the guessed page has not; such a channel counted as renamed.
                     let mut t = set(dir.path(), "rec");
                     if random(2) == 0 {
-                        let cut: Vec<String> = t.sections.keys().filter(|k| k.ends_with('\u{a0}')).cloned().collect();
-                        for k in cut {
-                            let section = t.sections.remove(&k).unwrap();
-                            t.sections.insert(k.trim().to_string(), section);
+                        for b in &bytes[1..] {
+                            let mut section = t.sections.remove(&comtrade::decode_bytes(b, Encoding::Cp1251)).unwrap();
+                            let cut = blankless(b);
+                            let was = if guess == Encoding::Cp866 { older(&cut) } else { cut.clone() };
+                            if shown(&was, model.page) != shown(&cut, model.page) && cut == *b {
+                                section.set_str("AliasName", &shown(b, model.page));
+                            }
+                            let key = comtrade::decode_bytes(&was, Encoding::Cp1251);
+                            section.set_str("name", &key);
+                            t.sections.insert(key, section);
                         }
                     }
                     std::fs::write(dir.path().join("kept.set"), t.to_file_bytes()).unwrap();
@@ -626,5 +630,5 @@ fn random_chains_of_pages_and_saves_keep_names_and_settings() {
             assert_eq!([app.docs[0].chans[0].invert, app.docs[0].chans[1].invert], model.flags, "seed {seed}: {log:?}, bytes {bytes:?}");
         }
     }
-    assert!(modelled > 40, "{modelled}");
+    assert!(lossy > 25, "{lossy}");
 }

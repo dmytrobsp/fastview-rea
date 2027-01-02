@@ -21,7 +21,8 @@ use super::{have_rates, rate_times, round_fv, AnalogChannel, Oscillogram, Rules}
 /// records with int16, int32 and float values (at every revision).
 /// The record keeps its texts as the bytes read, the station, recorder and
 /// channel names shown through the record's code page: so
-/// those go out in `names` (the record's code page), the rest in cp1251.
+/// those go out in `names` (the record's code page), the rest in the encoding it
+/// was read in ([`Oscillogram::rest_enc`]).
 /// A record read as UTF-8 by [`cfg_utf8`] (ours only) whose names still go
 /// out in UTF-8 is written all in UTF-8, with the BOM it came with, so it
 /// reads back as it was.
@@ -298,7 +299,7 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
             }
         }
     }
-    let rest = if utf8_file(osc, names) { Encoding::Utf8 } else { Encoding::Cp1251 };
+    let rest = if utf8_file(osc, names) { Encoding::Utf8 } else { osc.rest_enc };
     let mut bytes = Vec::new();
     for (k, part) in cfg.split(['\u{1}', '\u{2}']).enumerate() {
         bytes.extend(encode_text(part, if k % 2 == 1 { names } else { rest }));

@@ -303,7 +303,8 @@ the comma for it in the first line (else the revision would be read as the devic
   reliable) and the leap second `3` (not known to the source), for an older record says nothing of its clock; both zones unknown
   show the stamp as written. Before 2013 a time of day has at most six digits of the second; the rest is cut. The time zone
   and the quality of a 2013 record go. The day and the time stay the same ones as CASTOR reads them.
-- **The names** keep their code page. At 2013 names that would read there as UTF-8 by chance are written in UTF-8; a record
+- **The names** keep their code page ([below](#text)). At 2013 names that would read there as UTF-8 by chance, also one a
+  channel gets in the program, are written in UTF-8; a record
   read as UTF-8 goes into an older revision in the program's code page when that has all its characters, else in UTF-8 with
   a BOM.
 - **The times** are written as above, with a `timemult` of 1. A type whose file would not say them, to a microsecond (in a long record a hundredth of a
@@ -395,14 +396,27 @@ program's encoding setting decides (Windows-1251 by default, or 866, KOI8-R, UTF
 be valid UTF-8, and at 2013 then reads as UTF-8. A record read as UTF-8 is written back all in UTF-8, with the BOM
 it came with.
 
+A new record has its names as they were shown, whatever page «Кодування» showed them in, and is read back with them. Of a
+record read in 1251 or 866 they go in the page shown, or in 1251 when that holds more of them; of one read in UTF-8 or
+KOI8-R in that encoding again (#683), and «Кодування» says that one afterwards. Two channels whose names only read alike in the
+page shown («Фаз» and «Фаза» of 866 in 1251) are told apart in the file: the second is «…_2» there, and shown as before; the
+Save As window says so. What KOI8-R has no letter for is in full in
+the `.set`. Save keeps the page shown, 1251 of such a record too. (An archive of a record that is read in KOI8-R by the
+program's setting alone, and shown in another page, is made as a new record: no other program reads those names from its bytes.)
+The texts that are no names (the phase, the circuit, the unit) and the INF section go back in the encoding they
+were read in, the program's setting.
+
 Blanks around a station, recorder or channel name go. U+00A0 is one too, but in a file read in 1251 a single one at a
 name's end is the byte 0xA0, which is «а» of 866 (#652). The program keeps the byte, and shows the name without it while
 the record's page is 1251, with «а» in 866: at the open (the guess, then the `.set`), after «Кодування», a loaded `.set`
-and an undo alike. Two or more in a row are blanks. The settings key of such a name has the byte in either page. A `.set`
-that has the key without it (written before «а» was kept, for one) is still applied, and what it says of that name
-(settings, formulas, pairs, marks, not the texts typed) goes to the channel; of «Фаз» and «Фаза» in one record, what it
-says of «Фаз» belongs to «Фаз». A new record that would have a name beginning or ending with the byte 0xA0 is written in
-1251 when that holds the names.
+and an undo alike. Two or more in a row are blanks. A new record that would have a name beginning or ending with the byte
+0xA0 is written in 1251 when that holds the names.
+
+A channel's key in the `.set` is its name's bytes as read, whatever page shows it (#667). Older versions cut the byte 0xA0
+at an end, or had «?» or a look-alike where the page guessed has no such letter: «Uі» of 1251 read as 866; of a record in KOI8-R they had «?» for every sign that is no Russian letter. A `.set` with
+such a key is still applied, and what it says of that name (settings, formulas, pairs, marks, not the texts typed) goes to
+the channel, unless two channels would fit («Фаза» and «аФаз», both «Фаз» in the older key); of «Фаз» and «Фаза» in
+one record, what it says of «Фаз» belongs to «Фаз».
 
 ## The standard
 

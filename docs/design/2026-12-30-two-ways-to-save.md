@@ -134,6 +134,14 @@ rate raises the record's; undo starts anew after a Save As that made channels.
 15. A paste marks the document modified.
 16. Gaps of the `.set` to close: primary / secondary values, the channel of the frequency correction, the visors, the lanes
     combined into one. The scroll position, a second diagram's options, print ticks and the tab's colour are the window's.
+17. A file that is open in another tab is not saved onto ([#573](https://github.com/dmytrobsp/fastview-rea/issues/573), 0.12): a
+    message names the tab, nothing is written, and the file dialog opens again. A `.cfg` and its `.dat` are one file here, by any
+    spelling of the path, a share of this PC or a network drive for it included. The dialog has what was typed, as after «Ні» to
+    the question about replacing. A network that does not answer is waited for two seconds, then the path counts as it is
+    spelled; for half a minute it is not asked again. The document's own file is saved onto as before.
+18. An automatic colour is that of the channel's name as shown, from the rename on
+    ([#609](https://github.com/dmytrobsp/fastview-rea/issues/609), 0.12): the tab, the new file and the record opened again have the
+    same one, and it stays automatic. A given colour stays given.
 
 ### Save As: the standard and the data format (#624, the maintainer, 2026-12-31)
 

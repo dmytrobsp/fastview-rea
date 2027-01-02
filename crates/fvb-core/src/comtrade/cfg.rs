@@ -276,6 +276,7 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
         freq_sel: 0,
         extra_freq: Vec::new(),
         text_enc: None,
+        rest_enc: super::Encoding::Cp1251,
         text_bom: false,
         common_skew: 0.0,
         as_0_11: false,

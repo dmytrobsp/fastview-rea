@@ -334,6 +334,9 @@ pub struct Oscillogram {
     pub text_enc: Option<Encoding>,
     /// The `.cfg` (`.cff`) began with the UTF-8 BOM: written back with it.
     pub text_bom: bool,
+    /// What the texts that are no names (the phases, the circuits, the units) are in when `text_enc` does not say: the
+    /// encoding they were read in, and go back in.
+    pub rest_enc: Encoding,
     /// The skew that all the analog channels of the file have, when it is one and the same, µs; else 0. It says nothing of the
     /// angles between them and is not counted ([`Oscillogram::counted_skew`]); the record's times stand for the moments of a
     /// channel with this one.
@@ -451,6 +454,7 @@ impl Oscillogram {
             extra_freq: Vec::new(),
             text_enc: self.text_enc,
             text_bom: self.text_bom,
+            rest_enc: self.rest_enc,
             common_skew: self.common_skew,
             as_0_11: self.as_0_11,
         }
@@ -679,6 +683,8 @@ fn parse_cfg_bytes(cfg: &[u8], enc: Encoding) -> Result<(Oscillogram, DataFormat
     if utf8 {
         rec.text_enc = Some(Encoding::Utf8);
         rec.text_bom = cfg.starts_with(UTF8_BOM);
+    } else {
+        rec.rest_enc = encoding::read_in(cfg, enc);
     }
     Ok((rec, fmt))
 }

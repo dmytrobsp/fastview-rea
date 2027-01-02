@@ -914,7 +914,7 @@ mod tests {
         {
             let d = app.active_doc_mut().unwrap();
             for i in 0..2 {
-                d.chans[i].color = curves[i];
+                (d.chans[i].color, d.chans[i].custom_color) = (curves[i], true);
                 d.chans[i].name_color = Some(names[i]);
                 d.selection.insert(ChanKey::Analog(i));
             }

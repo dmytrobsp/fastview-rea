@@ -1424,6 +1424,8 @@ save-note-no-angle = The angle of { $names } is not kept: the currents and volta
 save-note-missing = The 1991 standard does not mark missing data: the value before it stands there.
 save-note-ratios = The 1991 standard has no transformer ratios: they are not in the file.
 save-note-zone = Only the 2013 standard has the time zone: it is not in the file.
+# Channels whose names read alike in the code page shown. $names: some of them by commas, each as "the name shown → its name in the file".
+save-note-alike = In the code page shown, some channels have the same name. Such channels get other names in the file: { $names }. The program shows them as now.
 save-note-newer = Older programs may not open such a file.
 save-note-lost = There is no formula any more for { $names }: channels they were computed from have been deleted. With “One channel” their angle is lost.
 
@@ -1842,6 +1844,8 @@ error-cfg-analog-count = The number of analog channels in the .cfg file cannot b
 error-bad-dat = The data of the .dat file cannot be read
 # Save As: $error is the reason in a few words. The program adds the file to the line.
 error-new-record-unread = The files of the new record were written, but it could not be read ({ $error }). The tab still has the record from before.
+# Save As onto a file that is open in another tab, which is refused; the file dialog opens again. $file is the file, $tab the title of the tab.
+error-save-onto-open-file = The file { $file } is open in another tab (“{ $tab }”). Choose another name, or close that tab first.
 # A failed save. The first line is $error, the system's reason, and the program adds the file to that line; then: the file $name could not be given its old contents back, which are in the file $kept beside it.
 error-old-file-kept =
     { $error }
