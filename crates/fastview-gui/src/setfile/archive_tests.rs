@@ -648,6 +648,10 @@ fn chain(seed: u64, done: &mut BTreeMap<&'static str, usize>) {
     for step in 0..14 {
         let d = &app.docs[0];
         let (na, nc, nd) = (d.osc.analog.len(), d.computed.len(), d.osc.digital.len());
+        if na == 0 {
+            // (Every analog channel deleted: nothing is left to do anything to.)
+            return;
+        }
         let any = |r: usize| if r % (na + nc) < na { ChanKey::Analog(r % (na + nc)) } else { ChanKey::Computed(r % (na + nc) - na) };
         let names: Vec<String> = (0..na).map(|i| d.osc.analog[i].id.clone()).collect();
         let what = match random(19) {
