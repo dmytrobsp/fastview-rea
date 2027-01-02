@@ -469,8 +469,8 @@ fn the_tab_keeps_the_phases_and_the_chosen_chart() {
     assert_eq!((c.name.as_str(), c.nth, c.at), ("Two", 0, (serial, ChanKey::Analog(4))));
 }
 
-/// The original's name in the other type: its settings would be the new record's, so the question names them, as it does
-/// after a deletion; a record that stays what it is keeps its own unasked.
+/// The original's name in the other type: its settings stay its own (#650), and the new record has a file of its own beside
+/// them. One of that name, left from a record that is gone, is asked about.
 #[test]
 fn the_originals_settings_are_not_replaced_unasked() {
     let dir = tempfile::tempdir().unwrap();
@@ -482,13 +482,14 @@ fn the_originals_settings_are_not_replaced_unasked() {
     let beside = |app: &App, ext: &str| app.docs[0].replaced_beside(&dir.path().join(format!("rec.{ext}")));
     let mut app = again(&path);
     assert_eq!(app.docs[0].computed.len(), 1);
-    assert_eq!(beside(&app, "cff"), [dir.path().join("rec.set")]);
-    app.docs[0].computed = Default::default();
-    assert!(beside(&app, "cff").is_empty(), "the same record");
+    assert!(beside(&app, "cff").is_empty());
     app.delete_channels(0, &[ChanKey::Analog(1)], false);
-    assert_eq!(beside(&app, "cff"), [dir.path().join("rec.set")]);
+    assert!(beside(&app, "cff").is_empty(), "after a deletion");
+    let left = dir.path().join("rec.cff.set");
+    std::fs::write(&left, "left").unwrap();
+    assert_eq!(beside(&app, "cff"), std::slice::from_ref(&left));
 
-    // By way of the dialog: «Ні» leaves the original its channel.
+    // By way of the dialog: «Ні» leaves it all.
     use crate::sysdlg::testing;
     // A dialog has come up once it has taken the answer that waits for it.
     let taken = |_: &App| testing::ANSWER.lock().unwrap().is_none();
@@ -508,12 +509,16 @@ fn the_originals_settings_are_not_replaced_unasked() {
     assert!(testing::PROPOSED.take().is_some(), "«Ні»: the dialog again");
     again_asked.send(None).unwrap();
     answered(&mut app, "the dialog did not end", |app| !app.sysdlg_busy());
+    assert_eq!(std::fs::read(&left).unwrap(), b"left");
+    std::fs::remove_file(&left).unwrap();
+    app.save_doc_to(0, &dir.path().join("rec.cff")).unwrap();
+    assert!(left.exists());
     assert_eq!(std::fs::read(dir.path().join("rec.set")).unwrap(), before);
     assert_eq!(again(&path).docs[0].computed.len(), 1);
 }
 
-/// An older file of the original's name in the other type, taken in the dialog, which asks about that file only: the
-/// original's settings beside it are asked about as well; not when the record saved is the one they are for.
+/// An older file of the original's name in the other type, taken in the dialog, which asks about that file: the original's
+/// settings beside it stay its own. A file that the dialog saw under another name is asked about.
 #[test]
 fn an_older_file_of_the_other_type_does_not_take_the_settings() {
     use crate::sysdlg::testing;
@@ -536,19 +541,25 @@ fn an_older_file_of_the_other_type_does_not_take_the_settings() {
         // No answer waits for a question: «Ні», and the dialog after it is cancelled.
         answered(&mut app, "the dialogs did not end", |app| !app.sysdlg_busy());
         assert!(app.setfile.prompt.is_none());
-        let kept = std::fs::read(dir.path().join("rec.cff")).unwrap() == b"older" && std::fs::read(dir.path().join("rec.set")).unwrap() == before;
-        assert_eq!(kept, formula, "{typed}");
-        if formula {
-            let own = again(&path);
-            assert_eq!(own.docs[0].computed.len(), 1);
-            assert_eq!(own.docs[0].originals_set(&dir.path().join("rec.cff")), Some(dir.path().join("rec.set")));
-            assert_eq!(own.docs[0].originals_set(&path), None, "onto itself: the dialog has asked");
-            // What the question names: the file too, when the dialog saw another name.
-            let [cff, set] = ["rec.cff", "rec.set"].map(|n| dir.path().join(n));
-            assert_eq!(own.docs[0].replaced_unasked(&cff, &cff, how_of(&own)), std::slice::from_ref(&set));
-            assert_eq!(own.docs[0].replaced_unasked(&dir.path().join("rec"), &cff, how_of(&own)), [cff, set]);
-            assert_eq!(own.docs[0].originals_set(&dir.path().join("other.cff")), None);
+        assert_eq!(std::fs::read(dir.path().join("rec.cff")).unwrap() == b"older", typed == "rec", "{typed}");
+        assert_eq!(std::fs::read(dir.path().join("rec.set")).unwrap(), before, "{typed}");
+        let own = again(&path);
+        assert_eq!(own.docs[0].computed.len(), 1);
+        let [cff, set] = ["rec.cff", "rec.set"].map(|n| dir.path().join(n));
+        assert!(own.docs[0].replaced_unasked(&cff, &cff, how_of(&own)).is_empty());
+        assert_eq!(own.docs[0].replaced_unasked(&dir.path().join("rec"), &cff, how_of(&own)), std::slice::from_ref(&cff));
+
+        // The original is gone from the disk, and its settings, an older version's, do not say whose they are: they would be
+        // the other file's then.
+        let mut t = super::own_set_tests::set(dir.path(), "rec");
+        t.section_mut("Oscillogram").attrs.remove("SavedFor");
+        std::fs::write(&set, t.to_file_bytes()).unwrap();
+        for f in [&path, &path.with_extension("dat"), &dir.path().join("rec.cff.set")] {
+            let _ = std::fs::remove_file(f);
         }
+        assert_eq!(own.docs[0].originals_set(&cff), Some(set));
+        assert_eq!(own.docs[0].originals_set(&path), None, "onto itself: the dialog has asked");
+        assert_eq!(own.docs[0].originals_set(&dir.path().join("other.cff")), None);
     }
 }
 
@@ -600,7 +611,7 @@ fn a_merged_record_is_in_the_tab_as_in_its_file() {
 /// of its files are written or none.
 #[test]
 fn the_new_record_has_its_comment() {
-    for (typed, ext, want) in [(None, "cfg", Some("came with it")), (Some("typed, two\nlines"), "cfg", Some("typed, two\r\nlines")), (Some("typed"), "cff", Some("typed")), (Some(""), "cfg", None)] {
+    for (typed, ext, want) in [(None, "cfg", Some("came with it")), (Some("typed, two\nlines"), "cfg", Some("typed, two\r\nlines")), (Some("typed"), "cff", Some("typed\r\n")), (Some(""), "cfg", None)] {
         for formula in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let path = record(dir.path(), "BINARY", 2013);

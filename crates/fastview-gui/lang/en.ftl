@@ -645,7 +645,15 @@ status-no-record-archive = No record to archive.
 
 status-archived = Archive saved: { $path }
 
-status-archive-error = Archive error: { $error }
+# $size: the gigabytes the archive would have.
+archive-too-large = The archive is not saved: it would have { $size } GB, and a .zip file holds less than 4 GB. Send the files of the oscillogram without an archive.
+
+# After the archive is written. $notes: what its files do not keep, a line each.
+archive-notes =
+    The archive is saved, but it does not have everything that is in this tab:
+    { $notes }
+# $names: channels.
+archive-note-angle = The angle of { $names } is lost: channels they were computed from have been deleted, and there is no formula for them any more.
 
 status-no-record-image = No record to print or export as an image.
 
@@ -1023,6 +1031,8 @@ dw-angle = Angles
 dw-angle-tip = Absolute angles, or the channel the angles are counted from
 # The choice in the label of the drop-down above: angles are absolute.
 dw-angle-abs = absolute
+# In the empty circle, on the page too: why it has no arrows. { $name } is the channel the angles are counted from.
+diag-no-reference = The reference channel { $name } has no value at this point
 dw-visor = Visor
 dw-visor-tip = The visor the vectors are read at
 # The choice in the label of the drop-down above («Visor: as in the record», on a plane «Visors: as in the record»): the
@@ -1779,6 +1789,7 @@ sync-cursor-before-1-5-periods = The red visor must be more than 1.5 periods fro
 sync-cursor-outside = The visor is outside the record
 sync-no-transition = Place the visor on the section where the normal state turns into the fault
 sync-unstable = A non-stationary section. Place the red visor on a section of the normal state
+sync-missing-samples = Samples are missing in the channels round the visor. Place the red visor on a section without gaps
 
 # Formula errors (the message box of a formula that cannot be evaluated). { $formula } is the formula's text; in the
 # "not defined" message { $owner } is the definition's name and { $ident } the name its formula may not use.

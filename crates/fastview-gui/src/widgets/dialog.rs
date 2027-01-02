@@ -53,16 +53,6 @@ pub(super) fn radius() -> f32 {
     crate::dpi::s(crate::theme::RADIUS)
 }
 
-/// A 1 pt outline drawn inside `r` (a stroke is centred on the edge it follows).
-pub(super) fn outline(p: &egui::Painter, r: Rect, rounding: f32, c: Color32) {
-    p.rect_stroke(r.shrink(0.5), rounding, Stroke::new(1.0f32, c));
-}
-
-/// A list view's or a tree's frame: a 1 pt `border` outline inside `r`.
-pub fn frame_outline(p: &egui::Painter, r: Rect) {
-    outline(p, r, 0.0, BORDER);
-}
-
 /// The flash of `Forward::Flash` and of our dialog's `Forward::Attention`: how many times the title bar
 /// flashes, and how fast (ms per flash).
 pub const FLASH: (u32, u32) = (4, 70);

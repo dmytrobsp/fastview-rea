@@ -16,6 +16,7 @@
 //! through `dpi::zs` / `dpi::zfont` (the display scale times the channel-area scale of ribbon item 35). The screen and the printout paint through the same
 //! functions; on paper the markers are plain labels, printed only while on, and nothing is hovered.
 
+use crate::outline::Outline;
 use crate::app::{ChanKey, Command, Doc, NameStyle, ValueMode};
 use crate::chansel::ChanFlag;
 use crate::i18n::tr;
@@ -380,9 +381,22 @@ pub fn line_texts(doc: &Doc, r: &Row, k_main: usize) -> Vec<LineText> {
                 Some(Stat::Min) => minv,
                 Some(Stat::Max) => maxv,
             };
-            LineText { line, name, value: number_unit(v, &unit) }
+            LineText { line, name, value: if lacks(doc, line, k_main) { Some((NONE.into(), String::new())) } else { number_unit(v, &unit) } }
         })
         .collect()
+}
+
+/// What stands for a value that there is none of.
+pub const NONE: &str = "—";
+
+/// Whether the row `line` has no value at the visor sample `k_main` ([`crate::lanes::lane_lacks`]).
+fn lacks(doc: &Doc, line: Line, k_main: usize) -> bool {
+    let none = crate::lanes::lane_lacks(doc, &line.member, k_main);
+    match line.stat {
+        None => none.value,
+        Some(Stat::Rms | Stat::H1) => none.window,
+        Some(Stat::Min | Stat::Max) => none.range,
+    }
 }
 
 /// The unit column of a lane in characters: the longest unit text any of its rows shows now (with the prefix the value
@@ -489,6 +503,9 @@ pub fn cut_value_tip(doc: &Doc, r: &Row, ctx: &egui::Context, (x_rel, y_rel): (f
         return None;
     }
     let line = lines(doc, r).get(i as usize).copied()?;
+    if lacks(doc, line, k_main) {
+        return None;
+    }
     let (_, unit, _, maxv, minv, rms, a1, val) = lane_stats(doc, &line.member, k_main);
     let v = match line.stat {
         None => val,
@@ -603,7 +620,7 @@ pub fn chips(doc: &Doc, members: &[ChanKey]) -> Vec<String> {
 fn face(p: &egui::Painter, rect: Rect, hot: bool) {
     let fill = if hot { theme::SUNKEN } else { Color32::TRANSPARENT };
     let w = crate::oscgeom::line_w();
-    p.rect(rect.shrink(w / 2.0), crate::dpi::zs(theme::RADIUS), fill, Stroke::new(w, theme::TEXT));
+    p.boxed(rect, crate::dpi::zs(theme::RADIUS), fill, Stroke::new(w, theme::TEXT));
 }
 
 /// A name's text placed at `at` by `align`, underlined when asked: a drawn line, as long as the text's advance, at the

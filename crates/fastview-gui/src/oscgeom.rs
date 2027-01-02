@@ -1010,7 +1010,7 @@ pub trait PixelLines {
     fn px_vline(&self, x: f32, y: impl Into<eframe::egui::Rangef>, s: eframe::egui::Stroke);
     /// A horizontal or vertical segment snapped; any other as it is.
     fn px_segment(&self, pts: [eframe::egui::Pos2; 2], s: eframe::egui::Stroke);
-    fn px_rect_stroke(&self, r: eframe::egui::Rect, rounding: f32, s: eframe::egui::Stroke);
+    fn px_rect_stroke(&self, r: eframe::egui::Rect, s: eframe::egui::Stroke);
 }
 
 pub(crate) fn px_snap(ppp: f32, v: f32, w: f32) -> f32 {
@@ -1040,14 +1040,10 @@ impl PixelLines for eframe::egui::Painter {
             self.line_segment([a, b], s);
         }
     }
-    fn px_rect_stroke(&self, r: eframe::egui::Rect, rounding: f32, s: eframe::egui::Stroke) {
+    fn px_rect_stroke(&self, r: eframe::egui::Rect, s: eframe::egui::Stroke) {
         let ppp = self.ctx().pixels_per_point();
         let q = |v: f32| px_snap(ppp, v, s.width);
         let r = eframe::egui::Rect::from_min_max(eframe::egui::pos2(q(r.left()), q(r.top())), eframe::egui::pos2(q(r.right()), q(r.bottom())));
-        if rounding > 0.0 {
-            self.rect_stroke(r, rounding, s);
-            return;
-        }
         // Square: four lines — a stroked rect straddles its outline and
         // comes out over two pixels — on GDI's Rectangle pixels: the left
         // and top edges in, the right and bottom ones out (a 16 px box is
@@ -1420,6 +1416,15 @@ impl PastedTimes<'_> {
         let v = |m: usize| cache.get(m).copied().filter(|z| !z.re.is_nan() && !z.im.is_nan()).unwrap_or_default();
         let (j, i, frac) = self.scan(k, cache.len(), 0);
         v(j) + (v(i) - v(j)) * frac
+    }
+
+    /// Whether [`PastedTimes::phasor_at`] reads one of `n` own phasors that is none (`gaps`).
+    pub fn phasor_lacks(&self, k: usize, n: usize, gaps: &fvb_core::gaps::Gaps) -> bool {
+        let none = |m: usize| m < n && gaps.at(m);
+        !gaps.is_empty() && {
+            let (j, i, frac) = self.scan(k, n, 0);
+            frac != 1.0 && none(j) || frac != 0.0 && none(i)
+        }
     }
 
     /// The value at record sample `k` the stats panel reads out:

@@ -3,6 +3,7 @@
 //! items) — egui's shared context-menu area remembers its size across
 //! menus.
 
+use crate::outline::Outline;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 /// How an item shows its state (a check or a radio mark, by its enable / check rule).
@@ -331,7 +332,7 @@ fn item_row(ui: &mut egui::Ui, col_x: f32, label: &str, keys: Option<&str>, enab
     let bx = Rect::from_min_size(Pos2::new(row.left() + 2.0, rect.top() + 1.0), Vec2::splat(pitch - 2.0));
     if let Some(m) = mark {
         // A checked item: its mark (or image) in a `checked` box with an `accent` outline; the mark in `accent`.
-        ui.painter().rect(bx.shrink(0.5), crate::dpi::s(4.0), crate::theme::CHECKED, Stroke::new(1.0f32, crate::theme::ACCENT));
+        ui.painter().boxed(bx, crate::dpi::s(4.0), crate::theme::CHECKED, Stroke::new(1.0f32, crate::theme::ACCENT));
         if icon.is_none() {
             ui.painter().text(bx.center(), egui::Align2::CENTER_CENTER, m, font.clone(), if enabled { crate::theme::ACCENT } else { crate::theme::palette().disabled() });
         }

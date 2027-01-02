@@ -13,6 +13,9 @@
 //! of `x[idx − j]` is `dt/2` (j = 0), `dt` (0 < j < K),
 //! `dt/2 + τ − τ²/(2dt)` (j = K) and `τ²/(2dt)` (j = K + 1).
 //!
+//! Where the frequency channel lacks a sample (its file marks it as missing) `f` is the network frequency too: how long a
+//! period is there is not known, and the values are those without the correction but for the window's ends (#587).
+//!
 //! The interpolated part is exact for a constant, not for a constant times a sine: a harmonic is that of the samples
 //! less their mean, which would leave a remainder in every harmonic when the window is no whole number of samples (#656).
 
@@ -26,17 +29,22 @@ pub struct FreqCorr<'a> {
     pub chan: usize,
     /// Its stored samples (Hz).
     pub freq: &'a [f64],
+    /// Which of them its file marks as missing; none for the values of 0.11.0, which read the frequency held there.
+    pub missing: &'a [bool],
     /// The record's sampling rate: that of its file, or the one typed in «Параметри файлу».
     pub fs: f64,
     /// The record's integer rate as it was read and the rate of the file, which it was rounded from: what a channel with that
     /// own rate ([`crate::merge::Merged::own_rate`]) was sampled at. None where the file says no one rate.
     pub file: Option<(f64, f64)>,
-    /// The frequency used where the channel has none (it reads 0, or has ended): the record's network frequency
+    /// The frequency used where the channel has none (it reads 0, lacks the sample, or has ended): the record's network frequency
     /// ([`crate::signal::nominal_freq`]), so that a 60 Hz record is not read over periods of 50 Hz (#566).
     pub nominal: f64,
     /// The harmonics as the release 0.11.0 had them, with the mean in the sums ([`Oscillogram::as_0_11`]).
     pub as_0_11: bool,
 }
+
+/// A part of the step between two samples that is only the rounding of their times.
+const NOTHING: f64 = 1e-9;
 
 /// The frequency units of the candidate test (exact compares).
 const UNITS: [&str; 8] = ["Гц", "ГЦ", "Герц", "ГЕРЦ", "Hz", "HZ", "Herz", "HERZ"]; // not translated: the frequency unit spellings a record carries
@@ -132,10 +140,11 @@ pub fn of(osc: &Oscillogram) -> Option<FreqCorr<'_>> {
     let fs = osc.rate_of_file().filter(|_| !as_0_11).unwrap_or_else(|| osc.int_rate_hz().trunc());
     let file = (osc.file_rate > 0.0 && !as_0_11).then_some((osc.read_rate, osc.file_rate));
     let nominal = crate::signal::nominal_freq(if as_0_11 { 0.0 } else { osc.line_freq });
+    let known = |missing| if as_0_11 { &[][..] } else { missing };
     match *ordered(osc).get(osc.freq_sel as usize - 1)? {
-        Cand::File(chan) => Some(FreqCorr { chan, freq: &osc.analog[chan].samples, fs, file, nominal, as_0_11 }),
+        Cand::File(chan) => Some(FreqCorr { chan, freq: &osc.analog[chan].samples, missing: known(&osc.analog[chan].missing), fs, file, nominal, as_0_11 }),
         // Not a file channel: no file channel is the frequency channel.
-        Cand::Extra(j) => Some(FreqCorr { chan: EXTRA_CHAN, freq: &osc.extra_freq[j].samples, fs, file, nominal, as_0_11 }),
+        Cand::Extra(j) => Some(FreqCorr { chan: EXTRA_CHAN, freq: &osc.extra_freq[j].samples, missing: known(&osc.extra_freq[j].missing), fs, file, nominal, as_0_11 }),
     }
 }
 
@@ -164,9 +173,28 @@ impl<'a> FreqCorr<'a> {
         }
     }
 
-    /// `f` at `idx`, the nominal one when it is 0; `None` past the channel's end.
+    /// `f` at `idx`, the nominal one when it is 0 or missing; `None` past the channel's end.
     fn f_at(&self, idx: usize) -> Option<f64> {
-        self.freq.get(idx).map(|&f| if f == 0.0 { self.nominal } else { f })
+        self.freq.get(idx).map(|&f| if f == 0.0 || self.missing.get(idx) == Some(&true) { self.nominal } else { f })
+    }
+
+    /// The first and the last sample that count in the integrals over `p` measured periods ending at `idx`; `None` while
+    /// these are 0.
+    pub fn reach(&self, idx: usize, p: f64) -> Option<(usize, usize)> {
+        let (k, tau, dt) = self.window(self.f_at(idx).unwrap_or(self.nominal), p)?;
+        // (The part interval may be none: its far sample then weighs nothing.)
+        (idx > k).then(|| (idx - k - usize::from(tau > NOTHING * dt), idx))
+    }
+
+    /// The samples of [`FreqCorr::fault`] at `idx`, in the same way: its own, and those one and two periods before.
+    pub fn fault_reach(&self, idx: usize) -> Option<[(usize, usize); 3]> {
+        let f = self.f_at(idx).unwrap_or(self.nominal);
+        let m = [self.fs / f, 2.0 * self.fs / f];
+        if !m[0].is_finite() || m[0] < 1.0 || idx <= m[1].floor() as usize {
+            return None;
+        }
+        let back = |periods: f64, k: usize| (idx - k - usize::from(periods / f - k as f64 / self.fs > NOTHING / self.fs), idx - k);
+        Some([(idx, idx), back(1.0, m[0].floor() as usize), back(2.0, m[1].floor() as usize)])
     }
 
     /// The window over `p` measured periods: `(K, τ, dt)`, `None` when it
@@ -305,6 +333,11 @@ pub const OTHER: usize = usize::MAX;
 /// channel read through `OTHER` counted as the frequency channel and lost
 /// the correction (#42).
 pub const EXTRA_CHAN: usize = usize::MAX - 1;
+
+/// Where what is worked out of channel `ch` over `periods` periods of `n` samples has no value, as it lacks the samples `gaps`.
+pub fn windows<'a>(corr: Option<FreqCorr<'a>>, ch: usize, gaps: &'a crate::gaps::Gaps, n: usize, periods: usize) -> crate::gaps::Windows<'a> {
+    crate::gaps::Windows { gaps, corr: corr.and_then(|c| c.for_chan(ch)), n, periods: periods.max(1) }
+}
 
 /// The phasor of channel `ch` at `i`.
 pub fn phasor_at(corr: Option<FreqCorr<'_>>, ch: usize, x: &[f64], i: usize, n: usize) -> num_complex::Complex64 {

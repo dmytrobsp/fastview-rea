@@ -224,6 +224,11 @@ fn a_paste_too_large_is_refused_at_once() {
     settle(&mut app, &ctx);
     assert_eq!((app.dlg.alert(), heard.get()), (Some(why.as_str()), Some(false)));
     assert!(testing::PROPOSED.take().is_none(), "no file dialog");
+    // Nor for an archive.
+    app.dlg.alerts.clear();
+    app.dispatch(Command::Archive);
+    assert!(!app.sysdlg_busy() && testing::PROPOSED.take().is_none(), "no file dialog");
+    assert_eq!((app.dlg.alert(), app.docs[0].pending.len()), (Some(why.as_str()), 3));
     assert!(app.save_doc_to(0, &dir.path().join("new.cfg")).is_err() && app.docs[0].pending.len() == 3 && app.docs[0].undo.len() == 1);
 }
 

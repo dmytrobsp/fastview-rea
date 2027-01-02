@@ -647,7 +647,15 @@ status-no-record-archive = Немає осцилограми для архіву
 
 status-archived = Архів збережено: { $path }
 
-status-archive-error = Помилка архівування: { $error }
+# $size: the gigabytes the archive would have.
+archive-too-large = Архів не збережено: він мав би { $size } ГБ, а файл .zip вміщує менше ніж 4 ГБ. Передайте файли осцилограми без архіву.
+
+# After the archive is written. $notes: what its files do not keep, a line each.
+archive-notes =
+    Архів збережено, але не все з цієї вкладки вдалося в нього записати:
+    { $notes }
+# $names: channels.
+archive-note-angle = Кут каналів { $names } втрачено: канали, з яких їх обчислено, видалено, і формули для них уже немає.
 
 status-no-record-image = Немає осцилограми для друку / експорту зображення.
 
@@ -1025,6 +1033,8 @@ dw-angle = Відлік
 dw-angle-tip = Абсолютний кут або канал, від якого рахуються кути
 # The choice in the label of the drop-down above: angles are absolute.
 dw-angle-abs = абсолютний
+# In the empty circle, on the page too: why it has no arrows. { $name } is the channel the angles are counted from.
+diag-no-reference = Опорний канал { $name } не має значення у цій точці
 dw-visor = Візир
 dw-visor-tip = За яким візиром читаються вектори
 # The choice in the label of the drop-down above («Візир: як у записі», on a plane «Візири: як у записі»): the visors the
@@ -1774,6 +1784,7 @@ sync-cursor-before-1-5-periods = Червоний візор має бути н�
 sync-cursor-outside = Візор вийшов за межі осцилограми
 sync-no-transition = Встановіть візор на ділянку переходу від нормального режиму до аварійного
 sync-unstable = Нестаціонарна ділянка. Встановіть червоний візор на ділянку нормального режиму
+sync-missing-samples = Біля візора в каналах пропущено відліки. Встановіть червоний візор на ділянку без пропусків
 
 # Formula errors (the message box of a formula that cannot be evaluated). { $formula } is the formula's text; in the
 # "not defined" message { $owner } is the definition's name and { $ident } the name its formula may not use.

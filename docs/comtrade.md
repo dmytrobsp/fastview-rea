@@ -91,14 +91,13 @@ builds wrote 1999 `BINARY32` records so).
 
 ### Missing data (from 1999)
 
-A missing analog sample holds the channel's previous value, and a missing first sample the value of 0, `b`. Holding the
-value keeps the plot, the cursors and every signal function (RMS, phasors, harmonics, the formula language) working
-with ordinary numbers; a held run reads as a constant. Each channel also keeps which samples were missing, and a
-save writes the revision's marker back for them, so a record saved and read again has the same missing samples
-(an ASCII one as `99999`, the marker the 1999 and 2013 revisions give ASCII data; an empty field reads as missing
-too). A merge («Об’єднати») keeps these marks. The time a merged record has before or after a channel's own record
-is no missing data: the channel is 0 there, in the file too, as a held value would read as a steady signal. A
-formula channel has no marks (its values are computed from the held ones). The markers are:
+Each channel keeps which of its samples are missing, and a save writes the revision's marker back for them, so a record
+saved and read again has the same missing samples (an ASCII one as `99999`, the marker the 1999 and 2013 revisions give
+ASCII data; an empty field reads as missing too). In memory a missing sample holds the channel's previous value, and a
+missing first sample the value of 0, `b`, so that every sum goes on over ordinary numbers; what is shown says that there
+is none ([below](#what-is-shown-of-missing-data)). A merge («Об’єднати») keeps the marks, and a copied channel takes them
+along. The time a merged record has before or after a channel's own record is no missing data: the channel is 0 there, in
+the file too. The markers are:
 
 | Type | Missing sample |
 |---|---|
@@ -110,6 +109,29 @@ formula channel has no marks (its values are computed from the held ones). The m
 | ASCII time stamp | an empty field; the same |
 
 Revision 1991 has no markers: there −32768 is an ordinary value.
+
+### What is shown of missing data
+
+Up to 0.11 a missing sample was shown, and counted with, as the value it holds: a long stretch without data looked like a
+steady signal. Now there is no value ([#587](https://github.com/dmytrobsp/fastview-rea/issues/587)):
+
+- **The curve** has a gap over missing samples, on paper too; samples between two gaps that fall on one pixel, or one alone,
+  are a dot at any scale. Min, Max, the lane's range and the range that the limits' window begins with are those of the
+  samples there are.
+- **What is worked out over a window** (RMS, a harmonic, the mean, a phasor) has no value while the window holds a missing
+  sample, one is enough: a period, several in the frequency diagram, three for `Fault:`; under the frequency correction the
+  samples that count in the integral, up to two more than a whole period has. Before the first whole window it is 0, as in
+  any channel.
+- **A formula** has no value where one of its channels has none, each part by what it reads: `Ua+Ub` at the missing sample,
+  `Mod: (Ua)` for a period. Its channel has a gap there, and so has what is worked out from that channel.
+- «—» stands for no value in the lane headers and in the diagrams' tables. The vector diagram has no arrow; none at all when
+  the channel that the angles are counted from has no value, for they are not known: it stays chosen, and the circle says so.
+  A path is broken, with a dot for a part of it on one pixel. The frequency diagram has no bars. In a CSV the field is empty.
+- **«Видалити постійну складову»** takes off the mean of the whole periods in which no sample is missing; where there is none, of
+  the samples there are.
+- **The frequency channel** of the correction may lack samples too. The network frequency counts there, as where the channel
+  reads 0: the values are those of whole nominal periods, and none of them is lost for it.
+- **The merge bar** does not synchronise by a place where either channel lacks samples, and says so.
 
 ### The time axis
 
@@ -203,7 +225,9 @@ standard, the data format and the kind of file chosen in its window ([below](#an
 - Computed channels follow the analog ones, with a ratio 1 / 1 and their unit without its prefix. Their scale uses 90 % of
   the range of the data-file type (±99998 for ASCII, ±32767, ±(2³¹ − 1); `a` = 1 for FLOAT32), so that the larger values
   of a later merge at a higher rate fit too, with zero on a whole step; a constant channel has `a` = 1 and `b` = its
-  value. What is no number is a missing sample, at 1991 a 0 (of an impedance its limit).
+  value. What is no number is a missing sample, at 1991 a 0 (of an impedance its limit). So is what would be worked out from a
+  missing sample; at 1991, where that one is the value before it, it is what the formula gives over that (of an impedance the
+  limit).
 - An impedance (a computed channel in ohms) goes into a BINARY or an ASCII file up to a limit, for over a dead line it runs
   up to hundreds of thousands of ohms, and a step for these is larger than a fault. The limit is 3 times the largest level
   that lasts (three periods within 20 %) or 300 times the smallest one (a period), whichever is more, with two digits; less
@@ -214,7 +238,7 @@ standard, the data format and the kind of file chosen in its window ([below](#an
 - Pasted channels go in as «Об’єднати» puts them; an impedance among them on a scale too coarse for the file as above.
 - A vector channel, one with a magnitude and an angle of its own (an impedance, a power), has no angle in a COMTRADE
   file: its formula goes into the `.set`, or the record gets its two parts as channels (R and X, P and Q, Re and Im), as
-  the user chooses.
+  the user chooses. Files of 0.11.0 have a curve worked out over the values held, and keep its angle there.
 - The `.hdr` (the HDR section) has the comment the user typed, else the record's, after a paste the summary of the two.
   A new record says its comment itself, an empty one too ([below](#a-records-comment-is-its-own)).
 
@@ -244,7 +268,8 @@ the comma for it in the first line (else the revision would be read as the devic
   reliable) and the leap second `3` (not known to the source), for an older record says nothing of its clock; both zones unknown
   show the stamp as written. Before 2013 a time of day has at most six digits of the second; the rest is cut. The time zone
   and the quality of a 2013 record go. The day and the time stay the same ones as CASTOR reads them.
-- **The names** keep their code page. At 2013 names that would read there as UTF-8 by chance are written in UTF-8; a record
+- **The names** keep their code page ([below](#text)). At 2013 names that would read there as UTF-8 by chance, also one a
+  channel gets in the program, are written in UTF-8; a record
   read as UTF-8 goes into an older revision in the program's code page when that has all its characters, else in UTF-8 with
   a BOM.
 - **The times** are written as above, with a `timemult` of 1. A type whose file would not say them, to a microsecond (in a long record a hundredth of a
@@ -272,15 +297,16 @@ A `.cff` is one file with sections in this order:
 - **Writing.** Only records of revision 2013 or later can be written as `.cff`: in the window of «Зберегти як…» it can be
   chosen with that standard. CASTOR writes CFG, then the INF section
   that came with the record, the HDR section (empty when there is no comment), then its own SET section (the record's settings), then the DAT section in
-  the record's type. An ASCII DAT section is written without a byte count (`--- file type: DAT ASCII ---`).
+  the record's type. A section's text that does not end its line gets a line end, as the next header has a line of its own (#685);
+  that of the HDR section is no part of the comment, neither when it is read nor when it is written. An ASCII DAT section is written without a byte count (`--- file type: DAT ASCII ---`).
 - **The comment.** A `.cff` without an HDR section takes its comment from the `.hdr` file beside it, but not when a
   `.cfg` of the same name is there: that `.hdr` is the `.cfg`'s. A save onto the `.cff` the record was opened from, when
   it is still that record, does not rewrite it and leaves such a `.hdr` alone.
 
 ### A record's comment is its own
 
-A record CASTOR writes never shows the text of another record's `.hdr` (#595, #541; the `.set`, which a `.cfg` and a
-`.cff` of one name share, is not part of this):
+A record CASTOR writes never shows the text of another record's `.hdr` (#595, #541; the settings of two records of one name
+are [below](#the-settings-of-two-records-of-one-name)):
 
 - a `.cff` has an HDR section in any case, empty when there is no comment, so it reads no `.hdr`;
 - a `.cfg` written without a comment beside a `.hdr` that has text empties that file. «Зберегти як…» asks before it
@@ -288,6 +314,43 @@ A record CASTOR writes never shows the text of another record's `.hdr` (#595, #5
   with, nor when the record file is not written. No `.hdr` is made where there was none;
 - a `.cff` that is not rewritten (another program's, with no HDR section) takes no `.hdr` that stands beside a `.cfg` of its
   name (above).
+
+### The settings of two records of one name
+
+`rec.cfg` and `rec.cff` in one folder have their settings each (#650): the comment typed and the code page with them.
+
+- A `.set` says in `Oscillogram`, `SavedFor`, which of the two it was saved for, `rec.cfg` or `rec.cff`. The other one neither
+  reads nor writes it: its own is `rec.cfg.set` or `rec.cff.set`, made when it is saved. A record reads and writes that file
+  whenever it is there, else `rec.set`.
+- A `rec.set` that does not say, an older version's, is read by both, and so is one that names a record of another name
+  (letter case aside): an older version carries the note into the `.set` of a new record, and a record may have been renamed
+  with its files. While the other record is there and has no file of its
+  own, a save leaves it to that one and writes the record's own file; else it writes `rec.set`.
+- The archive search deletes with a record its own settings only, and all of them when both records are chosen.
+- CASTOR 0.11 and older read `rec.set` for either record, the note does not hinder them, and do not know the other file.
+- A record copied or renamed by hand needs its `rec.cfg.set` or `rec.cff.set` with it, when it has one. The archive has all
+  that a record needs in one `rec.set`.
+- A record called `a.cfg.cfg` has its settings in `a.cfg.set`, the name of a file of `a.cfg`'s own: these two in one folder
+  are not told apart.
+
+### The archive («Архів осцилограми (.zip)»)
+
+The archive has the record as it is shown, saved or not (#649), under the record's own name: the `.cfg` and the `.dat` or the
+`.cff`, the `.hdr`, a `.set`, and a `.csv` of the values. Nothing else on the disk is written and the document stays as it
+is, modified too.
+
+- A record that is the one in its file goes in with the file's own bytes, whatever program wrote it; the `.set` is what
+  «Зберегти» would write then (a renamed channel has its new name there). The comment as it is now is in the `.hdr`, or in the
+  HDR section of the `.cff`, the one thing that differs there. A record gone from the disk, or whose file holds another one
+  since it was opened, is written from the tab.
+- With channels pasted, merged or deleted the archive has what «Зберегти як…» would write in the record's own standard, data
+  format and kind of file, but for the computed channels: they stay formulas in the `.set`. One whose formula is gone, as a
+  channel it was over has been deleted, is a channel of the record. Nothing is asked; what the files cannot keep (an impedance
+  over the type's limit, the angle of a channel without a formula) is said in one box after the archive is written.
+- An archive of 4 GB or more is refused, for the `.zip` format counts no further (#686). One that is there stays until the
+  new one is written whole.
+- The `.set` has the comment too when it is not plain ASCII, and the code page of a record that is read in KOI8-R, as the
+  program that opens it elsewhere would have to guess them.
 
 ## Text
 
@@ -297,6 +360,14 @@ revision prescribes UTF-8. Otherwise — an older revision, or bytes that are no
 program's encoding setting decides (Windows-1251 by default, or 866, KOI8-R, UTF-8). A short 866 word can happen to
 be valid UTF-8, and at 2013 then reads as UTF-8. A record read as UTF-8 is written back all in UTF-8, with the BOM
 it came with.
+
+A new record has its names as they were shown, whatever page «Кодування» showed them in, and is read back with them. Of a
+record read in 1251 or 866 they go in the page shown, or in 1251 when that holds more of them; of one read in UTF-8 or
+KOI8-R in that encoding again (#683), and «Кодування» says that one afterwards. What KOI8-R has no letter for is in full in
+the `.set`. Save keeps the page shown, 1251 of such a record too. (An archive of a record that is read in KOI8-R by the
+program's setting alone, and shown in another page, is made as a new record: no other program reads those names from its bytes.)
+The texts that are no names (the phase, the circuit, the unit) and the INF section go back in the encoding they
+were read in, the program's setting.
 
 Blanks around a station, recorder or channel name go. U+00A0 is one too, but in a file read in 1251 a single one at a
 name's end is the byte 0xA0, which is «а» of 866 (#652). The program keeps the byte, and shows the name without it while

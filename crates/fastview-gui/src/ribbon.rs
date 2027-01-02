@@ -4,6 +4,7 @@
 //! preview's ribbon in the same style, and keeps the keytips of the File menu and the preview. The application menu is
 //! `appmenu.rs`.
 
+use crate::outline::Outline;
 use crate::app::{App, Command};
 use crate::chansel::ItemState;
 use crate::dpi::s;
@@ -190,9 +191,8 @@ fn paint_ratio(painter: &egui::Painter, ctx: &egui::Context, key: &str, centre: 
 fn paint_slider(painter: &egui::Painter, ctx: &egui::Context, rect: egui::Rect, primary: Option<bool>, enabled: bool, hot: bool) {
     let p = crate::theme::palette();
     let k = if enabled { 1.0 } else { 0.4 };
-    let track = rect.shrink(0.5);
     let fill = if hot && enabled { p.pressed } else { p.sunken };
-    painter.rect(track, s(7.0), fill.gamma_multiply(k), egui::Stroke::new(1.0f32, p.border.gamma_multiply(k)));
+    painter.boxed(rect, s(7.0), fill.gamma_multiply(k), egui::Stroke::new(1.0f32, p.border.gamma_multiply(k)));
     // The knob sits on the half of the active position (Prim. up, Sec. down) and carries its label; the other label
     // lies on the track.
     let pad = s(3.0);
@@ -205,7 +205,8 @@ fn paint_slider(painter: &egui::Painter, ctx: &egui::Context, rect: egui::Rect, 
     for d in [1.0f32, 0.6, 0.3] {
         painter.rect_filled(knob.translate(egui::vec2(0.0, s(d))), s(5.0), Color32::from_black_alpha((26.0 * d * k) as u8));
     }
-    painter.rect(knob, s(5.0), p.window, egui::Stroke::new(1.0f32, p.border.gamma_multiply(k)));
+    // (The outline lies round the knob: on whole pixels, its halves too.)
+    painter.rect(painter.round_rect_to_pixels(knob), s(5.0), p.window, egui::Stroke::new(1.0f32, p.border.gamma_multiply(k)));
     let (on_key, off_key) = if up { ("ribbon-primary", "ribbon-secondary") } else { ("ribbon-secondary", "ribbon-primary") };
     for (key, r, ink) in [(on_key, knob, p.text), (off_key, other, p.muted)] {
         if let Some((lines, font, _)) = slot_lines(ctx, key, "slider") {
@@ -218,7 +219,7 @@ fn paint_slider(painter: &egui::Painter, ctx: &egui::Context, rect: egui::Rect, 
 fn paint_scale(painter: &egui::Painter, rect: egui::Rect, enabled: bool, percent: u16) {
     let p = crate::theme::palette();
     let k = if enabled { 1.0 } else { 0.4 };
-    painter.rect(rect.shrink(0.5), crate::theme::RADIUS, p.sunken.gamma_multiply(k), egui::Stroke::new(1.0f32, p.border.gamma_multiply(k)));
+    painter.boxed(rect, crate::theme::RADIUS, p.sunken.gamma_multiply(k), egui::Stroke::new(1.0f32, p.border.gamma_multiply(k)));
     let font = bold_id(painter.ctx(), crate::dpi::font(13.0));
     painter.text(egui::pos2(rect.left() + s(10.0), rect.center().y), egui::Align2::LEFT_CENTER, format!("{percent}%"), font, p.text.gamma_multiply(k));
     chevron(painter, egui::pos2(rect.right() - s(14.0), rect.center().y), s(5.0), 0, egui::Stroke::new(1.5f32, p.text.gamma_multiply(k)));

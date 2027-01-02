@@ -6,6 +6,7 @@
 //! channel with the row's name is updated in place (flags and colour kept),
 //! a new name becomes a new channel after the analog ones.
 
+use crate::outline::Outline;
 use crate::app::App;
 use crate::i18n::tr;
 use eframe::egui;
@@ -240,9 +241,9 @@ impl App {
                     match found {
                         Some(i) => {
                             let cc = &mut d.computed[i];
-                            cc.formula = c.formula;
-                            cc.unit = c.unit;
-                            cc.set_values(c.samples, c.phasors);
+                            cc.formula.clone_from(&c.formula);
+                            cc.unit.clone_from(&c.unit);
+                            cc.take_values(c);
                             d.reflag_computed(i);
                         }
                         None => {
@@ -250,9 +251,9 @@ impl App {
                             // channel before it.
                             let place = d.kind0_order().len();
                             let color = crate::app::channel_color(&c.name, "", place);
-                            let mut cc = crate::app::Computed::new(c.name, c.formula, Vec::new(), color);
-                            cc.unit = c.unit;
-                            cc.set_values(c.samples, c.phasors);
+                            let mut cc = crate::app::Computed::new(c.name.clone(), c.formula.clone(), Vec::new(), color);
+                            cc.unit.clone_from(&c.unit);
+                            cc.take_values(c);
                             cc.order = d.new_lane_number();
                             d.computed.push(cc);
                         }
@@ -290,8 +291,7 @@ impl App {
         let list = dlu(origin, 7, 7, 316, 203);
         let inner = list.shrink(1.0);
         let p = ui.painter().clone();
-        p.rect_filled(list, 0.0, crate::theme::WINDOW);
-        crate::dialogs::frame_outline(&p, list);
+        p.boxed(list, 0.0, crate::theme::WINDOW, egui::Stroke::new(1.0f32, crate::theme::BORDER));
         // At > 100 % the rows the font's height + 4 (125 %: 20 px; the
         // header stays 25), the columns in dialog units (140 / 386 px).
         let (hdr_h, row_h) = (25.0, crate::dpi::base_units().1 as f32 + 4.0);

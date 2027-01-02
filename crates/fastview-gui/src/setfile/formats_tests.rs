@@ -38,7 +38,7 @@ fn number(t: FileType, i: usize, k: usize) -> Option<f64> {
 
 /// A record of type `t` as a file of its own bytes: four analog channels on odd scales, seventeen discrete ones, two rate
 /// sections, names in Ukrainian (in UTF-8 when `utf8`).
-fn source(dir: &Path, t: FileType, cff: bool, utf8: bool) -> PathBuf {
+pub(super) fn source(dir: &Path, t: FileType, cff: bool, utf8: bool) -> PathBuf {
     let marks = t.rev >= 1999;
     let first = match t.rev {
         1991 => "Підстанція,Реєстратор".to_string(),
@@ -97,7 +97,7 @@ fn source(dir: &Path, t: FileType, cff: bool, utf8: bool) -> PathBuf {
     path
 }
 
-fn types() -> impl Iterator<Item = FileType> {
+pub(super) fn types() -> impl Iterator<Item = FileType> {
     FileType::REVISIONS.into_iter().flat_map(|rev| FileType::DATA.map(|data| FileType { rev, data }))
 }
 
@@ -219,7 +219,7 @@ fn save_as(app: &mut App, to: FileType, path: &Path) {
     app.save_doc_with(0, path, SaveHow { file: to, complex: ComplexAs::One }).unwrap();
 }
 
-const fn file(rev: i32, data: DataFormat) -> FileType {
+pub(super) const fn file(rev: i32, data: DataFormat) -> FileType {
     FileType { rev, data }
 }
 

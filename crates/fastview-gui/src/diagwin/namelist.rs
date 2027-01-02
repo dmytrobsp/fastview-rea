@@ -9,6 +9,7 @@
 //! All this is worked out from sizes alone, and only when one of them changes: the callers keep the answer with what it was
 //! worked out from ([`kept`]).
 
+use crate::outline::Outline;
 use super::Sample;
 use crate::dpi::{font, line, s};
 use crate::theme;
@@ -534,7 +535,7 @@ pub(crate) fn steady(ctx: &egui::Context, id: egui::Id, now: impl FnOnce(bool) -
 
 /// A frame as a button's, on the window's ground.
 pub(crate) fn frame(p: &egui::Painter, r: Rect) {
-    p.rect(r.shrink(0.5), s(theme::RADIUS), theme::WINDOW, Stroke::new(line(1.0), theme::BORDER));
+    p.boxed(r, s(theme::RADIUS), theme::WINDOW, Stroke::new(line(1.0), theme::BORDER));
 }
 
 /// Paints the list with `names`, all its groups' one after the other, and follows its slider and the wheel over it. It takes

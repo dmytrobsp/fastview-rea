@@ -7,7 +7,7 @@
 //! letter case: names the history holds (#674).
 //!
 //! A run of some seconds is part of the suite. A long one: `FV_HISTORY_RUNS=1000 cargo test -p fastview-gui history_model`,
-//! each kind in parts that run side by side; `FV_HISTORY_SEED=33` repeats one run.
+//! each kind in `FV_HISTORY_PARTS` side by side (one without it); `FV_HISTORY_SEED=33` repeats one run.
 
 use super::delete_tests::{open, opened, record};
 use super::order_tests::{name, rows};
@@ -572,7 +572,7 @@ fn many(o: Opt) {
     let number = |n: &str| std::env::var(n).ok().and_then(|v| v.parse::<u64>().ok());
     let long = number("FV_HISTORY_RUNS");
     let seeds: Vec<u64> = number("FV_HISTORY_SEED").map_or_else(|| (0..long.unwrap_or(25)).collect(), |s| vec![s]);
-    let parts = if long.is_some() { 6 } else { 1 };
+    let parts = number("FV_HISTORY_PARTS").unwrap_or(1) as usize;
     let failed = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|t| {
         for part in 0..parts {

@@ -19,7 +19,7 @@ mod size;
 mod startback;
 mod write;
 
-pub use cff::{parse_cff, parse_cff_progress, write_cff, CffRevisionError, CffSections};
+pub use cff::{cff_with_comment, parse_cff, parse_cff_progress, write_cff, CffRevisionError, CffSections};
 pub use cfg::{read_int, DataFormat};
 pub use convert::{is_single, FileType, OldHeader};
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
@@ -139,9 +139,10 @@ pub struct AnalogChannel {
     /// rate R. The rate dialog and the settings load leave it alone.
     pub own_rate: f64,
     /// Per sample, `true` where the file had the missing-data marker
-    /// ([`Rules::missing`]): `samples` holds the previous value there (what
-    /// is shown and analysed), and a save writes the marker back. Empty when
-    /// no sample is missing. A merge resamples every channel and clears it.
+    /// ([`Rules::missing`]): `samples` holds the previous value there, for
+    /// the sums to go on over numbers, what is shown has none
+    /// ([`crate::gaps`], #587), and a save writes the marker back. Empty when
+    /// no sample is missing. A merge takes the marks to its times.
     pub missing: Vec<bool>,
     /// The channel's ASCII samples are not all whole numbers: a save as ASCII writes them with their decimals (#571).
     pub decimals: bool,
@@ -329,6 +330,9 @@ pub struct Oscillogram {
     pub text_enc: Option<Encoding>,
     /// The `.cfg` (`.cff`) began with the UTF-8 BOM: written back with it.
     pub text_bom: bool,
+    /// What the texts that are no names (the phases, the circuits, the units) are in when `text_enc` does not say: the
+    /// encoding they were read in, and go back in.
+    pub rest_enc: Encoding,
     /// Its values are worked out as the release 0.11.0 worked them out, to tell a curve which that one saved from another
     /// (only then; no record shown has it). Whatever changes the values that formulas get goes behind this switch: the
     /// network frequency for a frequency channel that reads 0, the mean under the correction and the rate it counts with
@@ -344,6 +348,8 @@ pub struct ExtraFreq {
     pub name: String,
     /// Its stored samples (read at the corrected channel's index).
     pub samples: Vec<f64>,
+    /// Which of them have no value ([`AnalogChannel::missing`]).
+    pub missing: Vec<bool>,
     /// Its place among the file's analog channels: in front of analog
     /// channel `pos` (the analog count = after them).
     pub pos: usize,
@@ -440,6 +446,7 @@ impl Oscillogram {
             extra_freq: Vec::new(),
             text_enc: self.text_enc,
             text_bom: self.text_bom,
+            rest_enc: self.rest_enc,
             as_0_11: self.as_0_11,
         }
     }
@@ -625,21 +632,35 @@ pub fn load_progress(path: impl AsRef<Path>, enc: Encoding, prog: Option<&Progre
         return parse_cff_progress(&bytes, enc, prog).map(|(rec, _)| rec);
     }
     let (cfg_path, dat_path) = sibling_paths(path)?;
-    let cfg_bytes = std::fs::read(&cfg_path).map_err(|e| read_error(&cfg_path, e))?;
-    let (cfg_text, utf8) = match cfg_utf8(&cfg_bytes, false) {
-        Some(t) => (t, true),
-        None => (decode_text_enc(&cfg_bytes, enc), false),
-    };
-    let (mut rec, fmt) = parse_cfg(&cfg_text)?;
-    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
-    drop(cfg_text);
-    if utf8 {
-        rec.text_enc = Some(Encoding::Utf8);
-        rec.text_bom = cfg_bytes.starts_with(UTF8_BOM);
-    }
+    let cfg = std::fs::read(&cfg_path).map_err(|e| read_error(&cfg_path, e))?;
+    let (mut rec, fmt) = parse_cfg_bytes(&cfg, enc)?;
     let dat = std::fs::read(&dat_path).map_err(|e| read_error(&dat_path, e))?;
     parse_dat(&mut rec, fmt, &dat, prog)?;
     check_samples(&rec, || crate::recset::record_base(path))?;
+    Ok(rec)
+}
+
+/// The record of a `.cfg`'s bytes, without samples, and the type of its data.
+fn parse_cfg_bytes(cfg: &[u8], enc: Encoding) -> Result<(Oscillogram, DataFormat), ComtradeError> {
+    let (text, utf8) = match cfg_utf8(cfg, false) {
+        Some(t) => (t, true),
+        None => (decode_text_enc(cfg, enc), false),
+    };
+    let (mut rec, fmt) = parse_cfg(&text)?;
+    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
+    if utf8 {
+        rec.text_enc = Some(Encoding::Utf8);
+        rec.text_bom = cfg.starts_with(UTF8_BOM);
+    } else {
+        rec.rest_enc = encoding::read_in(cfg, enc);
+    }
+    Ok((rec, fmt))
+}
+
+/// The record that [`load_with`] reads from a `.cfg` and a `.dat` with these bytes.
+pub fn parse_files(cfg: &[u8], dat: &[u8], enc: Encoding) -> Result<Oscillogram, ComtradeError> {
+    let (mut rec, fmt) = parse_cfg_bytes(cfg, enc)?;
+    parse_dat(&mut rec, fmt, dat, None)?;
     Ok(rec)
 }
 

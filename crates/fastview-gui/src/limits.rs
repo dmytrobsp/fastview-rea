@@ -316,7 +316,7 @@ impl Doc {
             let new = fvb_core::quick::evaluate_batch_late(&self.flagged, Some(&series), late.clone(), fvb_core::freqcorr::of(&self.osc), &done, &batch, &[], primary);
             let Some(new) = new.ok().and_then(|mut v| v.pop()) else { break };
             // A later formula reads this one flagged, by its shown name and its definition's.
-            let (samples, phasors) = c.flagged(&new.samples, new.phasors.as_deref(), self.computed_period(j));
+            let (samples, phasors) = c.flagged(&new.samples, new.phasors.as_deref(), self.computed_period(j), &new.gaps);
             for name in [Some(&c.name), c.key.as_ref()].into_iter().flatten() {
                 done.push(fvb_core::quick::ComputedChannel { name: name.clone(), samples: samples.clone(), phasors: phasors.clone(), ..new.clone() });
             }

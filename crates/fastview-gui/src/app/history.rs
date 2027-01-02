@@ -230,7 +230,8 @@ impl Doc {
     pub(super) fn rejoin(&mut self, live: Live, own: &BTreeSet<u64>, other: &BTreeSet<u64>, load: bool) -> Moved {
         let by_place = live.by_place;
         let side_names = self.idents(by_place);
-        let side_called = self.comment_keys();
+        let keys = self.record_idents(by_place).into_iter().map(|x| x.0).chain((0..self.computed.len()).map(ChanKey::Computed));
+        let side_called: Vec<(ChanKey, String)> = keys.map(|k| (k, self.key_name(k))).collect();
         let choice = live.correction.clone().unwrap_or_else(|| self.correction_choice(by_place));
         let side: Vec<Computed> = std::mem::take(&mut *self.computed);
         let side_rows = self.loose_defs.clone();
@@ -408,6 +409,7 @@ impl Doc {
 fn with_values_of(c: &Computed, of: &Computed) -> Computed {
     Computed {
         raw: of.raw.clone(),
+        gaps: of.gaps.clone(),
         raw_phasors: of.raw_phasors.clone(),
         raw_k: of.raw_k,
         samples: of.samples.clone(),

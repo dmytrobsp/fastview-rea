@@ -139,18 +139,22 @@ impl Shown {
             let k = units::normalize(c.unit.trim()).mult;
             let part = two.contains(&j);
             let limit = if part { d.kept_parts(j).1 } else { d.kept_curve(j, complex_ones.contains(&j)).1 }.filter(|l| l.cut);
-            let levels: Vec<f64> = match c.raw_phasors.as_ref().filter(|_| complex_ones.contains(&j)) {
+            // (Where samples are missing that it would be worked out from it has no value; without a mark it has the one over those
+            // held, but for an impedance.)
+            let held = !marks && !super::new_record::is_ohm(&c.unit);
+            let (raw, z) = if held { (c.raw.clone(), c.raw_phasors.clone()) } else { (c.known_raw(), c.known_phasors()) };
+            let levels: Vec<f64> = match z.as_ref().filter(|_| complex_ones.contains(&j)) {
                 Some(z) => z.iter().map(|z| z.norm() * k).collect(),
-                None => c.raw.iter().map(|v| (v * k).abs()).collect(),
+                None => raw.iter().map(|v| (v * k).abs()).collect(),
             };
             let ohms = super::new_record::is_ohm(&c.unit).then(|| Ohms { levels, limit: limit.map_or(f64::INFINITY, |l| l.ohms), part, foreign: false, period: d.computed_period(j) });
             let one = |name: String, at, values: Vec<f64>| Was { name, computed: true, at, values: values.into_iter().map(|v| v * k).collect(), scale: None, ohms: ohms.clone() };
             if part {
-                let z = c.raw_phasors.as_deref().unwrap();
+                let z = z.as_deref().unwrap();
                 was.push(one(format!("{}, the real part", c.name), at, z.iter().map(|z| z.re).collect()));
                 was.push(one(format!("{}, the imaginary part", c.name), at + 1, z.iter().map(|z| z.im).collect()));
             } else {
-                was.push(one(c.name.clone(), at, c.raw.clone()));
+                was.push(one(c.name.clone(), at, raw));
             }
         }
         // What a channel lacks at the end is missing.
@@ -238,7 +242,9 @@ impl Shown {
     fn check_record(&self, d: &Doc, what: &str) {
         let (was, now) = (&self.record, &d.osc);
         assert_eq!(now.file_type(), was.file_type(), "{what}");
-        assert_eq!((&now.station, &now.device), (&was.station, &was.device), "{what}");
+        // (A field of the file has no blanks at its ends.)
+        let texts = |o: &fvb_core::Oscillogram| [&o.station, &o.device].map(|t| fvb_core::comtrade::field(t));
+        assert_eq!(texts(now), texts(was), "{what}");
         assert_eq!(now.digital.len(), was.digital.len(), "{what}");
         for (a, b) in now.digital.iter().zip(&was.digital) {
             assert!((&a.id, a.normal) == (&b.id, b.normal) && a.samples == b.samples, "{what}: {}", b.id);

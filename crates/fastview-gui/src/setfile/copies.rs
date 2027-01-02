@@ -338,7 +338,7 @@ impl Doc {
                     }
                     UndoStep::Delete(_) | UndoStep::View(_) => continue,
                 };
-                keep_colours(&mut r.chans, &r.osc);
+                // (The colours of a step are its lanes'.)
                 r.chans.iter_mut().for_each(|c| c.copying = Copying::default());
                 r.dig_flags.iter_mut().for_each(|f| f.copying = Copying::default());
             }
