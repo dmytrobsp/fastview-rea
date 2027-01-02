@@ -8,7 +8,7 @@
 //! selected channels, a comment's). Lanes have a minimum
 //! height and the view scrolls vertically when there are many channels.
 
-use crate::app::{App, ChanKey, Command, CommentEdit, Doc, PressedRow, RectZoom, TimeUnit, ValueMode};
+use crate::app::{App, ChanKey, Command, CommentEdit, Doc, PressedRow, TimeUnit, ValueMode};
 use crate::i18n::{tr, tr_args};
 use crate::oscgeom::{self as g, PixelLines};
 use crate::chansel::{select_click, ChanFlag, ItemState, SelClick};
@@ -663,15 +663,6 @@ fn hviz_step(doc: &crate::app::Doc, y: f32, down: bool, view_top: f32, geo: &Row
         let li = geo.tops.iter().zip(geo.rows).position(|(&t, r)| y >= t && y < t + r.h)?;
         if down { geo.tops[li + 1..].iter().find_map(|&t| on(t)) } else { (0..li).rev().map(|l| geo.tops[l] + geo.rows[l].h - 1.0).filter(|&y| y >= view_top).find_map(on) }
     })
-}
-
-/// The analog lane under `y` and the value there on its scale.
-fn analog_at(y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(usize, f64)> {
-    let li = geo.tops.iter().zip(geo.rows).position(|(&t, r)| y >= t && y < t + r.h)?;
-    let r = &geo.rows[li];
-    let Lane::Analog(ch) = r.key else { return None };
-    let (lo, hi) = ranges[li];
-    Some((ch, g::y_value(y, geo.tops[li], r.h, lo, hi)))
 }
 
 /// The refusal of «Combine channels» with channels of different units (the key of its text; show it through `tr`).

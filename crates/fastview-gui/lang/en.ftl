@@ -898,8 +898,6 @@ cmenu-remove-dc = Remove the DC component
 
 cmenu-reset-zoom = Restore the original size
 
-cmenu-rect-zoom = Rectangular zoom
-
 cmenu-limits = Change the display limits…
 
 cmenu-limits-reset = Reset the display limits

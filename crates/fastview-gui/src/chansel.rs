@@ -403,26 +403,6 @@ impl Doc {
         self.reset_limits_selected();
     }
 
-    /// Mode 8 release: the rectangle's y-span as
-    /// fractions `a < b` of the lane applied to channel `chan` and its group,
-    /// from the range the lane is drawn in, which they share; equal ends reset their zoom.
-    pub fn apply_window_zoom(&mut self, chan: usize, a: f64, b: f64) {
-        let (lo, hi) = self.range_in_effect(ChanKey::Analog(chan));
-        let members = self.with_groups(&[ChanKey::Analog(chan)]);
-        if a != b {
-            self.settle_formula_limits(&members);
-        }
-        for k in members {
-            if a == b {
-                self.set_window_of(k, None);
-                continue;
-            }
-            if let Some((lo, hi)) = crate::oscgeom::window_from_fractions(lo, hi, a, b) {
-                self.set_shown_window(k, lo, hi);
-            }
-        }
-    }
-
     /// Selected visible analog-kind channels (file and computed; the
     /// combine / split target set).
     fn selected_visible_kind0(&self) -> Vec<ChanKey> {

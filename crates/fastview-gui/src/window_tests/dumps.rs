@@ -484,7 +484,9 @@ fn window_dump() {
             d.set_shown_window(ChanKey::Analog(0), -20.0, 60.0);
             d.selection = [ChanKey::Analog(1), ChanKey::Analog(2)].into();
             assert!(d.combine_selected());
-            d.apply_window_zoom(1, 0.1, 0.6);
+            for k in [1, 2] {
+                d.set_shown_window(ChanKey::Analog(k), -60.0, 90.0);
+            }
             (d.chans[3].remove_dc, d.chans[3].invert, d.chans[3].mode) = (true, true, app::ValueMode::Rms);
             d.recompute_signals();
             d.set_shown_window(ChanKey::Analog(3), 0.123456, 12_345.6);

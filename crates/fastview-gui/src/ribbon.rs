@@ -1131,7 +1131,6 @@ mod tests {
             app.active_doc_mut().unwrap().vscroll = -200.0;
             app.drags.rename_edit = Some((0, "x".into()));
             app.drags.level_edit = Some((0, "1".into()));
-            app.drags.rect_zoom = crate::app::RectZoom::Dragging { chan: 0, x: 1.0, y0: 1.0, y1: 2.0 };
             app.drags.comment_drag = Some((0, 1));
             app.drags.vizir_drag = Some(crate::lanes::VizDrag::V(0));
             app.drags.stats_drag_arm = Some((egui::Pos2::ZERO, 0.0, crate::lanes::ChanDrag { chans: vec![], computed: vec![], axes: vec![], digital: vec![], doc: 0, from: None }));
@@ -1144,7 +1143,6 @@ mod tests {
             assert_eq!((app.area_percent(), crate::dpi::zoom()), (150, 1.5));
             assert_eq!(app.active_doc().unwrap().vscroll, -300.0, "the offset follows the lanes");
             assert!(app.drags.rename_edit.is_none() && app.drags.level_edit.is_none(), "open edit boxes are cancelled");
-            assert_eq!(app.drags.rect_zoom, crate::app::RectZoom::Armed, "a drag is cancelled");
             assert!(app.drags.comment_drag.is_none() && app.drags.vizir_drag.is_none() && app.drags.stats_drag_arm.is_none(), "drags are cancelled");
             assert!(app.drags.drag_scroll.is_none() && app.drags.merge_drag.is_none(), "drags are cancelled");
             assert!(app.active_doc().unwrap().vbar_pos.is_none(), "the scroll bar position is dropped");

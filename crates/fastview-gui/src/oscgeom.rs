@@ -387,7 +387,7 @@ pub fn y_value(y: f32, top: f32, h: f32, min: f64, max: f64) -> f64 {
     min + off * (max - min) / f64::from(h - m10)
 }
 
-/// The range a channel is drawn in when it is not its own (the rectangle zoom, the display limits): its ends in the
+/// The range a channel is drawn in when it is not its own (the display limits): its ends in the
 /// units of the channel's stored samples and its kind, the display mode when it was made: 0 instantaneous, 1 RMS,
 /// 2 first harmonic. What it is in the shown values: [`crate::limits`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -395,12 +395,6 @@ pub struct Window {
     pub lo: f64,
     pub hi: f64,
     pub kind: u8,
-}
-
-/// The range of the lane fractions `a < b` (from the lane top) of the
-/// range `[lo, hi]`; `None` unless `0 ≤ a < 1`, `0 < b ≤ 1`.
-pub fn window_from_fractions(lo: f64, hi: f64, a: f64, b: f64) -> Option<(f64, f64)> {
-    ((0.0..1.0).contains(&a) && b > 0.0 && b <= 1.0 && a < b).then_some(((1.0 - b) * (hi - lo) + lo, hi - (hi - lo) * a))
 }
 
 impl Window {
@@ -722,10 +716,7 @@ mod tests {
     }
 
     #[test]
-    fn window_zoom_from_lane_fractions() {
-        // Top quarter to the middle of [-10, 10]: [0, 5].
-        assert_eq!(window_from_fractions(-10.0, 10.0, 0.25, 0.5), Some((0.0, 5.0)));
-        assert_eq!(window_from_fractions(-10.0, 10.0, 0.5, 0.5), None);
+    fn a_window_follows_the_display_mode() {
         let w = Window { lo: -7.0, hi: 5.0, kind: 0 };
         assert_eq!(w.in_mode(true), (-7.0, 5.0));
         assert_eq!(w.in_mode(false), (0.0, 7.0), "now RMS: [0, max |·|]");

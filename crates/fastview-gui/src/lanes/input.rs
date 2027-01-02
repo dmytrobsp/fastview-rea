@@ -38,7 +38,7 @@ impl<'a> LaneInput<'a> {
         let (pressed_l, pressed_r, press_pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), press_pos(i)));
         let (primary_down, released, latest) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released(), i.pointer.latest_pos()));
         let (now_t, dbl_delay) = (ui.input(|i| i.time), ui.ctx().options(|o| o.input_options.max_double_click_delay));
-        let grips = !menu_busy && !shift && app.drags.rect_zoom == RectZoom::Off && doc.comment_mode == 0 && app.drags.vizir_drag.is_none() && app.drags.comment_drag.is_none() && app.drags.merge_drag.is_none() && !app.slots.modal_up;
+        let grips = !menu_busy && !shift && doc.comment_mode == 0 && app.drags.vizir_drag.is_none() && app.drags.comment_drag.is_none() && app.drags.merge_drag.is_none() && !app.slots.modal_up;
         let own = app.drags.drag_doc.is_none_or(|s| s == doc.serial);
         let viz = paint.ov.viz().map(|(k, shown, ..)| (k, shown));
         LaneInput { lv, resp, hover: paint.hover, menu_busy, hot, hrows, viz, shift, ctrl, alt, pressed_l, pressed_r, press_pos, primary_down, released, latest, now_t, dbl_delay, grips, own }
@@ -211,10 +211,8 @@ pub(super) enum Act {
     CommentDrag(usize, crate::comments::Part),
     MoveComment(usize, crate::comments::Part, usize, Option<(ChanKey, Option<f64>)>),
     EndCommentDrag,
-    RectZoom(RectZoom),
     MergeDrag(Option<(f32, f64)>),
     MergeOffset(f64),
-    WindowZoom(usize, f64, f64),
     EditComment(usize),
     Hot(Option<usize>),
     Rename(usize),
@@ -460,7 +458,6 @@ impl App {
                 self.drags.vizir_drag = None;
                 self.drags.comment_drag = None;
                 self.drags.merge_drag = None;
-                self.drags.rect_zoom = RectZoom::Off;
                 self.drags.drag_doc = None;
             }
             Act::SetFirst(v) => d.first = v.min(hmax_c),
@@ -493,12 +490,6 @@ impl App {
                 self.drags.comment_drag = Some((i, part));
                 self.drags.drag_doc = Some(d.serial);
             }
-            Act::RectZoom(z) => {
-                if matches!(z, RectZoom::Dragging { .. }) {
-                    self.drags.drag_doc = Some(d.serial);
-                }
-                self.drags.rect_zoom = z;
-            }
             Act::MergeDrag(s) => {
                 if s.is_some() {
                     self.drags.drag_doc = Some(d.serial);
@@ -506,11 +497,6 @@ impl App {
                 self.drags.merge_drag = s;
             }
             Act::MergeOffset(o) => d.set_merge_offset(o),
-            Act::WindowZoom(chan, a, b) => {
-                let serial = d.serial;
-                self.lane_step(serial, |d| d.apply_window_zoom(chan, a, b));
-                self.drags.rect_zoom = RectZoom::Off;
-            }
             Act::MoveComment(i, part, k, under) => {
                 if let Some(c) = d.comments.get_mut(i) {
                     c.drag(part, k, under);
@@ -694,7 +680,7 @@ impl App {
         }
         // A drag whose record was closed is never applied (not to the record this view shows either): it ends at the
         // release.
-        if self.drags.drag_doc.is_some_and(|s| self.doc_gone(s)) && !primary_down && (self.drags.vizir_drag.is_some() || self.drags.comment_drag.is_some() || self.drags.merge_drag.is_some() || matches!(self.drags.rect_zoom, RectZoom::Dragging { .. })) {
+        if self.drags.drag_doc.is_some_and(|s| self.doc_gone(s)) && !primary_down && (self.drags.vizir_drag.is_some() || self.drags.comment_drag.is_some() || self.drags.merge_drag.is_some()) {
             actions.push(Act::DropGoneDrag);
         }
         if let Some(lr) = self.drags.lane_resize.as_ref().filter(|lr| lr.doc == doc.serial) {
@@ -726,7 +712,7 @@ impl App {
     }
 
     /// A press in the view, on no grip: the selection and the toggles in the stats panel; in the plot a visor, a comment,
-    /// a pasted lane, a placement tool, the rectangle zoom, a visor's new place.
+    /// a pasted lane, a placement tool, a visor's new place.
     pub(super) fn press_input(&self, inp: &LaneInput, grip_pressed: bool, actions: &mut Vec<Act>) {
         let LaneInput { lv, resp, menu_busy, hot, shift, ctrl, pressed_l, pressed_r, press_pos, .. } = *inp;
         let LaneFrame { doc, ref rows, ref tops, ref ranges, .. } = lv.fr;
@@ -736,9 +722,6 @@ impl App {
                 match hit_test(pos, &geo) {
                     Hit::Axis | Hit::Below => actions.push(Act::ClearSelection),
                     Hit::Stats(row) => {
-                        if self.drags.rect_zoom != RectZoom::Off {
-                            actions.push(Act::RectZoom(RectZoom::Off));
-                        }
                         let how = if pressed_r {
                             SelClick::Right
                         } else if shift && ctrl {
@@ -807,12 +790,6 @@ impl App {
                             if let Some((ch, v, on)) = inp.h_place(j, pos, self.bind_visors) {
                                 actions.extend([Act::SetH(j, ch, v), Act::Snapped(on)]);
                             }
-                        } else if pressed_l && self.drags.rect_zoom == RectZoom::Armed {
-                            // The rectangle zoom armed: the press on an analog lane starts the
-                            // rectangle (mode 8).
-                            if let Some((chan, _)) = analog_at(pos.y, &geo, ranges) {
-                                actions.push(Act::RectZoom(RectZoom::Dragging { chan, x: pos.x, y0: pos.y, y1: pos.y }));
-                            }
                         } else if hot.is_none() {
                             // No visor under a selected element.
                             let v = usize::from(pressed_r);
@@ -825,32 +802,11 @@ impl App {
         }
     }
 
-    /// The pointer drags of the plot: the rectangle zoom (its rubber line is painted here, over everything), a pasted
-    /// lane in time, a comment, a visor.
+    /// The pointer drags of the plot: a pasted lane in time, a comment, a visor.
     pub(super) fn drag_input(&self, ui: &egui::Ui, painter: &egui::Painter, inp: &LaneInput, actions: &mut Vec<Act>) {
         let LaneInput { lv, own, .. } = *inp;
         let client = lv.client;
         let LaneFrame { doc, f, left, right: plot_right, plot_bottom, ref rows, ref tops, ref ranges, .. } = lv.fr;
-        let lw = g::line_w();
-        if let (RectZoom::Dragging { chan, x, y0, .. }, Some(pos), true) = (self.drags.rect_zoom, ui.input(|i| i.pointer.interact_pos()), own) {
-            if let Some(li) = rows.iter().position(|r| r.has(Lane::Analog(chan))) {
-                let (top, h) = (tops[li], rows[li].h);
-                // The end stays on the lane (top..top + h − 1).
-                let y1 = pos.y.clamp(top, top + h - 1.0);
-                if ui.input(|i| i.pointer.primary_down()) {
-                    actions.push(Act::RectZoom(RectZoom::Dragging { chan, x, y0, y1 }));
-                    // The rubber line with ±5 px end ticks.
-                    let st = Stroke::new(lw, Color32::BLACK);
-                    let tick = crate::dpi::zs(5.0);
-                    painter.px_vline(g::px_at(x, lw), y0.min(y1)..=y0.max(y1), st);
-                    painter.px_hline(x - tick..=x + tick, g::px_at(y0, lw), st);
-                    painter.px_hline(x - tick..=x + tick, g::px_at(y1, lw), st);
-                } else {
-                    let (a, b) = (((y0.min(y1) - top) / h) as f64, ((y0.max(y1) - top) / h) as f64);
-                    actions.push(Act::WindowZoom(chan, a, b));
-                }
-            }
-        }
         if let (Some((x0, off0)), Some(pos), true) = (self.drags.merge_drag, ui.input(|i| i.pointer.interact_pos()), own) {
             if ui.input(|i| i.pointer.primary_down()) {
                 let px_per_s = g::px_per_sample() * f * doc.osc.sample_rate.max(1.0);
@@ -992,7 +948,7 @@ impl App {
                 *arm = Some((a, t0, drag));
             }
         } else if moved && !inp.pressed_l && !ctrl && !menu_busy && self.drags.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.drags.lane_resize.is_none() && self.drags.panel_resize.is_none() && !grip_pressed {
-            let mode0 = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !matches!(self.drags.rect_zoom, RectZoom::Dragging { .. });
+            let mode0 = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none();
             if let (Some(o), Some(p)) = (origin, now) {
                 // Every selected row goes, pasted analog lanes too; a pasted digital one never.
                 let sel: Vec<ChanKey> = doc
@@ -1173,7 +1129,7 @@ impl App {
 
     /// Cursor shapes (WM_SETCURSOR, anywhere on the view): the
     /// hand for a merge drag or a pending lane wins; then the visor /
-    /// comment resize cursors; then the rectangle-zoom arrow.
+    /// comment resize cursors.
     pub(super) fn view_cursor(&self, ui: &egui::Ui, inp: &LaneInput) {
         let LaneInput { lv, hover, .. } = *inp;
         let client = lv.client;
@@ -1188,8 +1144,6 @@ impl App {
                 Some(egui::CursorIcon::ResizeHorizontal)
             } else if matches!(self.drags.vizir_drag, Some(VizDrag::H(_))) || inp.h_hit(pos.y).is_some() || lv.part_at(pos) == Some(4) {
                 Some(egui::CursorIcon::ResizeVertical)
-            } else if self.drags.rect_zoom != RectZoom::Off {
-                Some(egui::CursorIcon::ResizeNorth)
             } else {
                 None
             };

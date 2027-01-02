@@ -269,8 +269,8 @@ pub struct ChanView {
     pub remove_dc: bool,
     /// Show in ADC counts (raw ADC counts instead of scaled units).
     pub adc_counts: bool,
-    /// The range the channel is drawn in when it is not its own (`Command::RectZoom`, the display limits: see
-    /// [`crate::limits`]), reset by `Command::ResetZoom`.
+    /// The range the channel is drawn in when it is not its own (the display limits: see [`crate::limits`]),
+    /// reset by `Command::ResetZoom`.
     pub window: Option<crate::oscgeom::Window>,
     /// Combined channels: channels sharing a group are drawn in one lane (the
     /// lane of the group's first visible member); «Сумістити канали» groups
@@ -701,17 +701,6 @@ impl Computed {
 pub use crate::comments::{Comment, CommentEdit};
 
 pub use crate::merge_ui::ClipChan;
-
-/// State of the rectangle vertical zoom.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum RectZoom {
-    #[default]
-    Off,
-    /// Armed: the next press on an analog lane starts the rectangle.
-    Armed,
-    /// Dragging on analog channel `chan`'s lane from `y0` to `y1` at `x`.
-    Dragging { chan: usize, x: f32, y0: f32, y1: f32 },
-}
 
 type ParseResult = Result<(Oscillogram, fvb_core::comtrade::CffSections), fvb_core::comtrade::ComtradeError>;
 /// A parsed record with its derived arrays, built on the worker.
@@ -2569,9 +2558,6 @@ pub enum Command {
     /// The Max/Min, RMS or A1 stats rows (0, 1, 2) on
     /// every analog channel, toggle-all.
     StatsRow(usize),
-    /// «Прямокутне збільшення»: arm the rectangle zoom (pressing again
-    /// while armed keeps it armed).
-    RectZoom,
     /// «Повернути до початкового розміру»: drop the selected channels' window
     /// zoom (with their groups).
     #[cfg_attr(not(test), allow(dead_code))] // the channel menu's own entry clears the zoom; kept as a command for the tests
@@ -2862,9 +2848,6 @@ impl App {
         self.drags.pressed_row = None;
         self.drags.drag_scroll = None;
         self.drags.merge_drag = None;
-        if matches!(self.drags.rect_zoom, RectZoom::Dragging { .. }) {
-            self.drags.rect_zoom = RectZoom::Armed;
-        }
         self.store.view.insert("View/AreaScale".into(), percent.to_string());
         if self.persist {
             self.store.save();
@@ -3306,14 +3289,6 @@ impl App {
                 }
             }
             Command::BindVisors => self.toggle_bind_visors(),
-            Command::RectZoom => {
-                if let Some(d) = self.active_doc_mut() {
-                    d.comment_mode = 0;
-                }
-                if self.drags.rect_zoom == RectZoom::Off && self.active.is_some() {
-                    self.drags.rect_zoom = RectZoom::Armed;
-                }
-            }
             Command::ResetZoom => {
                 // The lane heights and the limits it clears are one undo step (#394, #533).
                 if let Some(serial) = self.active_doc().map(|d| d.serial) {
@@ -3321,7 +3296,6 @@ impl App {
                 }
             }
             Command::CommentMode(k) => {
-                self.drags.rect_zoom = RectZoom::Off;
                 if let Some(d) = self.active_doc_mut() {
                     if d.comments_allowed() {
                         d.comment_mode = if d.comment_mode == k { 0 } else { k };

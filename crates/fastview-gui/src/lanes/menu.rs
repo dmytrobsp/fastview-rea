@@ -340,7 +340,6 @@ fn channel_menu(doc: &crate::app::Doc, can_paste: bool, diags: &[Vec<DiagRow>; 3
         check("cmenu-invert", &tr("cmenu-invert"), doc.flag_state(ChanFlag::Invert), MenuCmd::Flag(ChanFlag::Invert)).icon(big_icon(Icon::Invert)),
         check("cmenu-remove-dc", &tr("cmenu-remove-dc"), curve_state(doc.flag_state(ChanFlag::RemoveDc)), MenuCmd::Flag(ChanFlag::RemoveDc)).icon(big_icon(Icon::RemoveDc)),
         cmd("cmenu-reset-zoom", curves, MenuCmd::ResetZoom).icon(mini_icon(Mini::Reset)),
-        cmd("cmenu-rect-zoom", true, MenuCmd::Cmd(Command::RectZoom)),
         cmd("cmenu-limits", !doc.limit_targets().is_empty(), MenuCmd::Limits),
     ]);
     if doc.limits_selected() {

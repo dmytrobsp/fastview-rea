@@ -43,7 +43,7 @@ fn view_menus_follow_the_keyboard() {
     assert_eq!(h.doc().main_cursor, v1);
 }
 
-/// #533: the channel menu's two items of the display limits, after «Прямокутне збільшення»: «Змінити…» opens the window
+/// #533: the channel menu's two items of the display limits, after «Повернути до початкового розміру»: «Змінити…» opens the window
 /// and is grey without an analog channel selected; «Скинути…» is there only while a selected channel has limits, and
 /// drops them (the lane's height stays) as one undo step.
 #[test]
@@ -58,9 +58,9 @@ fn the_channel_menu_changes_and_resets_the_display_limits() {
         assert!(h.app.lane_menu.is_some());
         rows_of(h)
     };
-    let (zoom, change, reset) = (tr("cmenu-rect-zoom"), tr("cmenu-limits"), tr("cmenu-limits-reset"));
+    let (zoom, change, reset) = (tr("cmenu-reset-zoom"), tr("cmenu-limits"), tr("cmenu-limits-reset"));
     let texts = open(&mut h);
-    let at = texts.iter().position(|t| t.0 == zoom).expect("the rectangle zoom's row");
+    let at = texts.iter().position(|t| t.0 == zoom).expect("its row");
     assert_eq!(texts[at + 1].0, change, "right after it");
     assert!(!texts.iter().any(|t| t.0 == reset), "no limits to reset");
     h.button(texts[at + 1].1, egui::PointerButton::Primary);
@@ -117,10 +117,6 @@ fn the_new_channel_menu_rows_run_their_commands() {
     assert_eq!(h.app.slots.color_target, crate::app::ColorTarget::Curve);
     assert!(h.app.slots.color_dialog.is_some());
     h.app.slots.color_dialog = None;
-    assert_eq!(h.app.drags.rect_zoom, crate::app::RectZoom::Off);
-    pick(&mut h, "Прямокутне збільшення");
-    assert_eq!(h.app.drags.rect_zoom, crate::app::RectZoom::Armed);
-    assert_eq!(h.doc().comment_mode, 0);
     pick(&mut h, "Лінія рівня");
     assert_eq!(h.doc().comment_mode, 2);
     let (n, first) = (h.doc().osc.analog.len(), h.doc().osc.analog[0].id.clone());

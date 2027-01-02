@@ -629,18 +629,17 @@ fn the_visor_keys_act_only_on_the_active_groups_document() {
     }
 }
 
-/// The other pointer drags with two tab groups (the demo record in each): a visor drag, a comment drag, the zoom
-/// rectangle, a pasted lane dragged in time and a channel drag that reorders the lanes, each in the active group
+/// The other pointer drags with two tab groups (the demo record in each): a visor drag, a comment drag, a
+/// pasted lane dragged in time and a channel drag that reorders the lanes, each in the active group
 /// (on the left and on the right), act on the active group's document only; the other document is untouched.
-/// (Before, the group drawn first followed the drag too: its visor and comment moved, it took the rectangle's
-/// zoom and the active one did not, and the channel drag carried the other record's number, so its drop was
+/// (Before, the group drawn first followed the drag too: its visor and comment moved, and the channel drag carried the other record's number, so its drop was
 /// refused.)
 #[test]
 fn pointer_drags_act_only_on_their_own_groups_document() {
     use app::ChanKey;
     use egui::PointerButton::Primary;
     for active_left in [false, true] {
-        for mode in ["visor", "comment", "rect", "paste", "reorder"] {
+        for mode in ["visor", "comment", "paste", "reorder"] {
             let case = format!("active left {active_left}, {mode}");
             let mut w = Win::new();
             w.app.dispatch(app::Command::Demo);
@@ -685,11 +684,6 @@ fn pointer_drags_act_only_on_their_own_groups_document() {
             match mode {
                 "visor" => w.press(Primary, Pos2::new(xk(first + 20), mid0), Pos2::new(xk(first + 20) + 80.0, mid0)),
                 "comment" => w.press(Primary, Pos2::new(xk(first + 40), mid0), Pos2::new(xk(first + 40) + 80.0, mid0)),
-                "rect" => {
-                    w.app.drags.rect_zoom = app::RectZoom::Armed;
-                    let x = xk(first + 60) + 3.0;
-                    w.press(Primary, Pos2::new(x, mid0 - 20.0), Pos2::new(x, mid0 + 20.0));
-                }
                 "paste" => {
                     let p = rows.iter().position(|r| matches!(r.key, ChanKey::Computed(j) if w.app.docs[a].computed[j].formula == merge_ui::PENDING)).expect("the pasted lane");
                     let y = top(p) + rows[p].h / 2.0;
@@ -713,9 +707,6 @@ fn pointer_drags_act_only_on_their_own_groups_document() {
             }
             assert_ne!(state(&w, a), before_a, "{case}: the active document followed the drag");
             assert_eq!(state(&w, o), before_o, "{case}: the other group's document is untouched");
-            if mode == "rect" {
-                assert!(w.app.docs[a].chans[0].window.is_some(), "{case}: the active document took the zoom");
-            }
             if mode == "reorder" {
                 let d = &w.app.docs[a];
                 let lanes: Vec<ChanKey> = lanes::lane_layout(d).iter().map(|r| r.key).take(3).collect();
