@@ -115,10 +115,31 @@ impl LaneView<'_> {
         Some(Peak { chan, k, value })
     }
 
+    /// Whether the visor of `s` is still there, in view, and stands on what `s` says. Between two frames an undo or a redo may
+    /// have taken the channel away or put another one under its number, a key may have moved the visor, the view may have gone.
+    pub(super) fn holds(&self, s: &Snapped) -> bool {
+        let LaneFrame { doc, f, first, n, left, right, top, plot_bottom, ref rows, .. } = self.fr;
+        match s.visor {
+            VizDrag::V(v) => {
+                let in_view = g::drawn_last(n, first, f, right - left, 1.0).is_some_and(|last| s.k > first && s.k <= last);
+                let changes = |c: &ChanKey| matches!(*c, Lane::Digital(i) if rows.iter().any(|r| r.key == *c) && doc.dig_on(i, s.k) != doc.dig_on(i, s.k - 1));
+                in_view && doc.v_shown[v] && [doc.main_cursor, doc.aux_cursor, doc.v3_cursor][v] == s.k && s.chans.iter().all(changes)
+            }
+            VizDrag::H(j) => {
+                let (hv, chan) = (&doc.hviz[j], s.chans.first());
+                let one_lane = |c: ChanKey| rows.iter().any(|r| r.has(c) && hv.chan.is_some_and(|k| r.has(k)));
+                let there = |c: ChanKey| self.with_curve(c, |(a, b), value, x_of| (a..=b).contains(&s.k) && value(s.k) == hv.value && (left..right).contains(&x_of(s.k)));
+                let line = self.fr.hviz_row(j).is_some_and(|y| y > top && y < plot_bottom);
+                hv.shown && line && chan.is_some_and(|&c| one_lane(c) && there(c) == Some(true))
+            }
+        }
+    }
+
     /// `f` with the curve of analog-kind channel `chan` as its lane draws it ([`OscView::row`]): the samples in view, the value
-    /// of one and its x. None of a pasted one, and where none is drawn.
+    /// of one and its x. None of a pasted one, of one that no lane has (any more), and where none is drawn.
     fn with_curve<R>(&self, chan: ChanKey, f: impl FnOnce((usize, usize), &dyn Fn(usize) -> f64, &dyn Fn(usize) -> f32) -> R) -> Option<R> {
-        let LaneFrame { doc, first, n, left, right, .. } = self.fr;
+        let LaneFrame { doc, first, n, left, right, ref rows, .. } = self.fr;
+        rows.iter().find(|r| r.has(chan))?;
         let last = g::drawn_last(n, first, self.fr.f, right - left, doc.lane_ratio(chan))?;
         let ppf = g::px_per_sample() * self.fr.f;
         let x_at = |k: f64| g::x_at(k, first, ppf, left);
@@ -182,7 +203,7 @@ impl LanePaint<'_> {
     }
 
     /// The ring about the place a visor stands on: on a peak, or at the top of a discrete channel's bar; and the value of a
-    /// horizontal one. `hrows`: the horizontal visors' rows.
+    /// horizontal one. `hrows`: the horizontal visors' rows. Only of an `s` that [`LaneView::holds`].
     pub(super) fn paint_ring(&self, s: &Snapped, hrows: [Option<f32>; 2]) {
         let (fr, viz) = (&self.lv.fr, self.ov.viz());
         let [red, blue, green] = crate::theme::VISOR;

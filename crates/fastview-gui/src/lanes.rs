@@ -717,7 +717,11 @@ impl App {
         paint.paint_ruler_band();
         let hrows = paint.paint_visors(&mut actions);
         if let Some(s) = self.drags.snapped.as_ref().filter(|s| s.doc == serial) {
-            paint.paint_ring(s, hrows);
+            if lv.holds(s) {
+                paint.paint_ring(s, hrows);
+            } else {
+                self.drags.snapped = None;
+            }
         }
         // A pointer move over the client right of the stats panel with no
         // drag under way re-picks the element under it; it is

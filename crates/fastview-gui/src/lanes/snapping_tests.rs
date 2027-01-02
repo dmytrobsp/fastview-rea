@@ -546,6 +546,223 @@ fn the_switch_is_the_programs_and_the_visor_the_records() {
     assert_eq!((h.doc().settings_print(), undo), (snapped, 0), "the same as one put there");
 }
 
+/// Where a ring may be on the document as it is now: on a shown vertical visor in the plot, at the top of a selected discrete row
+/// that changes there; on a shown horizontal one, where a curve of its lane has its value.
+fn true_places(h: &Harness) -> Vec<Pos2> {
+    let (lv, d) = (view(h), h.doc());
+    let fr = &lv.fr;
+    let last = g::drawn_last(fr.n, fr.first, fr.f, fr.right - fr.left, 1.0).unwrap();
+    let mut out = Vec::new();
+    for (k, shown) in [d.main_cursor, d.aux_cursor, d.v3_cursor].into_iter().zip(d.v_shown) {
+        for (r, &top) in fr.rows.iter().zip(&fr.tops) {
+            let ChanKey::Digital(i) = r.key else { continue };
+            if shown && k > fr.first && k <= last && d.selection.contains(&r.key) && d.dig_on(i, k) != d.dig_on(i, k - 1) {
+                out.push(Pos2::new(lv.x_of(k as f64) + 0.5, crate::lanecmd::digital_bar_span(top).0));
+            }
+        }
+    }
+    for hv in d.hviz.iter().filter(|hv| hv.shown) {
+        let Some((li, r)) = hv.chan.and_then(|c| fr.rows.iter().enumerate().find(|(_, r)| r.has(c))) else { continue };
+        let y = g::value_y(hv.value, fr.tops[li], r.h, fr.ranges[li].0, fr.ranges[li].1);
+        for &m in &r.members {
+            let v = |k| match m { ChanKey::Analog(i) => mode_disp(d, i, k), ChanKey::Computed(j) => d.computed[j].shown(k), _ => f64::NAN };
+            out.extend((fr.first..=last).filter(|&k| v(k) == hv.value).map(|k| Pos2::new(lv.x_of(k as f64) + 0.5, y + 0.5)));
+        }
+    }
+    out
+}
+
+/// A frame: no ring is drawn but where it is true.
+fn checked(h: &mut Harness, events: Vec<egui::Event>, what: &str) {
+    let places = true_places(h);
+    h.frame(events);
+    for r in rings(h) {
+        assert!(places.iter().any(|p| (*p - r.0).length() < 0.01), "{what}: a ring at {:?}, {:?}, {:?}", r.0, h.doc().hviz[0], h.app.drags.snapped);
+    }
+}
+
+/// Horizontal visor 1 taken and held on a peak of `key`.
+fn held_on(h: &mut Harness, key: ChanKey, k: usize) {
+    with_gv1(h, 20.0);
+    let (from, to) = (gv1_at(h), on_curve(h, key, k));
+    take(h, from, to, Modifiers::NONE);
+    assert_eq!((h.doc().hviz[0].chan, rings(h).len()), (Some(key), 1));
+}
+
+/// The channel whose peak a held visor stands on goes, comes or is another one under its number: by a redo, an undo, a deletion
+/// of the one before it, a hide. The ring is drawn only where it is true.
+#[test]
+fn the_channels_change_under_a_held_visor() {
+    let x = |j| ChanKey::Computed(j);
+    let start = || {
+        let mut h = lanes_from(0);
+        h.app.append_computed(&[("X".into(), "Ub*2".into())]).unwrap();
+        h.app.append_computed(&[("Y".into(), "Ua*3".into())]).unwrap();
+        h.app.dispatch(Command::BindVisors);
+        h.idle(2);
+        h
+    };
+    type Step = (&'static str, ChanKey, usize, fn(&mut App), fn(&mut App));
+    let steps: [Step; 7] = [
+        ("a redo that deletes the last", x(1), 105, |a| { a.delete_channels(0, &[ChanKey::Computed(1)], false); a.undo(); }, |a| a.dispatch(Command::Redo)),
+        ("a redo that deletes the one before", x(1), 105, |a| { a.delete_channels(0, &[ChanKey::Computed(0)], false); a.undo(); }, |a| a.dispatch(Command::Redo)),
+        ("its own deletion, another under its number", x(0), 109, |_| (), |a| a.delete_channels(0, &[ChanKey::Computed(0)], false)),
+        ("an undo that takes the last", x(1), 105, |_| (), |a| a.dispatch(Command::Undo)),
+        ("a redo that adds one", x(0), 109, |a| a.undo(), |a| a.dispatch(Command::Redo)),
+        ("a hide", x(0), 109, |_| (), |a| a.docs[0].computed[0].visible = false),
+        ("a hide of a channel of the record", UA, 105, |_| (), |a| a.docs[0].chans[0].visible = false),
+    ];
+    for (what, key, k, before, step) in steps {
+        let mut h = start();
+        before(&mut h.app);
+        h.idle(2);
+        held_on(&mut h, key, k);
+        step(&mut h.app);
+        for _ in 0..3 {
+            checked(&mut h, vec![], what);
+        }
+        let to = at(&h, UB, 60);
+        checked(&mut h, vec![egui::Event::PointerMoved(to)], what);
+        let_go(&mut h, to);
+        assert!(h.app.drags.snapped.is_none(), "{what}");
+    }
+    // A discrete one hidden under a vertical visor.
+    let mut h = start();
+    select(&mut h, &[D1]);
+    let p = at(&h, UA, 60);
+    h.frame(vec![egui::Event::PointerMoved(p), event::primary(p, true)]);
+    h.idle(1);
+    assert_eq!(rings(&h).len(), 1);
+    h.app.docs[0].digital_visible[0] = false;
+    checked(&mut h, vec![], "a discrete one hidden");
+    assert!(rings(&h).is_empty());
+}
+
+/// Another record comes to the front while a visor is held, and the first one again.
+#[test]
+fn another_record_comes_to_the_front_under_a_held_visor() {
+    let mut h = lanes_from(0);
+    h.app.append_computed(&[("X".into(), "Ub*2".into())]).unwrap();
+    h.app.dispatch(Command::BindVisors);
+    h.idle(2);
+    held_on(&mut h, ChanKey::Computed(0), 109);
+    h.app.add_doc(Doc::new(record(40), "other".into()));
+    h.app.dispatch(Command::ActivateDoc(1));
+    h.idle(3);
+    assert!(rings(&h).is_empty() && h.doc().hviz[0] == HVizir::default());
+    h.app.docs[0].computed.remove(0);
+    h.app.dispatch(Command::ActivateDoc(0));
+    h.idle(3);
+    let p = at(&h, UA, 30);
+    let_go(&mut h, p);
+    assert!(rings(&h).is_empty());
+}
+
+/// The button of a click still down, an arrow key moves the visor off, or the view is scrolled: the ring is not left behind.
+#[test]
+fn the_ring_goes_with_its_visor() {
+    let mut h = lanes_from(0);
+    select(&mut h, &[D1]);
+    let p = at(&h, UA, 60);
+    let press = |h: &mut Harness| {
+        h.frame(vec![egui::Event::PointerMoved(p), event::primary(p, true)]);
+        h.idle(1);
+        assert_eq!((h.doc().main_cursor, rings(h).len()), (60, 1));
+    };
+    press(&mut h);
+    h.frame(vec![event::key(egui::Key::ArrowRight)]);
+    checked(&mut h, vec![], "an arrow key");
+    assert_eq!((h.doc().main_cursor, rings(&h).len()), (61, 0));
+    let_go(&mut h, p);
+    press(&mut h);
+    for first in [59, 60, 61, 100] {
+        h.app.active_doc_mut().unwrap().first = first;
+        checked(&mut h, vec![], "a scroll");
+        assert_eq!(rings(&h).len(), usize::from(first == 59), "from {first}");
+        h.app.active_doc_mut().unwrap().first = 0;
+        h.app.drags.snapped = Some(Snapped { doc: h.doc().serial, visor: VizDrag::V(0), k: 60, chans: vec![D1] });
+    }
+    let_go(&mut h, p);
+    // A horizontal one put with Shift, then moved by a key.
+    h.app.dispatch(Command::BindVisors);
+    let p = on_curve(&h, UA, 65);
+    h.frame_mod(vec![egui::Event::PointerMoved(p), event::button_mod(p, PointerButton::Primary, true, Modifiers::SHIFT)], Modifiers::SHIFT);
+    h.idle(1);
+    assert_eq!(rings(&h).len(), 1);
+    h.frame(vec![event::key(egui::Key::ArrowDown)]);
+    checked(&mut h, vec![], "an arrow key down");
+    assert!(rings(&h).is_empty());
+}
+
+/// Any steps, one after another, while the button is held and let go: nothing fails, and no ring is drawn but where it is true.
+#[test]
+fn random_steps_under_a_held_visor() {
+    let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut below = |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x % n as u64) as usize
+    };
+    let mut seen = 0;
+    for round in 0..60 {
+        let mut h = lanes_from(0);
+        h.app.dispatch(Command::BindVisors);
+        with_gv1(&mut h, 20.0);
+        select(&mut h, &[D1, D2]);
+        let mut down = false;
+        let mut pos = gv1_at(&h);
+        for step in 0..40 {
+            let what = below(15);
+            let note = format!("round {round}, step {step}, {what}");
+            let mut events = Vec::new();
+            match what {
+                0..=3 => {
+                    pos = Pos2::new(h.app.geo.view_left + 10.0 + below(900) as f32, 10.0 + below(700) as f32);
+                    events.push(egui::Event::PointerMoved(pos));
+                }
+                4 if !down => {
+                    // On a visor, or a click beside one.
+                    if let Some(y) = view(&h).fr.hviz_row(0).filter(|_| below(3) > 0) {
+                        pos.y = y;
+                    }
+                    down = true;
+                    events.extend([egui::Event::PointerMoved(pos), event::primary(pos, true)]);
+                }
+                4 => {
+                    down = false;
+                    events.push(event::primary(pos, false));
+                }
+                5 => h.app.dispatch(Command::Undo),
+                6 | 7 => h.app.dispatch(Command::Redo),
+                8 => {
+                    let name = format!("N{step}");
+                    h.app.append_computed(&[(name, ["Ua*2", "Ub*3", "Ua+Ub"][below(3)].into())]).unwrap();
+                }
+                9 if !h.doc().computed.is_empty() => {
+                    let j = below(h.doc().computed.len());
+                    h.app.delete_channels(0, &[ChanKey::Computed(j)], false);
+                }
+                10 => {
+                    let d = h.app.active_doc_mut().unwrap();
+                    match below(3) {
+                        0 => d.chans[0].visible ^= true,
+                        1 => d.digital_visible[0] ^= true,
+                        _ => if let Some(c) = d.computed.first_mut() { c.visible ^= true },
+                    }
+                }
+                11 => events.push(event::key([egui::Key::ArrowDown, egui::Key::ArrowRight][below(2)])),
+                12 => h.app.active_doc_mut().unwrap().first = below(200),
+                13 => h.app.dispatch(Command::ToggleFlag(crate::chansel::ChanFlag::Invert)),
+                _ => h.held = if below(3) == 0 { ALT } else { Modifiers::NONE },
+            }
+            checked(&mut h, events, &note);
+            seen += rings(&h).len();
+        }
+    }
+    assert!(seen > 50, "rings came: {seen}");
+}
+
 /// The columns of pixels are found as by asking for the place of every sample, at any scale.
 #[test]
 fn a_column_ends_where_the_next_sample_is_on_another_pixel() {
