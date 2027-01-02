@@ -5,14 +5,15 @@
 //! place that draws a line: egui's own widgets have no such place. A line that the snapping leaves across its clip
 //! rectangle's edge is moved inside it, so that it is not cut in half. The pass runs at every scale but 1, the whole
 //! ones (2, 3) too, where the width stays and only the place is snapped. Where a point is a device pixel (Windows) it
-//! is not installed and nothing is touched.
+//! is not installed and nothing is touched. At a fractional scale the same holds for a line painted as a filled bar one
+//! point wide, and a line drawn with a pen of whole device pixels is moved off its clip's edge (#680).
 
 use crate::dpi::whole_px_at;
 use crate::oscgeom::px_snap;
 use eframe::egui::{self, pos2, LayerId, Rect, Shape};
 
 /// The chrome's line width, points: a horizontal or vertical segment or an outline of exactly this width is a hairline.
-/// (The lanes' and the diagrams' pens are whole device pixels already, not 1.0, but at whole scales.)
+/// (The lanes' and the diagrams' pens are whole device pixels already, not 1.0, but at whole scales: see [`snap`].)
 const HAIRLINE: f32 = 1.0;
 
 /// The layers painted on that are no `Area` (an area's layer the memory lists).
@@ -108,6 +109,39 @@ fn snap(shape: &mut Shape, clip: Rect, ppp: f32) {
             o.max.y += down(o.max.y, r.rect.max.y + half);
             r.rect = o;
             r.stroke.width = pen;
+        }
+        // A pen of whole device pixels (a diagram's grid, a lane's line: placed where it is drawn) is only moved off its
+        // clip's edge, where it would be cut in half or, at one pixel, lost (#680).
+        Shape::LineSegment { points: [a, b], stroke } if stroke.width == pen => {
+            if a.y == b.y {
+                let by = down(a.y - pen / 2.0, a.y);
+                (a.y, b.y) = (a.y + by, b.y + by);
+            } else if a.x == b.x {
+                let by = across(a.x - pen / 2.0, a.x);
+                (a.x, b.x) = (a.x + by, b.x + by);
+            }
+        }
+        // A line painted as a filled bar one point wide (under a mnemonic, a dot of the focus frame): its width a whole
+        // number of device pixels on whole ones. At a whole scale nothing of it changes.
+        Shape::Rect(r) if r.stroke.is_empty() && r.fill.a() > 0 && r.rounding == egui::Rounding::ZERO && (ppp - ppp.round()).abs() > 1e-3 => {
+            let thin = |v: f32| (v - HAIRLINE).abs() < 1e-3;
+            let (wide, high) = (thin(r.rect.width()), thin(r.rect.height()));
+            if !(wide || high) {
+                return;
+            }
+            let o = r.rect;
+            let band = |from: f32, to: f32, is_thin: bool, place: &dyn Fn(f32, f32) -> f32| {
+                if !is_thin {
+                    return (edge(from), edge(to));
+                }
+                let mid = (from + to) / 2.0;
+                let lo = px_snap(ppp, mid, pen) - pen / 2.0;
+                let lo = lo + place(lo, mid);
+                (lo, lo + pen)
+            };
+            let (left, right) = band(o.min.x, o.max.x, wide, &across);
+            let (top, bottom) = band(o.min.y, o.max.y, high, &down);
+            r.rect = Rect::from_min_max(pos2(left, top), pos2(right, bottom));
         }
         _ => {}
     }
@@ -360,6 +394,82 @@ mod tests {
             });
             let widths: Vec<f32> = out.shapes.iter().filter_map(|s| if let Shape::LineSegment { stroke, .. } = &s.shape { Some(stroke.width * ppp) } else { None }).collect();
             assert_eq!(widths, [1.0], "{name}");
+        }
+    }
+
+    /// #680: a filled bar one point wide (a line under a mnemonic, a dot of the focus frame) is a whole number of device
+    /// pixels on whole ones; a fill that is no line stays where it is, and so does everything at a whole scale.
+    #[test]
+    fn filled_bars_one_point_wide_are_on_whole_pixels_at_a_fractional_scale() {
+        let bar = Rect::from_min_max(pos2(10.3, 20.3), pos2(60.7, 21.3));
+        let upright = Rect::from_min_max(pos2(30.6, 30.3), pos2(31.6, 50.9));
+        let dot = Rect::from_min_size(pos2(40.6, 60.3), egui::vec2(1.0, 1.0));
+        let kept = [
+            // A row, a bar of a chart, a strip a little over a point, a rounded and a sheer one.
+            Shape::rect_filled(Rect::from_min_max(pos2(10.3, 70.3), pos2(60.7, 90.9)), 0.0, C),
+            Shape::rect_filled(Rect::from_min_max(pos2(70.3, 70.3), pos2(73.5, 90.9)), 0.0, C),
+            Shape::rect_filled(Rect::from_min_max(pos2(10.3, 100.3), pos2(60.7, 101.9)), 0.0, C),
+            Shape::rect_filled(Rect::from_min_max(pos2(10.3, 110.3), pos2(60.7, 111.3)), 3.0, C),
+            Shape::rect_filled(Rect::from_min_max(pos2(10.3, 120.3), pos2(60.7, 121.3)), 0.0, Color32::TRANSPARENT),
+        ];
+        let paint = |ui: &mut egui::Ui| {
+            [bar, upright, dot].iter().for_each(|&r| {
+                ui.painter().rect_filled(r, 0.0, C);
+            });
+            ui.painter().extend(kept.clone());
+        };
+        // The painted fills but the panel's ground.
+        let rects = |ppp, installed| frames(ppp, installed, paint).into_iter().filter_map(|s| if let Shape::Rect(r) = s { Some(r.rect).filter(|r| r.width() < 399.0) } else { None }).collect::<Vec<Rect>>();
+        for ppp in [1.25f32, 1.5, 1.75] {
+            let got = rects(ppp, true);
+            let pen = whole_px_at(HAIRLINE, ppp);
+            for (r, was) in got.iter().zip([bar, upright, dot]) {
+                assert!([r.min.x, r.min.y, r.max.x, r.max.y].into_iter().all(|v| on_grid(v, ppp)), "ppp {ppp}: {r:?}");
+                let thin = |was: f32, is: f32| if was == 1.0 { (is - pen).abs() < 1e-3 } else { (is - was).abs() * ppp <= 1.0 };
+                assert!(thin(was.width(), r.width()) && thin(was.height(), r.height()), "ppp {ppp}: {was:?} became {r:?}");
+                assert!((r.center() - was.center()).length() * ppp <= 1.5, "ppp {ppp}: {was:?} moved to {r:?}");
+            }
+            assert_eq!(got[3..], rects(ppp, false)[3..], "ppp {ppp}");
+        }
+        for ppp in [1.0f32, 2.0, 3.0] {
+            let text = |installed| frames(ppp, installed, paint).iter().map(|s| format!("{s:?}")).collect::<Vec<_>>();
+            assert_eq!(text(true), text(false), "ppp {ppp}");
+        }
+    }
+
+    /// #680: a diagram's grid or dashed line, a pen of whole device pixels, on the edge of its plot is moved inside it and
+    /// not cut in half; any other line of that pen stays exactly where it is.
+    #[test]
+    fn a_device_pen_on_the_clips_edge_is_wholly_visible() {
+        use crate::oscgeom::PixelLines;
+        for ppp in [1.25f32, 1.5, 1.75] {
+            for at in 0..8 {
+                let o = at as f32;
+                let clip = Rect::from_min_max(pos2(30.0 + o, 30.0 + o), pos2(70.0 + o, 70.0 + o));
+                let pen = whole_px_at(HAIRLINE, ppp);
+                let canvas = crate::raster::render(egui::vec2(100.0, 100.0), ppp, None, |ctx| {
+                    install(ctx);
+                    let p = ctx.layer_painter(LayerId::background()).with_clip_rect(clip);
+                    let stroke = Stroke::new(pen, Color32::BLACK);
+                    p.px_hline(clip.x_range(), clip.top(), stroke);
+                    p.px_vline(clip.right(), clip.y_range(), stroke);
+                });
+                let px = |v: f32| (v * ppp).round() as usize;
+                let dark = |x: usize, y: usize| canvas.px[y * canvas.w + x][0] < 128;
+                let mid = px(50.0 + o);
+                let top = (px(clip.top())..px(clip.bottom())).filter(|&y| dark(mid, y)).count();
+                let right = (px(clip.left())..px(clip.right())).filter(|&x| dark(x, mid)).count();
+                let want = px(pen);
+                assert_eq!((top, right), (want, want), "ppp {ppp}, clip {clip:?}: the top and right lines");
+            }
+            // Inside the clip, not on an edge: untouched, snapped or not.
+            let paint = |ui: &mut egui::Ui| {
+                let stroke = Stroke::new(whole_px_at(HAIRLINE, ppp), C);
+                ui.painter().hline(10.0..=100.3, 20.3, stroke);
+                ui.painter().vline(30.6, 10.0..=90.0, stroke);
+            };
+            let text = |installed| frames(ppp, installed, paint).iter().map(|s| format!("{s:?}")).collect::<Vec<_>>();
+            assert_eq!(text(true), text(false), "ppp {ppp}");
         }
     }
 
