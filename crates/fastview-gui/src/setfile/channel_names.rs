@@ -16,6 +16,12 @@ use fvb_core::recset::{CommentKindRec, CommentRec};
 /// or reads so in another code page.
 pub(crate) const MSG_NAME_IN_FILE: &str = "formula-msg-name-in-file";
 
+#[cfg(test)]
+thread_local! {
+    /// How many times [`Doc::names_in_file`] has run on this thread.
+    pub static NAMES_GATHERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Whether formulas take `a` and `b` for one name.
 pub(crate) fn same_name(a: &str, b: &str) -> bool {
     let low = |n: &str| n.trim_end_matches(' ').to_lowercase();
@@ -137,6 +143,8 @@ impl Doc {
     /// The names that channels of the record have in the file and are not shown by, those of the channels deleted from the
     /// document too: the file has them still.
     pub(crate) fn names_in_file(&self) -> Vec<String> {
+        #[cfg(test)]
+        NAMES_GATHERED.with(|n| n.set(n.get() + 1));
         let pasted = (0..self.computed.len()).filter(|&j| self.computed[j].formula == PENDING).map(ChanKey::Computed);
         let there = self.record_channels().chain(pasted).flat_map(|k| {
             let shown = self.key_name(k);
@@ -173,9 +181,15 @@ impl Doc {
         rows
     }
 
-    /// `name` for a new computed channel: as it is, unless a channel of the record has it in the file.
-    pub(crate) fn beside_file_names(&self, name: String) -> String {
-        if self.names_in_file().iter().any(|n| same_name(n, &name)) { self.free_beside(&name, &[], &[]) } else { name }
+    /// `name` for a new computed channel: as it is, unless it is one of `hidden` ([`Doc::names_in_file`]).
+    pub(crate) fn beside_file_names(&self, name: String, hidden: &[String]) -> String {
+        if hidden.iter().any(|n| same_name(n, &name)) { self.free_beside(&name, hidden, &[]) } else { name }
+    }
+
+    /// Computed channels are called otherwise than they were to be: `names`, the name asked for and the one given of each. The
+    /// status line says so after this frame ([`App::tell_new_names`]).
+    pub(crate) fn note_names<'a>(&mut self, names: impl IntoIterator<Item = (&'a str, &'a str)>) {
+        self.new_names.extend(names.into_iter().filter(|(a, b)| a != b).map(|(a, b)| (a.to_string(), b.to_string())));
     }
 
     /// Everything that has a name: the channels as shown and, by another one, in the file or in their definition; the
@@ -337,6 +351,11 @@ impl Doc {
     /// `also`: names that are not free either. Returns the names given up and the ones got.
     pub(crate) fn make_room(&mut self, coming: &[String], since: &dyn Fn(&Computed) -> bool, also: &[String]) -> Vec<(String, String)> {
         let has = |n: &str| coming.iter().any(|c| same_name(c, n));
+        let clash = self.computed.iter().any(|c| has(&c.name) || c.key.as_deref().is_some_and(has)) || self.loose_defs.iter().any(|l| has(&l.0));
+        if !clash {
+            return Vec::new();
+        }
+        let hidden = [self.names_in_file(), coming.to_vec()].concat();
         let mut out = Vec::new();
         for j in 0..self.computed.len() {
             let c = &self.computed[j];
@@ -344,13 +363,13 @@ impl Doc {
                 continue;
             }
             let (name, key) = (c.name.clone(), c.key.clone());
-            let new = has(&name).then(|| self.free_beside(&name, coming, also));
+            let new = has(&name).then(|| self.free_beside(&name, &hidden, also));
             let to = new.clone().unwrap_or_else(|| name.clone());
             let def = c.def_name().to_string();
             self.formulas_follow(ChanKey::Computed(j), &to);
             self.computed[j].name.clone_from(&to);
             if let Some(key) = key.filter(|k| has(k)) {
-                self.computed[j].key = Some(self.free_beside(&key, coming, also));
+                self.computed[j].key = Some(self.free_beside(&key, &hidden, also));
             }
             let now = self.computed[j].def_name().to_string();
             self.def_order.iter_mut().filter(|n| **n == def).for_each(|n| n.clone_from(&now));
@@ -364,7 +383,7 @@ impl Doc {
             if !has(&name) {
                 continue;
             }
-            let new = self.free_beside(&name, coming, also);
+            let new = self.free_beside(&name, &hidden, also);
             self.row_followed(i, &new);
             self.def_order.iter_mut().filter(|n| **n == name).for_each(|n| n.clone_from(&new));
             self.loose_defs[i].0.clone_from(&new);
@@ -390,8 +409,9 @@ impl Doc {
         self.group_names.values_mut().flatten().filter(|m| **m == old).for_each(|m| m.clone_from(&new));
     }
 
-    fn free_beside(&self, name: &str, coming: &[String], also: &[String]) -> String {
-        let taken = self.all_names().into_iter().map(|n| n.0).chain(self.names_in_file()).chain(coming.iter().chain(also).cloned());
+    /// The first free name after `name`: none there is, and none of `hidden` and `also`.
+    fn free_beside(&self, name: &str, hidden: &[String], also: &[String]) -> String {
+        let taken = self.all_names().into_iter().map(|n| n.0).chain(hidden.iter().chain(also).cloned());
         unique_name(name, &taken.collect::<Vec<_>>())
     }
 
@@ -478,6 +498,7 @@ impl Doc {
         rename_channels_in(t, &[], &names);
         let mut calc = t.section("CalculatedChannels").map(recset::read_calculated).unwrap_or_default();
         for (at, name, new, shared) in given {
+            self.new_names.push((name.clone(), new.clone()));
             calc[at].0.clone_from(&new);
             let Some(mut own) = t.section(&name).filter(|_| !super::RESERVED.contains(&name.as_str())).cloned() else { continue };
             if shared {

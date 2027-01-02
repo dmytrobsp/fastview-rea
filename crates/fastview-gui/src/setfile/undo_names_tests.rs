@@ -189,9 +189,9 @@ fn the_hide_buttons_know_what_they_hid_over_an_undo() {
     }
 }
 
-/// As with any other step of the lanes, a hiding undone or redone after a save is a change to be saved.
+/// «Приховати» and the hide buttons do not mark the document modified, nor do their undo and redo.
 #[test]
-fn a_hiding_undone_after_a_save_is_to_be_saved() {
+fn a_hiding_undone_is_no_change_to_be_saved() {
     let (mut app, _dir) = opened();
     select(&mut app, &["Ia"]);
     app.run_menu_cmd(0, MenuCmd::Hide);
@@ -200,7 +200,7 @@ fn a_hiding_undone_after_a_save_is_to_be_saved() {
         app.docs[0].set.modified = false;
         if back { app.undo() } else { app.redo() }
         app.track_settings();
-        assert!(app.docs[0].set.modified, "{back}");
+        assert!(!app.docs[0].set.modified, "{back}");
     }
 }
 
@@ -641,6 +641,128 @@ fn what_a_load_hides_is_not_selected() {
     select(&mut app, &["Ia", "Ub"]);
     app.redo();
     assert_eq!(selected(&app), ["Ub"]);
+}
+
+// ---- a new name is told
+
+/// What the status line says after the frame.
+fn told(app: &mut App) -> String {
+    app.track_settings();
+    std::mem::take(&mut app.status)
+}
+
+fn renamed(pairs: &str) -> String {
+    tr_args("status-renamed", &[("names", pairs.into())])
+}
+
+/// Whatever gives a computed channel another name than the one asked for says so: the formula editor, a list loaded into it, a
+/// waiting row, the quick analysis and its page, a settings file at the open and at a load.
+#[test]
+fn a_new_name_is_told() {
+    let (mut app, _dir) = opened();
+    app.formula_page_open();
+    app.fp_add_row("ub".into(), "Ua*7".into());
+    app.fp_apply();
+    assert_eq!((app.docs[0].computed[0].name.clone(), told(&mut app)), ("ub_2".to_string(), renamed("«ub» → «ub_2»")));
+    assert_eq!(told(&mut app), "", "once");
+    delete(&mut app, &["Ub"], true);
+    make(&mut app, "Ub", "Ua*3");
+    assert_eq!(told(&mut app), renamed("«Ub» → «Ub_3»"));
+    make(&mut app, "Free", "Ua*3");
+    assert_eq!(told(&mut app), "", "the name asked for");
+    app.docs[0].loose_defs = vec![("Ub".into(), "Ua*4".into())];
+    app.run_definition_batch();
+    assert_eq!(told(&mut app), renamed("«Ub» → «Ub_4»"));
+    app.formula_page_open();
+    app.fp_load_rows(vec![("Ub".into(), "Ua*3".into())]);
+    assert_eq!(told(&mut app), renamed("«Ub» → «Ub_2»"));
+
+    // The page of the symmetrical components, twice.
+    let (mut app, _dir) = opened();
+    app.dispatch(Command::QuickAnalysis);
+    app.analysis_tab = crate::app::AnalysisTab::Symmetric;
+    app.quick_show_page();
+    app.quick_calc();
+    assert!(!app.docs[0].computed.is_empty() && app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+    let first = app.docs[0].computed[0].name.clone();
+    assert_eq!(told(&mut app), "");
+    app.dispatch(Command::QuickAnalysis);
+    app.analysis_tab = crate::app::AnalysisTab::Symmetric;
+    app.quick_show_page();
+    app.quick_calc();
+    assert!(told(&mut app).contains(&format!("«{first}» → «{first}_2»")));
+
+    for load in [false, true] {
+        let (mut app, dir) = opened();
+        older_pair(dir.path(), "Bus");
+        if load {
+            app.load_settings_from(0, &dir.path().join("own.set"));
+        } else {
+            app = App::new();
+            app.persist = false;
+            app.load_comtrade_path(&dir.path().join("own.cfg"));
+            while app.docs.is_empty() {
+                app.poll_loading();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        assert_eq!(told(&mut app), renamed("«Ub» → «Ub_2»"), "load {load}");
+    }
+}
+
+/// The next undo or redo takes the message about a name away, and no other message.
+#[test]
+fn the_message_about_a_name_goes_with_the_next_step() {
+    let (mut app, _dir) = opened();
+    rename(&mut app, "Ia", "Current", false);
+    rename(&mut app, "Ub", "Bus", false);
+    rename(&mut app, "Bus", "Rail", false);
+    make(&mut app, "Bus", "Ua*7");
+    app.undo();
+    assert_eq!(app.status, renamed("«Bus» → «Bus_2»"));
+    app.undo();
+    assert_eq!(app.status, "");
+    app.status = "another".into();
+    app.undo();
+    app.redo();
+    assert_eq!(app.status, "another");
+}
+
+/// However many channels come back or are made at once, the names in the file are gathered a few times and no more.
+#[test]
+fn the_names_in_the_file_are_gathered_once() {
+    let gathered = |app: &mut App, n: usize, go: &dyn Fn(&mut App, usize)| {
+        super::channel_names::NAMES_GATHERED.with(|c| c.set(0));
+        go(app, n);
+        super::channel_names::NAMES_GATHERED.with(|c| c.get())
+    };
+    let undone = |n: usize| {
+        let (mut app, _dir) = opened();
+        for i in 0..n {
+            make(&mut app, &format!("X{i}"), "Ua*2");
+        }
+        app.docs[0].undo.clear();
+        let all: Vec<String> = (0..n).map(|i| format!("X{i}")).collect();
+        delete(&mut app, &all.iter().map(String::as_str).collect::<Vec<_>>(), true);
+        gathered(&mut app, n, &|app, _| app.undo())
+    };
+    let made = |n: usize| {
+        let (mut app, _dir) = opened();
+        let batch: Vec<(String, String)> = (0..n).map(|i| (format!("X{i}"), "Ua*2".into())).collect();
+        gathered(&mut app, n, &|app, _| drop(app.append_computed(&batch)))
+    };
+    let edited = |n: usize| {
+        let (mut app, _dir) = opened();
+        app.formula_page_open();
+        app.formula_page.rows = (0..n).map(|i| (format!("X{i}"), "Ua*2".into())).collect();
+        gathered(&mut app, n, &|app, _| app.fp_apply())
+    };
+    let waiting = |n: usize| {
+        let (mut app, _dir) = opened();
+        app.docs[0].loose_defs = (0..n).map(|i| (format!("X{i}"), "Ua*2".into())).collect();
+        gathered(&mut app, n, &|app, _| app.run_definition_batch())
+    };
+    assert_eq!([undone(12), made(12), edited(12), waiting(12)], [undone(2), made(2), edited(2), waiting(2)]);
 }
 
 // ---- the names in the file (#674, #675)

@@ -852,8 +852,6 @@ impl Doc {
     fn put_hidden(&mut self, s: &LaneViewState) {
         if s.chans.iter().chain(&s.digs).flatten().chain(s.computed.iter().map(|c| &c.1)).any(|v| v.visible.is_some()) {
             self.deselect_hidden();
-            // (The change watch leaves it out.)
-            self.set.modified = true;
         }
         if let Some((memo, seqs)) = &s.hid {
             self.hide_memo = memo.moved(&|k| match k {

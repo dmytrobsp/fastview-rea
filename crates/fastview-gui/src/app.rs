@@ -1074,6 +1074,8 @@ pub struct Doc {
     /// name no longer resolves is dissolved after a formula evaluation.
     /// Membership itself is the channels' `group`.
     pub group_names: std::collections::BTreeMap<u32, Vec<Vec<u8>>>,
+    /// Computed channels that got another name than the one asked for, to be told ([`Doc::note_names`]).
+    pub new_names: Vec<(String, String)>,
     /// Comment placement tool: 0 off, 1 time mark,
     /// 2 level line, 3 area (one-shot).
     pub comment_mode: u8,
@@ -1297,6 +1299,7 @@ impl Doc {
             dc_mean,
             digital_visible,
             hide_memo: Default::default(),
+            new_names: Vec::new(),
             dig_flags: Vec::new(),
             codepage: Encoding::Cp1251,
             cp_raw: None,
@@ -1586,6 +1589,7 @@ impl Doc {
         }
         let (len0, loose0) = (self.computed.len(), self.loose_defs.clone());
         let mut created: Vec<String> = Vec::new();
+        let hidden = if create_loose && !self.loose_defs.is_empty() { self.names_in_file() } else { Vec::new() };
         let mut walk = || -> Result<(), fvb_core::expr::FormulaError> {
             for (si, def) in seq.iter().enumerate() {
                 let tail: Vec<String> = names[si + 1..].iter().cloned().chain(new_names.iter().cloned()).collect();
@@ -1605,7 +1609,7 @@ impl Doc {
                         let (name, formula) = self.loose_defs[*i].clone();
                         let mut out = self.eval_formulas_before(&done, &[(name, formula)], &tail, show_primary)?;
                         let Some(mut c) = out.pop() else { continue };
-                        c.name = self.beside_file_names(c.name);
+                        c.name = self.beside_file_names(c.name, &hidden);
                         let place = self.kind0_order().len();
                         let color = channel_color(&c.name, "", place);
                         let mut cc = Computed::new(c.name.clone(), c.formula, Vec::new(), color);
@@ -1633,16 +1637,24 @@ impl Doc {
                 // No roll-back: the channels made stay, registered as a new channel is
                 // (frequency candidates, colours); their rows are no longer definitions without a channel.
                 self.loose_defs.retain(|(n, _)| !created.contains(n));
+                self.rows_named(&created, len0);
                 self.channels_changed();
             }
             return Err(e);
         }
         if !created.is_empty() {
             self.loose_defs.retain(|(n, _)| !created.contains(n));
+            self.rows_named(&created, len0);
             self.channels_changed();
         }
         self.prune_groups();
         Ok(())
+    }
+
+    /// The rows `rows` of the formula editor are the computed channels from `at` on now.
+    fn rows_named(&mut self, rows: &[String], at: usize) {
+        let names: Vec<String> = self.computed[at..].iter().map(|c| c.name.clone()).collect();
+        self.note_names(rows.iter().zip(&names).map(|(a, b)| (a.as_str(), b.as_str())));
     }
 
     /// A formula channel showing an AliasName is also there to the later definitions under its definition's name, so
@@ -2191,7 +2203,7 @@ impl DocSnapshot {
             v_shown: _, visor_last: _, v1_placed: _, comment_mode: _, hscroll_pos: _, vscroll: _, vbar_pos: _, diff_band: _,
             hide_memo: _, print_ticks: _,
             // Flags and messages of a recompute or an open under way, and a box that shows once per record.
-            batch_makes_rows: _, batch_error: _, open_alerts: _, bad_name_noted: _,
+            batch_makes_rows: _, batch_error: _, new_names: _, open_alerts: _, bad_name_noted: _,
             // The history itself.
             undo: _, redo: _,
             #[cfg(test)]
@@ -2603,6 +2615,7 @@ impl Doc {
         // whole list: the older formula channels take the current values
         // and correction too; an old one failing aborts the batch
         // — its box, nothing added.
+        let asked = batch;
         let batch = &d.beside_the_file(batch.to_vec())[..];
         let new_names = d.batch_names(batch);
         let before = (d.computed.len(), d.loose_defs.clone());
@@ -2613,7 +2626,9 @@ impl Doc {
         match d.eval_formulas(&existing, batch, show_primary) {
             Ok(mut added) => {
                 let n0 = d.computed.len();
-                added.iter_mut().for_each(|c| c.name = d.beside_file_names(std::mem::take(&mut c.name)));
+                let hidden = d.names_in_file();
+                added.iter_mut().for_each(|c| c.name = d.beside_file_names(std::mem::take(&mut c.name), &hidden));
+                d.note_names(asked.iter().zip(&added).map(|(a, c)| (a.0.as_str(), c.name.as_str())));
                 let names = added.iter().map(|c| c.name.clone()).collect();
                 for (k, c) in added.into_iter().enumerate() {
                     let color = channel_color(&c.name, "", d.osc.analog.len() + n0 + k);
@@ -4001,6 +4016,9 @@ impl App {
         }
         let d = &mut self.docs[ai];
         let Some(step) = (if back { d.undo.pop() } else { d.redo.pop() }) else { return };
+        if self.status == std::mem::take(&mut self.setfile.told) {
+            self.status.clear();
+        }
         // (A settings step has the pages as they were with its names.)
         let picks = if matches!(step, UndoStep::Record(_) | UndoStep::Delete(_)) { d.page_picks(None) } else { Vec::new() };
         let other = match step {
@@ -4034,7 +4052,10 @@ impl App {
                                 }
                                 self.tell_renamed(&room.into_iter().chain(n.otherwise(back, &name.1)).collect::<Vec<_>>());
                             }
-                            crate::setfile::Given::Unsayable => self.status = tr("status-name-kept"),
+                            crate::setfile::Given::Unsayable => {
+                                self.status = tr("status-name-kept");
+                                self.setfile.told.clone_from(&self.status);
+                            }
                             crate::setfile::Given::Nothing => {}
                         }
                     }
@@ -4064,6 +4085,15 @@ impl App {
         if !names.is_empty() {
             let names = names.iter().map(|(old, new)| format!("«{old}» → «{new}»")).collect::<Vec<_>>().join(", ");
             self.status = tr_args("status-renamed", &[("names", names.into())]);
+            self.setfile.told.clone_from(&self.status);
+        }
+    }
+
+    /// So it says of the computed channels of document `ai` made since the last frame, or at its open ([`Doc::note_names`]).
+    pub(crate) fn tell_new_names(&mut self, ai: usize) {
+        if !self.docs[ai].new_names.is_empty() {
+            let names = std::mem::take(&mut self.docs[ai].new_names);
+            self.tell_renamed(&names);
         }
     }
 

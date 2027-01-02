@@ -174,7 +174,14 @@ impl App {
             d.set.modified = true;
             d.channels_changed();
         }
-        let rows = self.active_doc().map(|d| d.beside_the_file(rows.clone())).unwrap_or(rows);
+        let rows = match self.active_doc_mut() {
+            Some(d) => {
+                let new = d.beside_the_file(rows.clone());
+                d.note_names(rows.iter().zip(&new).map(|(a, b)| (a.0.as_str(), b.0.as_str())));
+                new
+            }
+            None => rows,
+        };
         let p = &mut self.formula_page;
         p.rows = rows;
         p.selected = None;
@@ -193,6 +200,8 @@ impl App {
         let Some(d) = self.active_doc_mut() else { return };
         d.sync_flagged_names();
         let before = d.computed.clone();
+        let hidden = d.names_in_file();
+        let mut named: Vec<(String, String)> = Vec::new();
         for (ri, (name, formula)) in rows.iter().enumerate() {
             let found = d.computed.iter().position(|c| c.def_name() == *name).or_else(|| {
                 let l = name.to_lowercase();
@@ -217,7 +226,8 @@ impl App {
                 Ok(mut added) => {
                     let mut c = added.remove(0);
                     if found.is_none() {
-                        c.name = d.beside_file_names(c.name);
+                        c.name = d.beside_file_names(c.name, &hidden);
+                        named.push((name.clone(), c.name.clone()));
                     }
                     match found {
                         Some(i) => {
@@ -247,6 +257,7 @@ impl App {
                 }
             }
         }
+        d.note_names(named.iter().map(|(a, b)| (a.as_str(), b.as_str())));
         // The rows are channels now.
         d.loose_defs.clear();
         // The batch done, groups whose member is gone dissolve.

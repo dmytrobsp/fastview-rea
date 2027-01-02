@@ -99,6 +99,8 @@ pub struct SetUi {
     /// The document (its `serial`) and its change counter ([`crate::app::Tracked`]) as the watch last saw them: while
     /// both are unchanged nothing was written to the document, so the watch has nothing to compare (#323).
     pub watched: Option<(u64, u64)>,
+    /// The status line's last message about a name: the next undo or redo takes it away.
+    pub told: String,
     /// How many times the watch cloned and printed the settings (the test's counter).
     pub prints: u64,
 }
@@ -1422,6 +1424,7 @@ impl Doc {
             // failing» shows both good channels, the box once, and all three rows in the list). A row whose name
             // the record already uses enters the list under the name the batch gives it («<name>_2»).
             let names = d.batch_names(&calc);
+            d.note_names(calc.iter().zip(&names).map(|(c, n)| (c.0.as_str(), n.as_str())));
             for (n, (_, f)) in names.into_iter().zip(&calc) {
                 d.loose_defs.push((n, f.clone()));
             }
@@ -2082,6 +2085,7 @@ impl App {
             self.setfile.sync = None;
             return;
         };
+        self.tell_new_names(ai);
         match self.setfile.sync.clone() {
             Some((di, old)) if di == ai => {
                 if let Some(now) = self.store_view_options(ai, &old) {

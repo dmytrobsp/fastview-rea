@@ -584,6 +584,12 @@ impl App {
             let taken: Vec<String> = self.active_doc().map(|d| fvb_core::quick::taken_names(&d.osc, d.computed.iter().map(|c| c.name.as_str()).chain(d.loose_defs.iter().map(|l| l.0.as_str()))).into_iter().chain(d.names_in_file()).collect()).unwrap_or_default();
             let g = self.quick[i].generate(self.analysis_tab, &taken);
             self.apply_quick(&g);
+            // (The names were made free before the channels were: as they would be in an empty record they are the ones asked for.)
+            let asked = self.quick[i].generate(self.analysis_tab, &[]);
+            if let Some(d) = self.active_doc_mut() {
+                let made: Vec<_> = asked.channels.iter().zip(&g.channels).filter(|(_, n)| d.computed.iter().any(|c| c.name == n.0)).map(|(a, n)| (a.0.as_str(), n.0.as_str())).collect();
+                d.note_names(made);
+            }
         } else if self.analysis_tab == AnalysisTab::TimeAxis {
             self.add_axis_of_page();
         } else {
