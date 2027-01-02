@@ -104,7 +104,7 @@ fn formula_channels_are_channels_of_the_new_record() {
         {
             let d = &mut app.docs[0];
             let c = &mut d.computed[0];
-            (c.invert, c.remove_dc, c.on_vector, c.on_freq, c.mode, c.height) = (true, true, true, true, ValueMode::FirstHarmonic, Some(1.5));
+            (c.invert, c.remove_dc, c.on_vector, c.on_freq, c.mode, c.height) = (true, true, true, true, ValueMode::H1, Some(1.5));
             (c.color, c.custom_color, c.name_style.bold) = (red, true, true);
             c.window = Some(Window { lo: -2.0, hi: 3.0, kind: 0 });
             d.computed[2].visible = false;
@@ -131,7 +131,7 @@ fn formula_channels_are_channels_of_the_new_record() {
         let (kv, sum, twice) = (d.computed[0].raw.clone(), d.computed[1].raw.clone(), d.computed[2].raw.clone());
         let (shown, stored) = (d.shown_window(ChanKey::Computed(0)).unwrap(), d.osc.clone());
         let phasor = d.computed[0].phasors.as_ref().unwrap()[200];
-        let display: Vec<f64> = d.computed[0].shown_series().to_vec();
+        let display: Vec<f64> = d.series_of(ChanKey::Computed(0));
         assert!(!d.undo.is_empty());
 
         let to = dir.path().join(format!("rec_new.{ext}"));
@@ -161,7 +161,7 @@ fn formula_channels_are_channels_of_the_new_record() {
             assert!(u.invert && u.remove_dc && !u.visible && i.mode == ValueMode::Rms && d.dig(1).invert, "{tag}");
             let v = &d.chans[3];
             assert!(v.invert && v.remove_dc && v.on_vector && v.on_freq && v.name_style.bold && !d.chans[5].visible, "{tag}");
-            assert_eq!((v.mode, v.height, v.color, v.custom_color), (ValueMode::FirstHarmonic, Some(1.5), red, true), "{tag}");
+            assert_eq!((v.mode, v.height, v.color, v.custom_color), (ValueMode::H1, Some(1.5), red, true), "{tag}");
             let w = d.shown_window(ChanKey::Analog(3)).unwrap();
             assert!((w.0 - shown.0 * 1000.0).abs() < 1e-6 && (w.1 - shown.1 * 1000.0).abs() < 1e-6, "{tag}: {w:?} for {shown:?}");
             let now = &d.analysis.phasors[3][200];

@@ -71,7 +71,7 @@ fn a_value_goes_by_the_correction_as_the_header_does() {
         app.recompute_doc(0);
         let mut thirds = Vec::new();
         for k in [Analog(0), Analog(1), Computed(0)] {
-            for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::FirstHarmonic] {
+            for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::H1] {
                 if let Analog(i) = k { app.docs[0].chans[i].mode = mode } else { app.docs[0].computed[0].mode = mode }
                 app.recompute_doc(0);
                 let (.., rms, a1, val) = crate::lanes::lane_stats(&app.docs[0], &k, 233);
@@ -174,7 +174,7 @@ fn a_mark_is_seen_in_the_mode_it_was_set_in() {
         ("a text with an arrow", bare(MarkKind::Text { at, frame: false, arrow: Some(40) }), true),
     ];
     for (what, m, by_mode) in cases {
-        for (mode, seen) in [(ValueMode::Instant, true), (ValueMode::Rms, !by_mode), (ValueMode::FirstHarmonic, !by_mode), (ValueMode::Instant, true)] {
+        for (mode, seen) in [(ValueMode::Instant, true), (ValueMode::Rms, !by_mode), (ValueMode::H1, !by_mode), (ValueMode::Instant, true)] {
             app.docs[0].chans[0].mode = mode;
             // (A discrete channel has a mode too, which changes nothing.)
             app.docs[0].dig_mut(0).mode = mode;
@@ -206,7 +206,7 @@ fn a_level_follows_its_curve() {
     };
     let bottom = |app: &App, k: ChanKey| (40..400).map(|i| header(app, k, i)).fold(f64::INFINITY, f64::min);
     for k in [Analog(0), Analog(1), Computed(0)] {
-        for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::FirstHarmonic] {
+        for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::H1] {
             let set = |app: &mut App, f: &dyn Fn(&mut App)| {
                 f(app);
                 app.recompute_doc(0);

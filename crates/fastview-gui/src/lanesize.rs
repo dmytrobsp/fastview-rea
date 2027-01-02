@@ -919,15 +919,6 @@ impl Doc {
         }
     }
 
-    pub(crate) fn mode_of(&self, k: ChanKey) -> ValueMode {
-        match k {
-            ChanKey::Analog(i) => self.chans[i].mode,
-            ChanKey::Computed(j) => self.computed[j].mode,
-            ChanKey::Digital(i) => self.dig(i).mode,
-            ChanKey::Axis(_) => ValueMode::default(),
-        }
-    }
-
     fn set_mode_of(&mut self, k: ChanKey, m: ValueMode) {
         match k {
             ChanKey::Analog(i) => self.chans[i].mode = m,

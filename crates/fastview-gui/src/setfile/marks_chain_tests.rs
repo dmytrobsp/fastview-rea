@@ -347,7 +347,7 @@ fn chain(seed: u64, steps: usize, done: &mut BTreeMap<String, usize>) -> Result<
                 let f = [ChanFlag::Invert, ChanFlag::RemoveDc][r.to(2)];
                 app.docs[0].selection = [k].into();
                 app.dispatch(Command::ToggleFlag(f));
-                app.dispatch(Command::SetValueMode([ValueMode::Rms, ValueMode::Instant, ValueMode::FirstHarmonic][r.to(3)]));
+                app.dispatch(Command::SetValueMode([ValueMode::Rms, ValueMode::Instant, ValueMode::H1][r.to(3)]));
                 format!("flag and mode {name}")
             }
             14 => { app.docs[0].selection = [k].into(); app.run_menu_cmd(0, MenuCmd::Hide); format!("hide {name}") }

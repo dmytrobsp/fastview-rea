@@ -453,7 +453,8 @@ fn cells(l: &Locus, readout: u8) -> Vec<String> {
     }
     let z = re.hypot(im);
     if readout == 2 {
-        return vec![one(z, &l.unit, DIGITS), super::vector::angle_text(im.atan2(re), false)];
+        // (What reads 0 has no angle, #703.)
+        return vec![one(z, &l.unit, DIGITS), if z == 0.0 { NONE.into() } else { super::vector::angle_text(im.atan2(re), false) }];
     }
     let (x, u) = fvb_core::views::si_shown(z, &l.unit, &tr, |x| digits(x, DIGITS));
     let k = if z == 0.0 { 1.0 } else { x / z };
@@ -485,7 +486,7 @@ fn values_table(loci: &[Locus], scales: [bool; 2], diff: bool, readout: u8) -> T
         _ => vec![col(of("Z", "S"), widest("999.999")), col("φ".into(), "-180.00°".into())],
     };
     let rows = loci.iter().map(|l| Row { sample: Sample::Line(l.color), name: l.label.clone(), cells: cells(l, readout) }).collect();
-    Table { key: "v", title: tr("dw-values"), of: None, scale: String::new(), cols, rows, numbered: false }
+    Table { key: "v", title: tr("dw-values"), of: None, scale: Default::default(), cols, rows, numbered: false }
 }
 
 impl App {

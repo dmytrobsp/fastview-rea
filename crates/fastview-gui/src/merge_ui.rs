@@ -9,6 +9,7 @@ use eframe::egui;
 use fvb_core::clipdata::{merged_header, ClipChannel, ClipRecord, HeaderSide};
 use fvb_core::comtrade::Angle;
 use fvb_core::gaps::Gaps;
+use fvb_core::harmonic::Harm;
 use fvb_core::merge::{self, Pasted, SyncChan, SyncMsg};
 use fvb_core::recset::flag;
 use num_complex::Complex64;
@@ -35,6 +36,8 @@ pub struct ClipChan {
     pub name_style: crate::app::NameStyle,
     /// How the copied channel showed its values ([`ClipChannel::show_flags`]): the pasted lane shows its own so (#570).
     pub show_flags: u32,
+    /// Which harmonic, when it showed one.
+    pub harmonic: Harm,
 }
 
 impl ClipChan {
@@ -152,6 +155,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     name_color: v.name_color.map(colorref),
                     name_format: v.name_style.bits(),
                     show_flags: view_flags(v.invert, v.remove_dc, v.adc_counts, v.mode),
+                    harmonic: v.mode.harm().unwrap_or(Harm::FIRST),
                     skew: d.osc.counted_skew_us(i),
                     data: a.samples.to_vec(),
                     missing: Gaps::marked(&a.missing),
@@ -256,7 +260,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     }),
                 })
             };
-            ClipChan { pasted: Pasted { channel, times, rate: rec.rate, file_rate: rec.file_rate }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0, name_color: c.name_color.map(from_colorref), name_style: crate::app::NameStyle::from_bits(c.name_format), show_flags: c.show_flags }
+            ClipChan { pasted: Pasted { channel, times, rate: rec.rate, file_rate: rec.file_rate }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0, name_color: c.name_color.map(from_colorref), name_style: crate::app::NameStyle::from_bits(c.name_format), show_flags: c.show_flags, harmonic: c.harmonic }
         })
         .collect()
 }
@@ -985,6 +989,9 @@ impl App {
             lane.custom_color = c.color != egui::Color32::TRANSPARENT;
             (lane.name_color, lane.name_style) = (c.name_color, c.name_style);
             (lane.invert, lane.remove_dc, lane.mode) = (c.show_flags & flag::INVERT != 0, c.show_flags & flag::REMOVE_DC != 0, crate::setfile::mode_of(c.show_flags));
+            if lane.mode == ValueMode::H1 {
+                lane.mode = ValueMode::Harmonic(c.harmonic);
+            }
             if let Ok(a) = &c.pasted.channel {
                 lane.unit = a.unit.clone();
                 lane.adc_counts = c.show_flags & flag::ADC != 0;
@@ -1915,7 +1922,7 @@ mod tests {
         app.paste_channels_for_merge();
         let d = app.active_doc().unwrap();
         let j = d.computed.iter().position(|c| c.formula == PENDING).unwrap();
-        let own: Vec<f64> = d.computed[j].pending_own.clone();
+        let own: Vec<f64> = d.computed[j].pending_own.to_vec();
         assert!(!own.is_empty(), "built at the paste");
         app.active_doc_mut().unwrap().selection = std::collections::BTreeSet::from([ChanKey::Computed(j)]);
         assert!(app.active_doc().unwrap().flag_state(ChanFlag::Invert).enabled, "a pending lane counts");

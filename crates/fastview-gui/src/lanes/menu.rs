@@ -472,7 +472,7 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     for (label, m, g) in [
         (tr("cmenu-instant"), ValueMode::Instant, Mini::Instant),
         (tr("cmenu-rms"), ValueMode::Rms, Mini::RmsMode),
-        (tr("cmenu-h1"), ValueMode::FirstHarmonic, Mini::Harm1),
+        (tr("cmenu-h1"), ValueMode::H1, Mini::Harm1),
     ] {
         if menu_check_icon(ui, &label, curve_state(doc.mode_state(m)), &mini_icon(g)) {
             pick(MenuCmd::Mode(m));

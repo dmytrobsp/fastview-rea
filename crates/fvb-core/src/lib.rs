@@ -18,6 +18,7 @@ pub mod expr;
 pub mod freqcorr;
 pub mod gaps;
 pub mod geom;
+pub mod harmonic;
 pub mod merge;
 pub mod model;
 pub mod parse;

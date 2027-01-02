@@ -36,12 +36,12 @@ fn mode_text(m: ValueMode) -> &'static str {
     match m {
         ValueMode::Instant => "Instant",
         ValueMode::Rms => "Rms",
-        ValueMode::FirstHarmonic => "Harmonic 1",
+        ValueMode::Harmonic(_) => "Harmonic 1",
     }
 }
 
 fn mode_of(t: &str) -> Option<ValueMode> {
-    [ValueMode::Instant, ValueMode::Rms, ValueMode::FirstHarmonic].into_iter().find(|m| mode_text(*m) == t)
+    [ValueMode::Instant, ValueMode::Rms, ValueMode::H1].into_iter().find(|m| mode_text(*m) == t)
 }
 
 fn field_text(f: Field) -> String {

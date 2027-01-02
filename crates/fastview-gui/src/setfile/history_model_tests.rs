@@ -19,6 +19,7 @@ use crate::lanes::{AxisCmd, MenuCmd};
 use crate::timeaxis::AxisZero;
 use eframe::egui::Color32;
 use fvb_core::comtrade::{decode_bytes, encode_text, Encoding};
+use fvb_core::harmonic::{Harm, Norm};
 use std::collections::{BTreeMap, BTreeSet};
 use ChanKey::{Analog, Computed, Digital};
 
@@ -213,8 +214,9 @@ impl Rnd {
 fn sane(app: &mut App, di: usize) -> Result<(), String> {
     let d = &app.docs[di];
     let n = d.osc.sample_count();
-    for c in &d.computed {
-        if c.formula != crate::merge_ui::PENDING && (c.samples.len() != n || c.shown_series().len() != n) { return Err(format!("{} has {} of {n}, shown {}, {:?}", c.name, c.samples.len(), c.shown_series().len(), c.mode)); }
+    for (j, c) in d.computed.iter().enumerate() {
+        let shown = d.series_of(ChanKey::Computed(j)).len();
+        if c.formula != crate::merge_ui::PENDING && (c.samples.len() != n || shown != n) { return Err(format!("{} has {} of {n}, shown {shown}, {:?}", c.name, c.samples.len(), c.mode)); }
     }
     let mut names: Vec<String> = d.osc.analog.iter().map(|a| a.id.clone()).chain(d.osc.digital.iter().map(|a| a.id.clone())).chain(d.computed.iter().map(|c| c.name.clone())).collect();
     let len = names.len();
@@ -416,7 +418,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
             }
             24 if o.nonsteps => { let Analog(i) = k else { continue }; nonstep = true; let p = 1.0 + r.n(9) as f64; let d = &mut app.docs[di]; d.osc.analog[i].primary = p; d.osc.analog[i].secondary = 2.0; d.batch_makes_rows = true; app.recompute_doc(di); format!("ratio {n} {p}") }
             25 if o.nonsteps => { nonstep = true; let f = [crate::chansel::ChanFlag::Invert, crate::chansel::ChanFlag::RemoveDc][r.n(2)]; app.docs[di].selection = [k].into(); app.dispatch(Command::ToggleFlag(f)); format!("{f:?} {n}") }
-            26 if o.nonsteps => { nonstep = true; app.docs[di].selection = [k].into(); app.dispatch(Command::SetValueMode([ValueMode::Rms, ValueMode::Instant][r.n(2)])); format!("mode {n}") }
+            26 if o.nonsteps => { nonstep = true; app.docs[di].selection = [k].into(); app.dispatch(Command::SetValueMode([ValueMode::Rms, ValueMode::Instant, ValueMode::H1, ValueMode::Harmonic(Harm { n: 2, periods: 1, norm: Norm::OfRms })][r.n(4)])); format!("mode {n}") }
             27 | 39 => {
                 let sel: BTreeSet<ChanKey> = (0..1 + r.n(3)).map(|_| chans[r.n(chans.len())]).filter(|&k| d.lane_visible(k)).collect();
                 let txt = format!("hide {:?}", sel.iter().map(|&k| name(d, k)).collect::<Vec<_>>());

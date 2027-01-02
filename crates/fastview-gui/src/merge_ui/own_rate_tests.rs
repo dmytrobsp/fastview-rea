@@ -80,10 +80,10 @@ fn a_pasted_channel_is_read_over_a_period_of_the_record() {
             let (.., rms, a1, _) = lane_stats(d, &ChanKey::Computed(j), d.main_cursor);
             near(rms, RMS, &format!("{what}: the RMS readout"));
             near(a1, PARTS[1], &format!("{what}: the first harmonic's readout"));
-            for (mode, want) in [(ValueMode::Rms, RMS), (ValueMode::FirstHarmonic, PARTS[1])] {
+            for (mode, want) in [(ValueMode::Rms, RMS), (ValueMode::H1, PARTS[1])] {
                 d.computed[j].mode = mode;
                 d.reflag_computed(j);
-                for v in &d.computed[j].own_series()[2 * per as usize..] {
+                for v in &d.series_of(ChanKey::Computed(j))[2 * per as usize..] {
                     near(*v, want, &format!("{what}: the lane, {mode:?}"));
                 }
             }
@@ -216,12 +216,13 @@ fn a_corrected_channel_is_read_at_the_rate_of_its_file() {
             let (.., rms, a1, _) = lane_stats(d, &ChanKey::Computed(j), d.main_cursor);
             ten(rms, &format!("{what}: the RMS readout"));
             ten(a1, &format!("{what}: the first harmonic's readout"));
-            for mode in [ValueMode::Rms, ValueMode::FirstHarmonic] {
+            for mode in [ValueMode::Rms, ValueMode::H1] {
                 d.computed[j].mode = mode;
                 d.reflag_computed(j);
                 // (As far as the frequency goes: it is read at the channel's own index.)
-                let end = d.computed[j].own_series().len().min(own as usize / 2);
-                for v in &d.computed[j].own_series()[other as usize / 10..end] {
+                let shown = d.series_of(ChanKey::Computed(j));
+                let end = shown.len().min(own as usize / 2);
+                for v in &shown[other as usize / 10..end] {
                     ten(*v, &format!("{what}: the lane, {mode:?}"));
                 }
             }

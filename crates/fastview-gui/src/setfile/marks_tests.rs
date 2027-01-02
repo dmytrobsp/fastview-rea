@@ -53,7 +53,7 @@ fn every_kind_on(app: &App, ub: &str) -> Vec<Mark> {
         Mark { text: text(vec![Piece::Text(odd.into(), PLAIN), Piece::Live(Field::Time(Which::Diff), big), Piece::Live(Field::Harm(Which::End, 7), PLAIN), Piece::Text("\n".into(), big)]), look: Look { line: [0xAB, 0, 0x0C], dashed: true, opacity: 0 }, place: Place { line: Some(0.123_456_79), side: Side::Second, text: [-12.5, 1e-7] }, ..Mark::new(MarkKind::Interval { a: end("Ua", 399), b: end("D1", 0), vertical: true }) },
         Mark { text: Default::default(), locked: true, hidden: true, ..Mark::new(MarkKind::Time { at: end("X", 7) }) },
         Mark::new(MarkKind::Level { chan: at(d, "Ia"), mode: ValueMode::Rms, value: 1.0 / 3.0e9, span: None }),
-        Mark::new(MarkKind::Level { chan: at(d, "X"), mode: ValueMode::FirstHarmonic, value: -1.234_567_890_123e12, span: Some((399, 2)) }),
+        Mark::new(MarkKind::Level { chan: at(d, "X"), mode: ValueMode::H1, value: -1.234_567_890_123e12, span: Some((399, 2)) }),
         Mark { text: text(vec![Piece::Live(Field::Shown, PLAIN), Piece::Live(Field::Instant(Which::Start), PLAIN), Piece::Live(Field::Rms(Which::Start), PLAIN), Piece::Live(Field::Harm(Which::Start, 0), PLAIN)]), ..Mark::new(MarkKind::Text { at: end(ub, 20), frame: true, arrow: Some(0) }) },
         Mark::new(MarkKind::Text { at: end("D2", 20), frame: false, arrow: None }).said("a\nb"),
     ]
@@ -291,7 +291,7 @@ fn a_mark_that_gets_a_value_takes_the_modes_of_now() {
         let (mut app, _dir) = opened();
         app.docs[0].mark_step(|m| m.push(Mark::area(Analog(1), Analog(2), 30, 90)));
         app.docs[0].chans[1].mode = ValueMode::Rms;
-        app.docs[0].chans[2].mode = ValueMode::FirstHarmonic;
+        app.docs[0].chans[2].mode = ValueMode::H1;
         assert!(app.docs[0].mark_applies(&app.docs[0].marks[0]));
         let was = app.docs[0].marks.clone();
         app.docs[0].mark_step(|m| m[0].locked = true);
@@ -299,7 +299,7 @@ fn a_mark_that_gets_a_value_takes_the_modes_of_now() {
         app.docs[0].mark_step(|m| change(&mut m[0]));
         let d = &app.docs[0];
         assert!(d.mark_applies(&d.marks[0]), "it does not vanish: {:?}", d.marks);
-        assert_eq!(d.marks[0].kind.modes().collect::<Vec<_>>(), [(Analog(1), ValueMode::Rms), (Analog(2), ValueMode::FirstHarmonic)]);
+        assert_eq!(d.marks[0].kind.modes().collect::<Vec<_>>(), [(Analog(1), ValueMode::Rms), (Analog(2), ValueMode::H1)]);
         // From then on it has these.
         app.docs[0].chans[1].mode = ValueMode::Instant;
         app.docs[0].mark_step(|m| m[0].locked = false);

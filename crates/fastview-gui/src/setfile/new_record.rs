@@ -656,7 +656,8 @@ impl Doc {
         keys.retain(|(old, new, formula)| old != new || *formula);
 
         let to = |k: ChanKey| moved.get(&k).copied().unwrap_or(k);
-        let times = |k: ChanKey| scale.get(&k).copied().unwrap_or(1.0);
+        // (By how many a value read on its lane is larger now: a percent stays.)
+        let times = |k: ChanKey| if self.shows_percent(k) { 1.0 } else { scale.get(&k).copied().unwrap_or(1.0) };
         // What names a channel means the first of that name.
         let (own_names, _) = self.chan_names();
         let shown_as = |n: &str| -> Option<String> {
@@ -1036,6 +1037,8 @@ fn two_parts(unit: &str) -> [(&'static str, String, f64); 2] {
 
 /// The limits `w` of a channel whose values are `k` times larger now.
 fn scaled(w: Window, k: f64) -> Option<Window> {
+    // (Percents stay.)
+    let k = if w.kind == crate::limits::PERCENT { 1.0 } else { k };
     let (a, b) = (w.lo * k, w.hi * k);
     let w = Window { lo: a.min(b), hi: a.max(b), kind: w.kind };
     (w.lo.is_finite() && w.hi.is_finite() && w.lo < w.hi).then_some(w)

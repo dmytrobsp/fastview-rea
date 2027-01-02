@@ -9,6 +9,7 @@ use crate::oscgeom::Window;
 use crate::timeaxis::AxisZero;
 use eframe::egui::{self, Color32};
 use fvb_core::comtrade::{self, CffSections, Encoding};
+use fvb_core::harmonic::{Harm, Norm};
 use fvb_core::recset::{SetNode, SetTree};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -752,7 +753,7 @@ fn chain(seed: u64, done: &mut BTreeMap<&'static str, usize>) {
             0 => {
                 let i = random(na);
                 let v = &mut app.docs[0].chans[i];
-                match random(8) {
+                match random(9) {
                     0 => v.invert ^= true,
                     1 => v.remove_dc ^= true,
                     2 => v.visible ^= true,
@@ -760,6 +761,7 @@ fn chain(seed: u64, done: &mut BTreeMap<&'static str, usize>) {
                     4 => (v.color, v.custom_color) = (Color32::from_rgb(random(256) as u8, 9, 9), true),
                     5 => v.height = Some(2.0),
                     6 => v.window = Some(Window { lo: -3.5, hi: 8.25, kind: 0 }),
+                    7 => v.mode = ValueMode::Harmonic(Harm { n: 2, periods: 3, norm: Norm::OfH1 }),
                     _ => (v.on_vector, v.on_freq, v.name_style.bold) = (true, true, true),
                 }
                 app.docs[0].recompute_signals();

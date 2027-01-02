@@ -83,7 +83,7 @@ impl Doc {
             Field::Shown => value(if b.is_some() { Which::Diff } else { Which::Start }, &|e| match e.mode {
                 ValueMode::Instant => What::Instant,
                 ValueMode::Rms => What::Rms,
-                ValueMode::FirstHarmonic => What::Harm(1),
+                ValueMode::Harmonic(_) => What::Harm(1),
             }),
             Field::Time(w) => ends(w).map_or(NONE.into(), |(a, b)| self.time_text(a.k, b.map(|b| b.k))),
             Field::Instant(w) => value(w, &|_| What::Instant),

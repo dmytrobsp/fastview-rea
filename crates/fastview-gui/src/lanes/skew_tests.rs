@@ -86,7 +86,7 @@ fn a_skewed_curve_is_at_the_times_of_its_samples() {
     // The numbers at the visor are those of the sample.
     for i in 0..3 {
         let d = &skewed.docs[0];
-        assert_eq!(mode_disp(d, i, 123), d.osc.analog[i].samples[123]);
+        assert_eq!(mode_raw(d, i, 123), d.osc.analog[i].samples[123]);
     }
 }
 

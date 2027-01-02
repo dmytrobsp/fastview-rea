@@ -281,6 +281,23 @@ fn the_angles_are_counted_from_the_reference() {
     assert!(ic.x < 0.0 && ic.y > 0.0, "121° from the top, to the left: {ic:?}");
 }
 
+/// #703: a phasor that reads 0 has «—» for its angle, the reference itself too, in the window's table and on the page.
+#[test]
+fn a_zero_phasor_has_no_angle() {
+    let _g = crate::i18n::isolate();
+    let mut app = phasor_app(&phasor_chans(3, 0));
+    let d = &mut app.docs[0];
+    let n = d.osc.sample_count();
+    d.osc.analog[1].samples = vec![0.0; n].into();
+    d.recompute(false);
+    for reference in [None, Some("IA Л-1"), Some("IB Л-1")] {
+        app.insts[PaneId::VECTOR].opts.vec_angle_ref = reference.map(String::from);
+        let r = app.vector_reading(PaneId::VECTOR).unwrap();
+        let angles: Vec<bool> = table_of(&r, true).rows.iter().map(|row| row.cells[1] == NONE).collect();
+        assert_eq!((angles, r.phasors.iter().map(|p| r.has_angle(p)).collect::<Vec<_>>()), (vec![false, true, false], vec![true, false, true]), "{reference:?}");
+    }
+}
+
 /// The circle fills its place with its labels outside it; in a small place it gives them up and stays as large as it can.
 #[test]
 fn a_small_circle_gives_up_its_labels() {
@@ -627,7 +644,7 @@ fn a_scale_has_its_prefix_everywhere() {
         let digits = |t: &str| t.chars().filter(char::is_ascii_digit).count();
         assert!(ring_values(true, v).iter().zip(&plain).all(|(t, p)| digits(t) <= digits(p)), "{v}: {plain:?}");
     }
-    assert_eq!([999.0, 999.96, 1000.0, 1e6, 1e-3, 0.0].map(|v| scale_text(true, v)), ["I макс 999.0 А", "I макс 1.0 кА", "I макс 1.0 кА", "I макс 1.0 МА", "I макс 1.0 мА", "I макс 0.0 А"]);
+    assert_eq!([999.0, 999.96, 1000.0, 1e6, 1e-3, 0.0].map(|v| scale_text(true, v).join(" ")), ["I макс 999.0 А", "I макс 1.0 кА", "I макс 1.0 кА", "I макс 1.0 МА", "I макс 1.0 мА", "I макс 0.0 А"]);
     for values in [true, false] {
         let mut r = window(OWN, 3, 3);
         r.app.insts[P].opts.vec_show_values = values;
