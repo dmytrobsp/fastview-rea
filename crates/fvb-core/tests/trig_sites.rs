@@ -117,7 +117,7 @@ fn the_corrected_harmonic_uses_the_runtime_sin_cos() {
     for (fs, f) in pairs {
         let x = samples(400, fs as u64);
         let freq = vec![f; 400];
-        let c = FreqCorr { chan: usize::MAX, freq: &freq, fs, file: None, nominal: 50.0, as_0_11: false };
+        let c = FreqCorr { chan: usize::MAX, freq: &freq, missing: &[], fs, file: None, nominal: 50.0, as_0_11: false };
         for idx in [150usize, 211, 399] {
             let (a, b) = (corrected(&x, idx, fs, f, TRIG), corrected(&x, idx, fs, f, STD));
             dre += usize::from(a.re != b.re);
@@ -312,7 +312,7 @@ fn the_corrected_harmonic_uses_both_halves() {
     });
     halves("harmonic", cands, reference, |(fs, f, j)| {
         let freq = vec![f; 400];
-        let c = FreqCorr { chan: usize::MAX, freq: &freq, fs, file: None, nominal: 50.0, as_0_11: false };
+        let c = FreqCorr { chan: usize::MAX, freq: &freq, missing: &[], fs, file: None, nominal: 50.0, as_0_11: false };
         c.harmonic(&x(j), idx, 1.0, false, 1.0)
     });
 }

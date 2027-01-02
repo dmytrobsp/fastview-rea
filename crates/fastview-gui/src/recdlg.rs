@@ -690,11 +690,11 @@ impl Doc {
             if c.formula == crate::merge_ui::PENDING {
                 if let Some(Ok(a)) = self.pending_of(j).map(|p| &p.pasted.channel) {
                     if a.phase == "system" || a.ccbm == "system" || fvb_core::freqcorr::is_freq_unit(&a.unit) {
-                        extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: a.samples.clone(), pos, id: j });
+                        extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: a.samples.clone(), missing: a.missing.clone(), pos, id: j });
                     }
                 }
             } else if fvb_core::freqcorr::is_freq_unit(&c.unit) {
-                extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: c.samples.clone(), pos: n_analog, id: j });
+                extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: c.samples.clone(), missing: c.gaps.values.marks(c.samples.len()), pos: n_analog, id: j });
             }
         }
         self.osc.extra_freq = extra;

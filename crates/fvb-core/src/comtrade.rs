@@ -139,9 +139,10 @@ pub struct AnalogChannel {
     /// rate R. The rate dialog and the settings load leave it alone.
     pub own_rate: f64,
     /// Per sample, `true` where the file had the missing-data marker
-    /// ([`Rules::missing`]): `samples` holds the previous value there (what
-    /// is shown and analysed), and a save writes the marker back. Empty when
-    /// no sample is missing. A merge resamples every channel and clears it.
+    /// ([`Rules::missing`]): `samples` holds the previous value there, for
+    /// the sums to go on over numbers, what is shown has none
+    /// ([`crate::gaps`], #587), and a save writes the marker back. Empty when
+    /// no sample is missing. A merge takes the marks to its times.
     pub missing: Vec<bool>,
     /// The channel's ASCII samples are not all whole numbers: a save as ASCII writes them with their decimals (#571).
     pub decimals: bool,
@@ -347,6 +348,8 @@ pub struct ExtraFreq {
     pub name: String,
     /// Its stored samples (read at the corrected channel's index).
     pub samples: Vec<f64>,
+    /// Which of them have no value ([`AnalogChannel::missing`]).
+    pub missing: Vec<bool>,
     /// Its place among the file's analog channels: in front of analog
     /// channel `pos` (the analog count = after them).
     pub pos: usize,

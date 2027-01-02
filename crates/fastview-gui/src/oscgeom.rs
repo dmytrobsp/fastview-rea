@@ -1418,6 +1418,15 @@ impl PastedTimes<'_> {
         v(j) + (v(i) - v(j)) * frac
     }
 
+    /// Whether [`PastedTimes::phasor_at`] reads one of `n` own phasors that is none (`gaps`).
+    pub fn phasor_lacks(&self, k: usize, n: usize, gaps: &fvb_core::gaps::Gaps) -> bool {
+        let none = |m: usize| m < n && gaps.at(m);
+        !gaps.is_empty() && {
+            let (j, i, frac) = self.scan(k, n, 0);
+            frac != 1.0 && none(j) || frac != 0.0 && none(i)
+        }
+    }
+
     /// The value at record sample `k` the stats panel reads out:
     /// v(j) + (v(i) − v(j))·frac over [`Self::bracket`], a sample past the
     /// values reading 0 — so past the last one it falls to 0 within one own

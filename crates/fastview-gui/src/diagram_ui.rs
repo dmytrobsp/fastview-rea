@@ -12,11 +12,13 @@ use crate::outline::Outline;
 use crate::app::{App, ChanKey, Doc, Pane, PaneId};
 use crate::diaginst::{Shown, VisorChoice};
 use crate::i18n::{tr, tr_args};
+use crate::laneheader::NONE;
 use crate::diagram::{self as dg, ChanPair, DiagCmd, PlaneView, WheelAct};
 use crate::popmenu::PopMenu;
 use crate::oscgeom::PixelLines;
 use crate::widgets::scrollbar::{paint_scroll_bar, thumb_thickness, BarPaint};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
+use fvb_core::gaps::Gaps;
 use fvb_core::geom::Shape;
 use num_complex::Complex64;
 
@@ -622,9 +624,12 @@ fn inst_by_name<'a>(d: &'a Doc, name: &str) -> Option<(Series<'a>, Color32)> {
     Some((Box::new(move |k| c.samples.get(k).copied().unwrap_or(f64::NAN)), c.color))
 }
 
-/// Whether the record marks sample `k` of its channel `name` as missing: the value there is only what stands for one.
-fn missing_at(d: &Doc, name: &str, k: usize) -> bool {
-    d.osc.analog.iter().find(|c| c.id == name).is_some_and(|c| c.is_missing(k))
+/// Where channel `name` has no value, for it lacks the sample or is worked out from one that is missing: the number there only
+/// stands for one.
+fn gaps_by_name<'a>(d: &'a Doc, name: &str) -> &'a Gaps {
+    let analog = d.osc.analog.iter().position(|c| c.id == name).map(ChanKey::Analog);
+    let key = analog.or_else(|| d.computed.iter().position(|c| c.name == name).map(ChanKey::Computed));
+    key.map_or(Gaps::NONE, |k| d.gaps_of(k))
 }
 
 /// The colour of a channel, by name.
@@ -698,6 +703,10 @@ pub(crate) struct Locus {
     pub pts: Vec<[f64; 2]>,
     pub c1: [f64; 2],
     pub c2: [f64; 2],
+    /// It has no value at cursor 1, as samples are missing there ([`Locus::c1`] is no number then).
+    pub lacks: bool,
+    /// So it is somewhere on its path, which is broken there ([`on_one_pixel`]).
+    pub broken: bool,
     /// Gets the cursor "+" marks (not an R/X pair).
     pub markers: bool,
     /// A differential pair's units, (Iдиф, Iгальм): its table shows each
@@ -782,9 +791,10 @@ fn diff_scale_max(sh: Shown, range: std::ops::RangeInclusive<usize>) -> f64 {
     let mut m = 0.0f64;
     for p in sh.dif_pairs().iter().filter(|p| p.on) {
         if let (Some((dif, _)), Some((tor, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
+            let (of_dif, of_tor) = (gaps_by_name(d, &p.a), gaps_by_name(d, &p.b));
             for k in range.clone().filter(|&k| k < len) {
-                for v in [tor(k), dif(k)] {
-                    if !v.is_nan() {
+                for (v, gaps) in [(tor(k), of_tor), (dif(k), of_dif)] {
+                    if !v.is_nan() && !gaps.at(k) {
                         m = m.max(v.abs());
                     }
                 }
@@ -792,13 +802,6 @@ fn diff_scale_max(sh: Shown, range: std::ops::RangeInclusive<usize>) -> f64 {
         }
     }
     m
-}
-
-/// Whether the channel holds a value at sample `k` that only stands for a missing one. Known phasors are values of their own
-/// ([`fvb_core::comtrade::Angle::Series`]): a quotient has them at the poles of its curve too, and they are no number where
-/// there is no data.
-fn no_phasor(c: &fvb_core::comtrade::AnalogChannel, k: usize) -> bool {
-    c.known_phasors().is_none() && c.is_missing(k)
 }
 
 /// The channels and pairs that the circle diagram draws.
@@ -837,19 +840,23 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
         // as the circle's, the Iдиф channel's colour, one scale.
         for p in sh.dif_pairs().iter().filter(|p| p.on) {
             if let (Some((dif, col)), Some((tor, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
-                let f = |k| [inst(&tor, k), inst(&dif, k)];
+                let (of_dif, of_tor) = (gaps_by_name(d, &p.a), gaps_by_name(d, &p.b));
+                let lacks = |k| of_dif.at(k) || of_tor.at(k);
+                let f = |k| if lacks(k) { [f64::NAN; 2] } else { [inst(&tor, k), inst(&dif, k)] };
                 let pair_units = Some([shown_by_name(d, &p.a), shown_by_name(d, &p.b)]);
                 // The table reads the raw values (a non-finite one empties
                 // the cells).
-                let raw = |k: usize| if k < len { [tor(k), dif(k)] } else { [0.0, 0.0] };
-                out.push(Locus { name: p.legend_label(), label: p.menu_label(), unit: Default::default(), color: col, power: false, pts: range.clone().map(f).collect(), c1: raw(k1), c2: raw(k2), markers: true, pair_units });
+                let raw = |k: usize| if lacks(k) { [f64::NAN; 2] } else if k < len { [tor(k), dif(k)] } else { [0.0, 0.0] };
+                out.push(Locus { name: p.legend_label(), label: p.menu_label(), unit: Default::default(), color: col, power: false, pts: range.clone().map(f).collect(), c1: raw(k1), c2: raw(k2), lacks: lacks(k1), broken: range.clone().any(lacks), markers: true, pair_units });
             }
         }
         return out;
     }
-    let mut push = |(name, label): (String, String), unit: fvb_core::units::Shown, color: Color32, power: bool, markers: bool, f: &dyn Fn(usize) -> [f64; 2]| {
-        // (Where a point is no number the path is broken: at the origin it would be a fault.)
-        out.push(Locus { name, label, unit, color, power, pts: range.clone().map(f).collect(), c1: f(k1), c2: f(k2), markers, pair_units: None });
+    let mut push = |(name, label): (String, String), unit: fvb_core::units::Shown, color: Color32, power: bool, markers: bool, lacks: &dyn Fn(usize) -> bool, f: &dyn Fn(usize) -> [f64; 2]| {
+        // (Where there is no point the path is broken: at the origin it would be a fault.)
+        let f = |k| if lacks(k) { [f64::NAN; 2] } else { f(k) };
+        let broken = range.clone().any(lacks);
+        out.push(Locus { name, label, unit, color, power, pts: range.clone().map(f).collect(), c1: f(k1), c2: f(k2), lacks: lacks(k1), broken, markers, pair_units: None });
     };
     for (i, ch) in d.osc.analog.iter().enumerate() {
         if sh.analog(i) && d.has_angle(ChanKey::Analog(i)) {
@@ -858,8 +865,9 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
             // The scale by the canonical unit, "" in ADC mode (→ power).
             let canon = if d.chans[i].adc_counts { "" } else { ch.unit.trim() };
             let unit = fvb_core::units::Shown::file(canon, ch.per_second);
-            let at = |k| if no_phasor(ch, k) { [f64::NAN; 2] } else { ph.get(k).map_or([0.0, 0.0], |z| [z.re, z.im]) };
-            push((ch.id.clone(), ch.id.clone()), unit, d.chans[i].color, !dg::is_ohm(canon), true, &at);
+            let at = |k: usize| ph.get(k).map_or([0.0, 0.0], |z| [z.re, z.im]);
+            let gaps = d.phasor_gaps(ChanKey::Analog(i));
+            push((ch.id.clone(), ch.id.clone()), unit, d.chans[i].color, !dg::is_ohm(canon), true, &|k| gaps.at(k), &at);
         }
     }
     for (j, c) in d.computed.iter().enumerate().filter(|(j, _)| sh.computed(*j) && d.has_angle(ChanKey::Computed(*j))) {
@@ -876,14 +884,15 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
         // The canonical unit decides the scale, "" → power.
         let unit = c.canon_unit();
         let power = !dg::is_ohm(unit);
-        push((c.name.clone(), c.name.clone()), fvb_core::units::Shown::computed(unit), c.color, power, true, &series);
+        let gaps = d.phasor_gaps(ChanKey::Computed(j));
+        push((c.name.clone(), c.name.clone()), fvb_core::units::Shown::computed(unit), c.color, power, true, &|k| gaps.at(k), &series);
     }
     // R/X pairs: instantaneous values (as the channel math reads them: 0 past
     // the values or NaN, per coordinate), the Ω scale, the R channel's unit, no marks. No point where a sample is missing.
     for p in sh.rx_pairs().iter().filter(|p| p.on) {
         if let (Some((r, col)), Some((x, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
-            let missing = |k| missing_at(d, &p.a, k) || missing_at(d, &p.b, k);
-            push((p.legend_label(), p.menu_label()), shown_by_name(d, &p.a), col, false, false, &|k| if missing(k) { [f64::NAN; 2] } else { [inst(&r, k), inst(&x, k)] });
+            let (of_r, of_x) = (gaps_by_name(d, &p.a), gaps_by_name(d, &p.b));
+            push((p.legend_label(), p.menu_label()), shown_by_name(d, &p.a), col, false, false, &|k| of_r.at(k) || of_x.at(k), &|k| [inst(&r, k), inst(&x, k)]);
         }
     }
     out
@@ -1207,6 +1216,12 @@ fn paint_plane_grid(p: &egui::Painter, f: &PlaneFrame) {
     }
 }
 
+/// Whether the part `run` of a broken path falls on one pixel of `ppp` a point: its line would not be seen, so it is a dot.
+pub(crate) fn on_one_pixel(run: &[Pos2], ppp: f32) -> bool {
+    let pixel = |q: &Pos2| ((q.x * ppp).round(), (q.y * ppp).round());
+    run.first().is_some_and(|a| run.iter().all(|q| pixel(q) == pixel(a)))
+}
+
 /// Paints a plane's loci over its plot (`p` clipped to it).
 fn paint_plane_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: bool) {
     let to_px = |x: f64, y: f64, ppu: f64| [f.origin.x + (x * ppu) as f32, f.origin.y - (y * ppu) as f32];
@@ -1220,7 +1235,9 @@ fn paint_plane_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: boo
         let Some(ppu) = f.sc.ppu[usize::from(l.power && !diff)] else { continue };
         let mut run: Vec<Pos2> = Vec::new();
         let flush = |run: &mut Vec<Pos2>| {
-            if run.len() >= 2 {
+            if l.broken && on_one_pixel(run, p.ctx().pixels_per_point()) {
+                p.circle_filled(run[0], dline(1.5), l.color);
+            } else if run.len() >= 2 {
                 p.add(egui::Shape::line(std::mem::take(run), stroke(dline(1.0), l.color)));
             }
             run.clear();
@@ -2088,18 +2105,21 @@ impl App {
             .into_iter()
             .filter(|c| shown_flag(&sh, c) && sh.d.has_angle(c.analog.map_or_else(|| ChanKey::Computed(c.computed.unwrap_or_default()), ChanKey::Analog)))
             .map(|c| {
-                let z = fvb_core::views::finite_or_zero(phasor_of(sh.d, sh.k.0, &c.name).unwrap_or_default());
-                Phasor { name: c.name, unit: c.unit, z, color: c.color, shown: c.shown }
+                let at = phasor_of(sh.d, sh.k.0, &c.name);
+                let z = fvb_core::views::finite_or_zero(at.known().unwrap_or_default());
+                Phasor { name: c.name, unit: c.unit, z, lacks: matches!(at, PhasorAt::Lacks), color: c.color, shown: c.shown }
             })
             .collect();
-        let reference = o.vec_angle_ref.as_deref().and_then(|name| phasor_of(sh.d, sh.k.0, name)).map(fvb_core::views::finite_or_zero);
+        let at = o.vec_angle_ref.as_deref().map_or(PhasorAt::NoChannel, |name| phasor_of(sh.d, sh.k.0, name));
+        let reference = at.known().map(fvb_core::views::finite_or_zero);
+        let no_angles = matches!(at, PhasorAt::Lacks);
         let group_max = |current: bool| phasors.iter().filter(|p| p.is_current() == current).map(|p| p.z.norm()).fold(0.0, f64::max);
         let (i_scale, u_scale) = (fvb_core::views::nice_scale(group_max(true)), fvb_core::views::nice_scale(group_max(false)));
         // The table's value cells stay empty until В1 has been placed (so
         // a record just opened, also after a quick-analysis run, shows the
         // rows with empty cells; a click, the В1 toggle or the keys
         // place it and the values stay when it is hidden again).
-        Some(VectorReading { phasors, reference, angle_ref: o.vec_angle_ref.clone(), radians: o.vec_radians, dir_only: o.vec_direction_only, u_scale, i_scale, placed: sh.placed })
+        Some(VectorReading { phasors, reference, no_angles, angle_ref: o.vec_angle_ref.clone(), radians: o.vec_radians, dir_only: o.vec_direction_only, u_scale, i_scale, placed: sh.placed })
     }
 
     fn vector_paint(&mut self, sheet: &Sheet, pane: PaneId) {
@@ -2112,7 +2132,7 @@ impl App {
         let cy = painter.layout_no_wrap("Ay".to_string(), font(), VECTOR_INK).size().y;
         let h = (3.0 * cy * s / 2.0).floor() / s;
         let rect = (full.left(), full.top(), full.right(), full.bottom());
-        let off = vector_header_off(painter, full, [reading.u_scale, reading.i_scale]);
+        let off = vector_header_off(painter, full, [false, true].map(|i| reading.said_scale(i)));
         let lay = dg::vector_layout(rect, (m, ds(10.0)), cy, h, off, reading.phasors.len(), show_values);
         let placed = reading.placed;
         let diagram = VectorPaint { p: painter, full, r: reading, names, s, m, cy, h, sq: (4.0 * cy * s / 5.0).floor() / s, lay };
@@ -2340,6 +2360,10 @@ fn level_drop(size: f32, cy: f32) -> f32 {
 /// `"%.2fº"`; a non-finite part leaves the cells empty.
 pub(crate) fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
     let [re, im] = l.c1;
+    if l.lacks {
+        // (Both cells; the one of Re and Im is across the two.)
+        return [NONE.into(), if mode == 1 && l.pair_units.is_none() { String::new() } else { NONE.into() }];
+    }
     if !(re.is_finite() && im.is_finite()) {
         return Default::default();
     }
@@ -2514,7 +2538,10 @@ const FREQ_INK: Color32 = Color32::from_gray(20);
 pub(crate) struct Phasor {
     pub name: String,
     unit: String,
+    /// 0 where there is none.
     pub z: Complex64,
+    /// Samples are missing that it would be worked out from: no arrow, and «—» for its values.
+    pub lacks: bool,
     pub color: Color32,
     /// The unit as the values table shows it.
     pub shown: fvb_core::units::Shown,
@@ -2533,6 +2560,9 @@ pub(crate) struct VectorReading {
     /// The angle reference channel (none: absolute angles) and its phasor (none: the record has no such channel).
     pub angle_ref: Option<String>,
     pub reference: Option<Complex64>,
+    /// The reference lacks the samples that its phasor would be worked out from: no angle from it is known, and no arrow's
+    /// direction.
+    pub no_angles: bool,
     pub radians: bool,
     pub dir_only: bool,
     /// The circle's outer radius for the voltages and for the currents.
@@ -2543,15 +2573,32 @@ pub(crate) struct VectorReading {
 }
 
 impl VectorReading {
+    /// The channel that the angles are counted from; none when they are absolute, or when the record lacks it.
+    pub fn counted_from(&self) -> Option<&str> {
+        self.angle_ref.as_deref().filter(|_| self.reference.is_some() || self.no_angles)
+    }
+
+    /// The circle's outer radius for the currents or the voltages as it is said: no number while every channel of the group lacks
+    /// its value.
+    pub fn said_scale(&self, current: bool) -> f64 {
+        let mut group = self.phasors.iter().filter(|p| p.is_current() == current).peekable();
+        if group.peek().is_some() && group.all(|p| p.lacks) { f64::NAN } else if current { self.i_scale } else { self.u_scale }
+    }
+
     /// A phasor's angle, from the reference when there is one.
     pub fn angle(&self, c: &Phasor) -> f64 {
         if self.angle_ref.as_deref() == Some(c.name.as_str()) { 0.0 } else { fvb_core::views::vector_angle(c.z, self.reference) }
     }
 
-    /// The length of a phasor's arrow in a circle of radius `r`.
+    /// Whether a phasor has an arrow: it is known, and so is its angle.
+    pub fn has_arrow(&self, c: &Phasor) -> bool {
+        !c.lacks && !self.no_angles
+    }
+
+    /// The length of a phasor's arrow in a circle of radius `r`; 0 without one.
     pub fn length(&self, c: &Phasor, r: f32) -> f32 {
         let scale = if c.is_current() { self.i_scale } else { self.u_scale };
-        if scale <= 0.0 {
+        if scale <= 0.0 || !self.has_arrow(c) {
             0.0
         } else if self.dir_only {
             r
@@ -2561,15 +2608,54 @@ impl VectorReading {
     }
 }
 
-/// The phasor of channel `name` at sample `k`.
-fn phasor_of(d: &Doc, k: usize, name: &str) -> Option<Complex64> {
-    if let Some(i) = d.osc.analog.iter().position(|c| c.id == name) {
-        if !d.has_angle(ChanKey::Analog(i)) || no_phasor(&d.osc.analog[i], k) {
-            return None;
-        }
-        return d.analysis.phasors.get(i).and_then(|p| p.get(k)).copied();
+/// Says in the circle about `c` why it has no arrows, when the channel that the angles are counted from has no value. Not where
+/// the circle has no room for it.
+pub(crate) fn paint_no_angles(p: &egui::Painter, r: &VectorReading, c: Pos2, radius: f32, font: FontId, color: Color32) {
+    let Some(name) = r.counted_from().filter(|_| r.no_angles) else { return };
+    let mut job = egui::text::LayoutJob::simple(tr_args("diag-no-reference", &[("name", name.into())]), font, color, 1.7 * radius);
+    job.halign = egui::Align::Center;
+    let g = p.layout_job(job);
+    let at = c + Vec2::new(0.0, 0.4 * radius - g.size().y / 2.0);
+    if g.size().y <= 0.5 * radius && g.size().x <= 1.75 * radius {
+        p.rect_filled(g.rect.translate(at.to_vec2()).expand(2.0), 0.0, Color32::WHITE);
+        p.galley(at, g, color);
     }
-    d.computed.iter().enumerate().find(|(_, c)| c.name == name).map(|(j, c)| {
+}
+
+/// What a channel's phasor at a sample is.
+#[derive(Clone, Copy)]
+enum PhasorAt {
+    Known(Complex64),
+    /// None, as samples are missing that it would be worked out from.
+    Lacks,
+    /// There is no such channel, or it has no phasor.
+    NoChannel,
+}
+
+impl PhasorAt {
+    fn known(self) -> Option<Complex64> {
+        if let PhasorAt::Known(z) = self { Some(z) } else { None }
+    }
+}
+
+/// The phasor of channel `name` at sample `k`.
+fn phasor_of(d: &Doc, k: usize, name: &str) -> PhasorAt {
+    let known = |z: Option<Complex64>| z.map_or(PhasorAt::NoChannel, PhasorAt::Known);
+    if let Some(i) = d.osc.analog.iter().position(|c| c.id == name) {
+        if !d.has_angle(ChanKey::Analog(i)) {
+            return PhasorAt::NoChannel;
+        }
+        if d.phasor_lacks(ChanKey::Analog(i), k) {
+            return PhasorAt::Lacks;
+        }
+        return known(d.analysis.phasors.get(i).and_then(|p| p.get(k)).copied());
+    }
+    let j = d.computed.iter().position(|c| c.name == name);
+    if j.is_some_and(|j| lacks_phasor(d, j, k)) {
+        return PhasorAt::Lacks;
+    }
+    known(j.map(|j| {
+        let c = &d.computed[j];
         // A pasted channel: its own cache by own time,
         // 0 for a digital one.
         if let Some((t, _)) = d.pasted_times(j) {
@@ -2579,7 +2665,17 @@ fn phasor_of(d: &Doc, k: usize, name: &str) -> Option<Complex64> {
             Some(p) => p.get(k).copied().unwrap_or_default(),
             None => fvb_core::freqcorr::phasor_at(d.computed_corr(j), fvb_core::freqcorr::OTHER, &c.samples, k, d.computed_period(j)),
         }
-    })
+    }))
+}
+
+/// Whether the phasor of the computed channel `j` at sample `k` would be worked out from missing samples; of a pasted one, by
+/// its own samples on both sides of that moment.
+fn lacks_phasor(d: &Doc, j: usize, k: usize) -> bool {
+    let c = &d.computed[j];
+    let Some((t, _)) = d.pasted_times(j) else {
+        return d.phasor_lacks(ChanKey::Computed(j), k);
+    };
+    t.phasor_lacks(k, c.pending_phasors.len(), &c.gaps.window)
 }
 
 /// One paint of the vector diagram's page (its window: `diagwin::vector`): what it shows and the measures its parts
@@ -2626,12 +2722,13 @@ impl VectorPaint<'_> {
         } else {
             self.legend(avail);
         }
-        let header = vector_header(self.p, self.full, [self.r.u_scale, self.r.i_scale]);
+        let header = vector_header(self.p, self.full, [false, true].map(|i| self.r.said_scale(i)));
         if self.lay.r <= 0.0 {
             return;
         }
         let mut taken = self.circles();
         taken.push(header);
+        paint_no_angles(self.p, &self.r, Pos2::new(self.lay.cx, self.lay.cy), self.lay.r, font(), Color32::from_gray(100));
         self.arrows();
         if self.names {
             self.arrow_names(&taken);
@@ -2672,7 +2769,10 @@ impl VectorPaint<'_> {
         let cells: Vec<[String; 2]> = if self.lay.table && values {
             self.r.phasors
                 .iter()
-                .map(|c| [fvb_core::views::vector_value_text(c.z.norm(), &c.shown, &crate::i18n::tr), fvb_core::views::angle_text(self.r.angle(c), self.r.radians)])
+                .map(|c| {
+                    let value = if c.lacks { NONE.into() } else { fvb_core::views::vector_value_text(c.z.norm(), &c.shown, &crate::i18n::tr) };
+                    [value, if self.r.has_arrow(c) { fvb_core::views::angle_text(self.r.angle(c), self.r.radians) } else { NONE.into() }]
+                })
                 .collect()
         } else {
             Vec::new()
@@ -2786,7 +2886,7 @@ impl VectorPaint<'_> {
     /// The phasors' arrows.
     fn arrows(&self) {
         let (s, r, c) = (self.s, self.lay.r, Pos2::new(self.lay.cx, self.lay.cy));
-        for v in &self.r.phasors {
+        for v in self.r.phasors.iter().filter(|v| self.r.has_arrow(v)) {
             let ang = self.r.angle(v);
             let len = self.r.length(v, r);
             // The arrow in the up-pointing frame, turned by θ = −angle.
@@ -2863,6 +2963,9 @@ impl FreqChan<'_> {
             }
         };
         let key = self.pend.map(ChanKey::Computed).or(self.file).unwrap_or(ChanKey::Analog(0));
+        // Over a missing sample there is no number in any of it.
+        let lacks = if let Some(j) = self.pend { pos < samples.len() && d.pending_windows(j, periods).at(pos) } else { d.windows_of(key, periods).at(pos) };
+        let (bins, rms) = if lacks { (vec![f64::NAN; bins.len()], f64::NAN) } else { (bins, rms) };
         let shown = listed
             .iter()
             .find(|c| match key {
@@ -2873,7 +2976,7 @@ impl FreqChan<'_> {
             .map(|c| c.shown.clone())
             .unwrap_or_default();
         let nth = crate::diaginst::nth_of_name(d, key).map_or(0, |(_, n)| n);
-        Spectrum { name: self.name.to_string(), key, nth, color: self.color, shown, bins, rms, magnitude: freq_magnitude(samples, pos, n, periods) }
+        Spectrum { name: self.name.to_string(), key, nth, color: self.color, shown, bins, rms, lacks, magnitude: freq_magnitude(samples, pos, n, periods) }
     }
 }
 
@@ -2889,6 +2992,8 @@ pub(crate) struct Spectrum {
     /// Bin 0 to the last shown one, and on to the fundamental's.
     pub bins: Vec<f64>,
     pub rms: f64,
+    /// Samples are missing that they would be worked out from: none of them is a number, and there are no bars.
+    pub lacks: bool,
     /// The scale of the noise threshold (#93).
     magnitude: f64,
 }
@@ -2927,7 +3032,7 @@ impl FreqReading {
 
     /// Whether bin `k` of channel `c` has a bar: not in percent of a norm that is 0 (#622).
     pub fn has_bar(&self, c: &Spectrum, k: usize) -> bool {
-        c.bins[k] != 0.0 && (!self.percent || self.percent_of(c, k).is_some())
+        c.bins[k] != 0.0 && !c.lacks && (!self.percent || self.percent_of(c, k).is_some())
     }
 
     /// The largest bin shown of channel `c`, which its bars are scaled to; 1 when all are 0.
@@ -2999,6 +3104,7 @@ impl FreqPaint<'_> {
             let (row_top, yb) = (g.top + r * tl.row_h, tl.row_bottom(g, r));
             let max = self.r.top(ch);
             for (k, &v) in ch.bins[..=self.r.k_max].iter().enumerate() {
+                let v = if ch.lacks { 0.0 } else { v };
                 let t = tl.bar_offset(g, v, max);
                 let sl = g.left + tl.slot_left(g, c, k);
                 let bl = sl + tl.inset;
@@ -3075,11 +3181,10 @@ impl FreqPaint<'_> {
     }
 }
 
+/// The scales of the voltages and the currents as the header has them, «—» for what is no number.
 fn header_texts([u, i]: [f64; 2]) -> (String, String) {
-    (
-        tr_args("diag-header-volts", &[("value", fvb_core::views::vector_header_value(u).into())]),
-        tr_args("diag-header-amps", &[("value", fvb_core::views::vector_header_value(i).into())]),
-    )
+    let text = |key: &str, v: f64| if v.is_nan() { NONE.into() } else { tr_args(key, &[("value", fvb_core::views::vector_header_value(v).into())]) };
+    (text("diag-header-volts", u), text("diag-header-amps", i))
 }
 
 /// The header box's x offset from the window's left:

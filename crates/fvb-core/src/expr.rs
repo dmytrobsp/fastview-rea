@@ -67,6 +67,22 @@ pub trait Channels {
     fn fourie(&self, ch: usize, n: i32, idx: usize) -> f64;
     /// Fault (emergency) component at `idx`.
     fn fault(&self, ch: usize, idx: usize) -> f64;
+    /// Whether channel `ch` lacks sample `idx`: what the methods above give there only stands for a value (#587).
+    fn sample_gap(&self, _ch: usize, _idx: usize) -> bool {
+        false
+    }
+    /// Whether [`Channels::phasor`] is worked out from a sample that the channel lacks.
+    fn phasor_gap(&self, _ch: usize, _idx: usize) -> bool {
+        false
+    }
+    /// The same of [`Channels::rms`], [`Channels::a0`] and [`Channels::fourie`].
+    fn window_gap(&self, _ch: usize, _idx: usize) -> bool {
+        false
+    }
+    /// The same of [`Channels::fault`].
+    fn fault_gap(&self, _ch: usize, _idx: usize) -> bool {
+        false
+    }
     /// Frequency at `idx` (vtable slot 1: the nominal frequency).
     fn frequency(&self, idx: usize) -> f64;
     /// Samples before `arg:` is valid (vtable slot 2: one period).
@@ -334,12 +350,19 @@ struct Value {
     /// reference. Arithmetic ANDs them; only a bare channel atom keeps the
     /// channel itself.
     f: u8,
+    /// Which slots are worked out from samples that a channel lacks ([`SCALAR`], [`COMPLEX`]): they hold no value, whatever
+    /// the number is.
+    none: u8,
     ch: Option<usize>,
 }
 
+/// The bits of [`Value::none`].
+const SCALAR: u8 = 1;
+const COMPLEX: u8 = 2;
+
 impl Value {
     fn real(v: f64) -> Value {
-        Value { v, re: v, im: 0.0, f: 3, ch: None }
+        Value { v, re: v, im: 0.0, f: 3, none: 0, ch: None }
     }
     /// A function result: scalar written (flags 1), complex pair left as it was.
     fn scalar(self, v: f64) -> Value {
@@ -347,7 +370,14 @@ impl Value {
     }
     /// A function result with both slots written (flags 3).
     fn both(v: f64, z: Complex64) -> Value {
-        Value { v, re: z.re, im: z.im, f: 3, ch: None }
+        Value { v, re: z.re, im: z.im, f: 3, none: 0, ch: None }
+    }
+    /// With the scalar none when `none` is, whatever it was before.
+    fn scalar_none(self, none: bool) -> Value {
+        Value { none: self.none & COMPLEX | if none { SCALAR } else { 0 }, ..self }
+    }
+    fn lacks(&self, slot: u8) -> bool {
+        self.none & slot != 0
     }
     fn z(self) -> Complex64 {
         Complex64::new(self.re, self.im)
@@ -478,8 +508,14 @@ impl Expr {
     /// Channel-mode evaluation at `idx` returning the scalar if its flag bit
     /// 0 is set and the complex pair if bit 1 is set.
     pub fn eval_sample(&self, ctx: &Context, chans: &dyn Channels, idx: usize) -> Result<(Option<f64>, Option<Complex64>), ExprError> {
+        self.eval_known(ctx, chans, idx).map(|(v, z, _)| (v, z))
+    }
+
+    /// [`Expr::eval_sample`] and whether the scalar and the complex pair are worked out from samples that a channel lacks.
+    #[allow(clippy::type_complexity)]
+    pub fn eval_known(&self, ctx: &Context, chans: &dyn Channels, idx: usize) -> Result<(Option<f64>, Option<Complex64>, (bool, bool)), ExprError> {
         let v = self.eval_value(Env { ctx, chans: Some(chans), idx })?;
-        Ok(((v.f & 1 != 0).then_some(v.v), (v.f & 2 != 0).then(|| v.z())))
+        Ok(((v.f & 1 != 0).then_some(v.v), (v.f & 2 != 0).then(|| v.z()), (v.lacks(SCALAR), v.lacks(COMPLEX))))
     }
 
     fn eval_env(&self, env: Env) -> Result<f64, ExprError> {
@@ -1018,11 +1054,12 @@ fn eval_node(n: &Node, env: Env) -> Result<Vec<Value>, ExprError> {
                 re: z.re,
                 im: z.im,
                 f: 7,
+                none: if c.sample_gap(*ch, env.idx) { SCALAR } else { 0 } | if c.phasor_gap(*ch, env.idx) { COMPLEX } else { 0 },
                 ch: Some(*ch),
             }]
         }
         Node::Pi => vec![Value::real(PI)],
-        Node::Null => vec![Value { v: 0.0, re: 0.0, im: 0.0, f: 0, ch: None }],
+        Node::Null => vec![Value { v: 0.0, re: 0.0, im: 0.0, f: 0, none: 0, ch: None }],
         Node::List(items) => {
             let mut out = Vec::new();
             for it in items {
@@ -1150,20 +1187,21 @@ fn stands(n: &Node) -> bool {
 /// Binary operator handlers: flags = lhs & rhs, the
 /// channel pointer is cleared.
 fn binary(op: u8, x: Value, y: Value) -> Result<Value, ExprError> {
-    let f = x.f & y.f;
+    let (f, none) = (x.f & y.f, x.none | y.none);
     Ok(match op {
-        0x01 => Value { v: x.v + y.v, re: x.re + y.re, im: x.im + y.im, f, ch: None },
-        0x02 => Value { v: x.v - y.v, re: x.re - y.re, im: x.im - y.im, f, ch: None },
+        0x01 => Value { v: x.v + y.v, re: x.re + y.re, im: x.im + y.im, f, none, ch: None },
+        0x02 => Value { v: x.v - y.v, re: x.re - y.re, im: x.im - y.im, f, none, ch: None },
         0x03 => Value {
             v: x.v * y.v,
             re: x.re * y.re - x.im * y.im,
             im: x.re * y.im + x.im * y.re,
             f,
+            none,
             ch: None,
         },
         0x04 => {
             let (re, im) = complex_div(x.re, x.im, y.re, y.im);
-            Value { v: x.v / y.v, re, im, f, ch: None }
+            Value { v: x.v / y.v, re, im, f, none, ch: None }
         }
         _ => {
             // Integer exponent only; scalar only.
@@ -1175,7 +1213,7 @@ fn binary(op: u8, x: Value, y: Value) -> Result<Value, ExprError> {
             for _ in 1..n.max(1) {
                 acc *= x.v;
             }
-            x.scalar(acc)
+            x.scalar(acc).scalar_none(none & SCALAR != 0)
         }
     })
 }
@@ -1226,24 +1264,24 @@ fn call(f: Func, name: &'static str, a: &[Value], env: Env) -> Result<Value, Exp
         Func::Ctg => x.scalar(1.0 / crate::trig::tan(rad(x.v))),
         Func::Sqrt => x.scalar(x.v.sqrt()),
         Func::Exp => x.scalar(x.v.exp()),
-        Func::Re => x.scalar(x.re),
-        Func::Im => x.scalar(x.im),
-        Func::Mod => Value { v: x.re.hypot(x.im), f: 3, ch: None, ..x },
+        Func::Re => x.scalar(x.re).scalar_none(x.lacks(COMPLEX)),
+        Func::Im => x.scalar(x.im).scalar_none(x.lacks(COMPLEX)),
+        Func::Mod => Value { v: x.re.hypot(x.im), f: 3, ch: None, ..x }.scalar_none(x.lacks(COMPLEX)),
         Func::Arg => {
             // 0 until the warm-up count (one period with channels, 0 in the
             // `.fvb` context); then atan2 in degrees folded into [-180, 180).
             if env.idx < env.chans.map_or(0, |c| c.warmup()) {
-                return Ok(x.scalar(0.0));
+                return Ok(x.scalar(0.0).scalar_none(false));
             }
             let mut d = x.im.atan2(x.re) * 180.0 / PI;
             if d >= 180.0 {
                 d -= 360.0;
             }
-            x.scalar(d)
+            x.scalar(d).scalar_none(x.lacks(COMPLEX))
         }
         Func::Cosui => {
             let y = a[1];
-            x.scalar(crate::trig::cos(y.im.atan2(y.re) - x.im.atan2(x.re)))
+            x.scalar(crate::trig::cos(y.im.atan2(y.re) - x.im.atan2(x.re))).scalar_none(x.lacks(COMPLEX) || y.lacks(COMPLEX))
         }
         Func::Absig => {
             let y = a[1];
@@ -1253,9 +1291,9 @@ fn call(f: Func, name: &'static str, a: &[Value], env: Env) -> Result<Value, Exp
             } else if d < -180.0 {
                 d += 360.0;
             }
-            x.scalar(d)
+            x.scalar(d).scalar_none(x.lacks(COMPLEX) || y.lacks(COMPLEX))
         }
-        Func::Channel(_) => channel_func(name, a, env)?,
+        Func::Channel(_) => Value { none: none_of(name, a, env), ..channel_func(name, a, env)? },
     })
 }
 
@@ -1287,6 +1325,63 @@ fn round_fv(x: f64) -> f64 {
     }
 }
 
+/// Which slots of what [`channel_func`] gives are worked out from samples that a channel lacks. An argument that is a number
+/// (a harmonic's, a coefficient) is read by its scalar, a channel by the slot that the function is over.
+fn none_of(name: &'static str, a: &[Value], env: Env) -> u8 {
+    let (x, idx) = (a[0], env.idx);
+    let of = |lacks: fn(&dyn Channels, usize, usize) -> bool| matches!((x.ch, env.chans), (Some(ch), Some(c)) if lacks(c, ch, idx));
+    let any = |args: &[Value], slot: u8| args.iter().any(|v| v.lacks(slot));
+    let both = |scalar: bool, complex: bool| if scalar { SCALAR } else { 0 } | if complex { COMPLEX } else { 0 };
+    // Each slot out of the same one of the channels `args`, both out of the numbers `by`.
+    let alike = |args: &[Value], by: &[Value]| both(any(args, SCALAR) || any(by, SCALAR), any(args, COMPLEX) || any(by, SCALAR));
+    // Both out of the complex values.
+    let complex = |args: &[Value], by: &[Value]| {
+        let none = any(args, COMPLEX) || any(by, SCALAR);
+        both(none, none)
+    };
+    match name {
+        // (The complex pair stays the first argument's.)
+        "rms:" | "a0:" => both(of(|c, ch, k| c.window_gap(ch, k)), x.lacks(COMPLEX)),
+        "fourie:" => both(of(|c, ch, k| c.window_gap(ch, k)) || any(&a[1..], SCALAR), x.lacks(COMPLEX)),
+        "fault:" => both(of(|c, ch, k| c.fault_gap(ch, k)), x.lacks(COMPLEX)),
+        "frequency:" => both(false, x.lacks(COMPLEX)),
+        _ if a.iter().all(|v| v.none == 0) => 0,
+        "pk:" => both(x.lacks(COMPLEX), x.lacks(COMPLEX)),
+        "ib:" | "ulf:" | "ull:" | "chan:" | "uniik:" | "grssumcur:" => alike(a, &[]),
+        "ua:" | "ub:" | "uc:" => alike(&a[..3], &a[3..]),
+        "coeffpriv:" | "coefftt:" | "coeffpowerpriv:" | "coeffamppriv:" => alike(&a[..1], &a[1..]),
+        "grstriangleia:" | "grstriangleib:" | "grstriangleic:" => alike(&triangle(name, round_fv(a[3].v)).map(|k| a[k]), &a[3..]),
+        "grsposlia:" | "grsposlib:" | "grsposlic:" => alike(&a[..3], &a[3..]),
+        // (The restraint keeps the complex pair of the first argument.)
+        "tormsumcur:" => both(any(&a[1..], COMPLEX) || x.lacks(SCALAR), x.lacks(COMPLEX)),
+        "tormsubcur:" => both(any(&a[..2], COMPLEX) || any(&a[2..], SCALAR), x.lacks(COMPLEX)),
+        "tormmaxcur:" => both(any(a, COMPLEX), x.lacks(COMPLEX)),
+        "zf:" | "zk:" => complex(&a[..4], &a[4..]),
+        "zl:" => complex(&a[..3], &a[3..]),
+        // The symmetric components, the residual voltage, the powers.
+        _ => complex(a, &[]),
+    }
+}
+
+/// The two phases that a winding-group (triangle) current is the difference of, by the group's number `n`; one phase twice
+/// where it is that phase's own.
+fn triangle(name: &str, n: f64) -> [usize; 2] {
+    let var = match name {
+        "grstriangleia:" => 0,
+        "grstriangleib:" => 1,
+        _ => 2,
+    };
+    if n == 0.0 {
+        [var; 2]
+    } else if n == 1.0 {
+        [var, (var + 1) % 3]
+    } else if n == 11.0 {
+        [var, (var + 2) % 3]
+    } else {
+        [0; 2]
+    }
+}
+
 /// The channel/analysis accessors.
 fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, ExprError> {
     let idx = env.idx;
@@ -1304,7 +1399,7 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
     let rt3 = 3f64.sqrt();
     let j = Complex64::new(0.0, 1.0);
     // Scalar and complex combined the same way, flags given.
-    let lin = |v: f64, z: Complex64, f: u8| Value { v, re: z.re, im: z.im, f, ch: None };
+    let lin = |v: f64, z: Complex64, f: u8| Value { v, re: z.re, im: z.im, f, none: 0, ch: None };
     let scaled = |e: Value, k: f64| lin(e.v * k, e.z() * k, 3);
     Ok(match name {
         "rms:" => {
@@ -1388,7 +1483,7 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
             let gate = if name == "zf:" { a[10].v } else { a[8].v };
             if gate > e1.z().norm() / kr(e1) {
                 let (re, im) = complex_div(e0.re, e0.im, 0.0, 0.0);
-                return Ok(Value { v: e0.v / 0.0, re, im, f: e0.f & 3, ch: None });
+                return Ok(Value { v: e0.v / 0.0, re, im, f: e0.f & 3, none: 0, ch: None });
             }
             let den = if name == "zf:" {
                 let d = Complex64::new(a[5].v, a[8].v);
@@ -1402,7 +1497,7 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
                 e1.z() + a[2].z() * za + a[3].z() * zb
             };
             let (re, im) = complex_div(e0.re, e0.im, den.re, den.im);
-            Value { v: e0.v / e1.v, re, im, f: e0.f & e1.f & 2, ch: None }
+            Value { v: e0.v / e1.v, re, im, f: e0.f & e1.f & 2, none: 0, ch: None }
         }
         // U/(I1 − I2) with a minimum-current gate on
         // |I1/k1 − I2/k2| (below it: division by zero). The divide helper
@@ -1413,7 +1508,7 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
             let gated = a[3].v > (i1.z() / kr(i1) - i2.z() / kr(i2)).norm();
             let (dv, dz) = if gated { (0.0, Complex64::default()) } else { (dv, dz) };
             let (re, im) = complex_div(u.re, u.im, dz.re, dz.im);
-            Value { v: u.v / dv, re, im, f: u.f & i1.f & i2.f & 2, ch: None }
+            Value { v: u.v / dv, re, im, f: u.f & i1.f & i2.f & 2, none: 0, ch: None }
         }
         "chan:" => {
             check(x, name)?;
@@ -1434,23 +1529,9 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
             for e in &a[..3] {
                 check(*e, name)?;
             }
-            let var = match name {
-                "grstriangleia:" => 0,
-                "grstriangleib:" => 1,
-                _ => 2,
-            };
-            let (e, n) = (&a[..3], round_fv(a[3].v));
-            let (v, z) = if n == 0.0 {
-                (e[var].v, e[var].z())
-            } else if n == 1.0 {
-                let (p, q) = (var, (var + 1) % 3);
-                ((e[p].v - e[q].v) / rt3, (e[p].z() - e[q].z()) / rt3)
-            } else if n == 11.0 {
-                let (p, q) = (var, (var + 2) % 3);
-                ((e[p].v - e[q].v) / rt3, (e[p].z() - e[q].z()) / rt3)
-            } else {
-                (e[0].v, e[0].z())
-            };
+            let two = triangle(name, round_fv(a[3].v));
+            let [p, q] = two.map(|k| a[k]);
+            let (v, z) = if two[0] == two[1] { (p.v, p.z()) } else { ((p.v - q.v) / rt3, (p.z() - q.z()) / rt3) };
             let sc = sr(a[0]);
             lin(v / sc, z / sc, 3)
         }
