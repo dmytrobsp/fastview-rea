@@ -13,8 +13,16 @@
 //! A combined lane draws one range for all its channels, so its limits are the lane's.
 
 use crate::app::{display_k, flag_series, ChanKey, Computed, Def, Doc, ValueMode};
+use crate::marks::MarkKind;
 use crate::oscgeom::Window;
 use fvb_core::units::Shown;
+
+/// How many times as large as the curve's largest value a level may be for its lane to be made high enough for it: beyond that the
+/// curve would be a flat line.
+pub(crate) const MOST_WIDER: f64 = 100.0;
+
+/// And over a curve of nothing but 0.
+const MOST_OVER_ZERO: f64 = 1e15;
 
 /// What a channel measures: channels of one quantity share a pair of limits, whatever their SI prefixes are.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +67,15 @@ impl Scale {
     fn stored(&self, (lo, hi): (f64, f64)) -> Option<(f64, f64)> {
         let f = |v: f64| if self.mode == ValueMode::Instant { v * self.div / self.mul - self.off } else { self.size_back(v) };
         range(if self.turned() { (f(-hi), f(-lo)) } else { (f(lo), f(hi)) })
+    }
+
+    /// A stored value, other than one of a range, as it is shown before the DC is taken off; and back.
+    fn level(&self, v: f64) -> f64 {
+        if self.mode == ValueMode::Instant { (v + self.off) * self.mul / self.div } else { self.size(v) }
+    }
+
+    fn level_back(&self, v: f64) -> f64 {
+        if self.mode == ValueMode::Instant { v * self.div / self.mul - self.off } else { self.size_back(v) }
     }
 
     /// Inversion turns the curve over, and its range with it.
@@ -178,6 +195,59 @@ impl Doc {
         true
     }
 
+    /// The DC taken off the values of channel `k` as they are shown, before its inversion; 0 while none is.
+    fn dc_taken(&self, k: ChanKey, s: &Scale) -> f64 {
+        let dc = match k {
+            ChanKey::Analog(i) if self.chans[i].remove_dc => self.dc_mean.get(i).map_or(0.0, |m| m.0) * s.mul / s.div,
+            // (Of a formula channel it is what its values and its samples differ by.)
+            ChanKey::Computed(j) if self.computed[j].remove_dc => {
+                let (c, sign) = (&self.computed[j], if s.invert { -1.0 } else { 1.0 });
+                c.raw.iter().zip(&*c.samples).map(|(r, v)| r - sign * v).find(|d| d.is_finite()).unwrap_or(0.0)
+            }
+            _ => 0.0,
+        };
+        if dc.is_finite() { dc } else { 0.0 }
+    }
+
+    /// The level `v` of channel `k`, kept in the units of its stored samples as its limits are, in the values it shows now.
+    /// So a level follows its curve over primary and secondary values, ADC counts, an inversion and the DC taken off.
+    /// A level of a discrete channel is its number.
+    pub(crate) fn shown_level(&self, k: ChanKey, v: f64) -> f64 {
+        let Some(s) = self.scale_of(k) else { return v };
+        let (y, dc) = (s.level(v), self.dc_taken(k, &s));
+        let y = match s.mode {
+            ValueMode::Instant => y - dc,
+            ValueMode::Rms if dc != 0.0 => (y * y - dc * dc).max(0.0).sqrt(),
+            _ => y,
+        };
+        if s.turned() { -y } else { y }
+    }
+
+    /// The level to keep for the shown one `y` ([`Doc::shown_level`]); for a formula channel its factor is to be there
+    /// ([`Doc::settle_formula_limits`]). The number itself where a zero ratio gives none.
+    pub(crate) fn stored_level(&self, k: ChanKey, y: f64) -> f64 {
+        let Some(s) = self.scale_of(k) else { return y };
+        let dc = self.dc_taken(k, &s);
+        let y = if s.turned() { -y } else { y };
+        let v = s.level_back(match s.mode {
+            ValueMode::Instant => y + dc,
+            ValueMode::Rms if dc != 0.0 => (y * y + dc * dc).sqrt(),
+            _ => y,
+        });
+        if v.is_finite() { v } else { y }
+    }
+
+    /// The levels on the channels `members` that are seen now, as they are shown: a lane without limits of its own, whose curves
+    /// go from `lo` to `hi`, is so high that they are in it. One too far off ([`MOST_WIDER`]) is none of them.
+    pub(crate) fn levels_on<'a>(&'a self, members: &'a [ChanKey], (lo, hi): (f64, f64)) -> impl Iterator<Item = f64> + 'a {
+        let largest = lo.abs().max(hi.abs());
+        let most = if largest == 0.0 { MOST_OVER_ZERO } else { largest * MOST_WIDER };
+        self.marks.iter().filter_map(move |m| match m.kind {
+            MarkKind::Level { chan, value, .. } if members.contains(&chan) && self.mark_applies(m) => Some(self.shown_level(chan, value)).filter(|v| v.abs() <= most),
+            _ => None,
+        })
+    }
+
     /// The quantity channel `k` shows; `None` for a discrete channel.
     pub fn quantity_of(&self, k: ChanKey) -> Option<Quantity> {
         let measured = self.measured_of(k)?;
@@ -269,7 +339,7 @@ impl Doc {
         members.iter().any(|&k| self.shown_window(k).is_some())
     }
 
-    /// Gives every formula channel that has limits (and those among `also`, about to get some) its factor [`Computed::raw_k`] while it has
+    /// Gives every formula channel that has limits or a level (and those among `also`, about to get some) its factor [`Computed::raw_k`] while it has
     /// none: 1 while every channel shows its values as the record stores them, else by the formula's values from the
     /// stored ones. It is taken anew from the two sets of values each time, never carried over from the display before,
     /// so nothing that happened on the way is in it. Called where formula channels get new values or limits; it needs
@@ -278,7 +348,8 @@ impl Doc {
         let open: Vec<usize> = (0..self.computed.len())
             .filter(|&j| {
                 let c = &self.computed[j];
-                c.raw_k.is_none() && crate::setfile::is_formula(c) && (c.window.is_some() || also.contains(&ChanKey::Computed(j)))
+                let level = || self.marks.iter().any(|m| matches!(m.kind, MarkKind::Level { chan, .. } if chan == ChanKey::Computed(j)));
+                c.raw_k.is_none() && crate::setfile::is_formula(c) && (c.window.is_some() || also.contains(&ChanKey::Computed(j)) || level())
             })
             .collect();
         if open.is_empty() {

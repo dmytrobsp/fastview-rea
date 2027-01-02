@@ -260,16 +260,16 @@ fn undo_and_redo_re_resolve_the_horizontal_visors() {
 /// key pointed past the computed list, a panic on the next formula deletion or `.set` save); the others stay.
 #[test]
 fn undo_drops_a_comment_on_a_formula_channel_it_takes_away() {
-    use crate::comments::{Comment, CommentKind};
+    use crate::marks::{Mark, MarkKind};
     let mut h = Harness::new();
     h.app.append_computed(&[("Y".into(), "Ua*3".into())]).unwrap();
     let merged = merged_copy(&mut h);
     h.app.append_computed(&[("X".into(), format!("{merged}*2"))]).unwrap();
     let d = h.app.active_doc_mut().unwrap();
-    d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 }));
-    d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Computed(1), from: 3, to: 4 }));
-    d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 0.5, from: 5, to: 6 }));
-    d.comments.push(Comment::new(CommentKind::Moment { pos: 7 }));
+    d.marks.push(Mark::level(ChanKey::Computed(1), 0.5, 1, 2));
+    d.marks.push(Mark::area(ChanKey::Analog(0), ChanKey::Computed(1), 3, 4));
+    d.marks.push(Mark::level(ChanKey::Computed(0), 0.5, 5, 6));
+    d.marks.push(Mark::moment_at(ChanKey::Analog(0), 7));
     h.app.undo();
     h.app.undo();
     h.frame(vec![]);
@@ -277,15 +277,15 @@ fn undo_drops_a_comment_on_a_formula_channel_it_takes_away() {
     assert_eq!(d.computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Y"]);
     // The `.set` writer and the formula deletion's sweep name every comment's channel (the probe's panic).
     assert!(!d.settings_print().is_empty());
-    let kept = d.comments.clone();
+    let kept = d.marks.clone();
     assert!(d.removing_channels(|d| {
         d.computed.remove(0);
     }));
     assert!(
-        matches!(kept[..], [Comment { kind: CommentKind::Level { chan: ChanKey::Computed(0), .. }, .. }, Comment { kind: CommentKind::Moment { pos: 7 }, .. }]),
+        matches!(kept[..], [Mark { kind: MarkKind::Level { chan: ChanKey::Computed(0), .. }, .. }, Mark { kind: MarkKind::Time { .. }, .. }]),
         "{kept:?}"
     );
-    assert!(matches!(d.comments[..], [Comment { kind: CommentKind::Moment { .. }, .. }]));
+    assert!(matches!(d.marks[..], [Mark { kind: MarkKind::Time { .. }, .. }]));
 }
 
 /// #405: undo and redo put a level / area comment back on its channel by name when the channel lists shift (a
@@ -293,7 +293,7 @@ fn undo_drops_a_comment_on_a_formula_channel_it_takes_away() {
 /// channels share a name.
 #[test]
 fn undo_and_redo_re_resolve_the_level_comments() {
-    use crate::comments::{Comment, CommentKind};
+    use crate::marks::{Mark, MarkKind};
     let mut h = Harness::new();
     h.app.active_doc_mut().unwrap().init_set_keys();
     let merged = merged_copy(&mut h);
@@ -301,18 +301,18 @@ fn undo_and_redo_re_resolve_the_level_comments() {
     let d = h.app.active_doc_mut().unwrap();
     let id = d.osc.analog[0].id.clone();
     d.osc.analog[2].id = id;
-    d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 }));
+    d.marks.push(Mark::level(ChanKey::Computed(1), 0.5, 1, 2));
     h.app.undo();
     h.app.undo();
     let d = h.app.active_doc_mut().unwrap();
     assert_eq!(d.computed.len(), 1);
-    d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(2), chan_to: ChanKey::Computed(0), from: 3, to: 4 }));
-    let level = |h: &Harness| match h.doc().comments[0].kind {
-        CommentKind::Level { chan, .. } => chan,
+    d.marks.push(Mark::area(ChanKey::Analog(2), ChanKey::Computed(0), 3, 4));
+    let level = |h: &Harness| match h.doc().marks[0].kind {
+        MarkKind::Level { chan, .. } => chan,
         _ => unreachable!(),
     };
-    let area = |h: &Harness| match h.doc().comments[1].kind {
-        CommentKind::Area { chan_from, chan_to, .. } => (chan_from, chan_to),
+    let area = |h: &Harness| match h.doc().marks[1].kind {
+        MarkKind::Interval { a: crate::marks::End { chan: chan_from, .. }, b: crate::marks::End { chan: chan_to, .. }, .. } => (chan_from, chan_to),
         _ => unreachable!(),
     };
     assert_eq!(level(&h), ChanKey::Computed(0), "it moved with Y");
@@ -332,28 +332,26 @@ fn undo_and_redo_re_resolve_the_level_comments() {
 /// when the redo brings the channel back; again on a second undo / redo.
 #[test]
 fn redo_brings_back_the_comments_an_undo_dropped_with_their_channel() {
-    use crate::comments::{Comment, CommentKind};
+    use crate::marks::{Mark, MarkKind};
     let mut h = Harness::new();
     h.app.append_computed(&[("Y".into(), "Ua*3".into())]).unwrap();
     let merged = merged_copy(&mut h);
     h.app.append_computed(&[("X".into(), format!("{merged}*2"))]).unwrap();
     let d = h.app.active_doc_mut().unwrap();
-    let mut level = Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 });
-    level.text = "on X".into();
-    d.comments.push(level);
-    d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 0.5, from: 5, to: 6 }));
-    d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Computed(1), from: 3, to: 4 }));
-    d.comments.push(Comment::new(CommentKind::Moment { pos: 7 }));
-    let all = d.comments.clone();
+    d.marks.push(Mark::level(ChanKey::Computed(1), 0.5, 1, 2).said("on X"));
+    d.marks.push(Mark::level(ChanKey::Computed(0), 0.5, 5, 6));
+    d.marks.push(Mark::area(ChanKey::Analog(0), ChanKey::Computed(1), 3, 4));
+    d.marks.push(Mark::moment_at(ChanKey::Analog(0), 7));
+    let all = d.marks.clone();
     for round in 0..2 {
         h.app.undo();
         h.app.undo();
         h.frame(vec![]);
-        assert!(matches!(h.doc().comments[..], [Comment { kind: CommentKind::Level { chan: ChanKey::Computed(0), .. }, .. }, Comment { kind: CommentKind::Moment { .. }, .. }]), "round {round}: {:?}", h.doc().comments);
+        assert!(matches!(h.doc().marks[..], [Mark { kind: MarkKind::Level { chan: ChanKey::Computed(0), .. }, .. }, Mark { kind: MarkKind::Time { .. }, .. }]), "round {round}: {:?}", h.doc().marks);
         h.app.redo();
         h.app.redo();
         h.frame(vec![]);
-        assert_eq!(h.doc().comments, all, "round {round}: back as they were");
+        assert_eq!(h.doc().marks, all, "round {round}: back as they were");
         assert!(!h.doc().settings_print().is_empty());
     }
 }
@@ -820,7 +818,7 @@ fn the_tools_work_on_the_rows_of_a_mixed_view() {
     h.frame(vec![egui::Event::PointerMoved(to)]);
     h.frame(vec![event::primary(to, false)]);
     h.idle(2);
-    let area = |h: &Harness| h.doc().comments.iter().find_map(|c| if let crate::comments::CommentKind::Area { chan_from, chan_to, .. } = c.kind { Some((chan_from, chan_to)) } else { None });
+    let area = |h: &Harness| h.doc().marks.iter().find_map(|c| if let MarkKind::Interval { a: crate::marks::End { chan: chan_from, .. }, b: crate::marks::End { chan: chan_to, .. }, .. } = c.kind { Some((chan_from, chan_to)) } else { None });
     assert_eq!(area(&h), Some((d(1), d(0))));
     let rect = |h: &Harness| h.shapes.iter().find_map(|c| match &c.shape { egui::Shape::Rect(r) if r.fill == crate::theme::alpha(255, 0, 0, 64) => Some((r.rect.top(), r.rect.bottom())), _ => None }).expect("the area");
     assert_eq!(rect(&h), (border_y(&h, 0), border_y(&h, 3)));
@@ -828,16 +826,16 @@ fn the_tools_work_on_the_rows_of_a_mixed_view() {
     h.idle(2);
     assert_eq!(keys(&h)[..5], [a(0), d(1), a(4), a(1), d(0)]);
     assert_eq!(rect(&h), (border_y(&h, 0), border_y(&h, 4)), "with a row more between");
-    h.app.active_doc_mut().unwrap().comments.clear();
+    h.app.active_doc_mut().unwrap().marks.clear();
     // A level line: on the lane, not on the discrete row.
     for (li, n) in [(1, 0), (3, 1)] {
         h.app.active_doc_mut().unwrap().comment_mode = 2;
         let at = Pos2::new(700.0, y(&h, li));
         h.button(at, egui::PointerButton::Primary);
-        assert_eq!(h.doc().comments.len(), n, "row {li}");
+        assert_eq!(h.doc().marks.len(), n, "row {li}");
     }
     let d2 = h.app.active_doc_mut().unwrap();
-    d2.comments.clear();
+    d2.marks.clear();
     d2.comment_mode = 0;
     // The rectangle zoom, the same.
     for (li, on) in [(1, false), (3, true)] {

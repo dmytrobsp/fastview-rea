@@ -5,7 +5,7 @@ use super::new_record_tests::again;
 use super::own_set_tests::{new_app, open};
 use super::{ComplexAs, SaveHow, SaveWindow, Then};
 use crate::app::{App, ChanKey, TimeUnit};
-use crate::comments::{Comment, CommentKind};
+use crate::marks::Mark;
 use crate::timeaxis::AxisZero;
 use fvb_core::comtrade::{DataFormat, Encoding, FileType};
 use std::path::{Path, PathBuf};
@@ -40,7 +40,7 @@ fn what_the_settings_keep_stays_on_its_sample() {
     let mut app = again(&path);
     {
         let d = &mut app.docs[0];
-        d.comments.push(Comment { text: "here".into(), ..Comment::new(CommentKind::Moment { pos: 300 }) });
+        d.marks.push(Mark::moment_at(ChanKey::Analog(0), 300).said("here"));
         (d.main_cursor, d.v_shown[0], d.v1_placed) = (250, true, true);
         d.set.tree.section_mut("View").set_dbl("XScale", 0.5);
         d.add_axis("from the trigger", TimeUnit::Milli, AxisZero::Trigger, true);
@@ -50,7 +50,7 @@ fn what_the_settings_keep_stays_on_its_sample() {
     let app = again(&path);
     let d = &app.docs[0];
     assert_ms(&app, "opened with its settings");
-    assert_eq!((d.comments[0].moment(), d.main_cursor, d.xscale), (Some(300), 250, Some(0.5)));
+    assert_eq!((d.marks[0].moment(), d.main_cursor, d.xscale), (Some(300), 250, Some(0.5)));
     let zero = d.axis_origin(&d.axes[0]).expect("the trigger is in the record");
     assert_eq!((zero.sample, zero.us), (300.0, 300_000.0));
     assert_eq!(d.osc.rate_r, 1020.0, "the whole rate the windows go by");

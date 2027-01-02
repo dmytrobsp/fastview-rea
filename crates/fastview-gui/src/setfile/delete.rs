@@ -1,9 +1,8 @@
 //! Channels deleted from the document (#584): the channels of its record, computed and pasted ones, and what names them.
 //! The undo step keeps what went, once, and where it was; the record itself is not copied.
 
-use super::{own_set::GoneChannel, DroppedComment, OwnGrid};
+use super::{own_set::GoneChannel, DroppedMark, OwnGrid};
 use crate::app::{App, ChanKey, ChanView, Computed, Def, DigFlags, Doc, HVizir, RawName, UndoStep};
-use crate::comments::CommentKind;
 use crate::diaginst::ChosenChart;
 use crate::diagram::ChanPair;
 use crate::lanesize::LaneViewState;
@@ -18,7 +17,7 @@ use std::sync::Arc;
 /// A channel told apart while the computed channels' list changes: that one changes outside the history too, the record's
 /// channels only by its steps.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Chan {
+pub enum Chan {
     Record(ChanKey),
     /// [`Computed::seq`].
     Computed(u64),
@@ -59,8 +58,7 @@ struct Removed {
     /// The combined lanes a deleted channel was in: their members, and the members' names as the group kept them.
     groups: Vec<(Vec<Chan>, Vec<Vec<u8>>)>,
     levels: [Option<(Chan, HVizir)>; 2],
-    /// The marks, each with the channels it is on.
-    comments: Vec<(DroppedComment, [Option<Chan>; 2])>,
+    marks: Vec<DroppedMark>,
     rx_pairs: Vec<(usize, ChanPair)>,
     dif_pairs: Vec<(usize, ChanPair)>,
     /// The channels taken for Ua, Ub, Uc and Ia, Ib, Ic.
@@ -422,14 +420,14 @@ impl Doc {
         }
     }
 
-    pub(super) fn chan_of(&self, k: ChanKey) -> Chan {
+    pub(crate) fn chan_of(&self, k: ChanKey) -> Chan {
         match k {
             ChanKey::Computed(j) => Chan::Computed(self.computed[j].seq),
             k => Chan::Record(k),
         }
     }
 
-    pub(super) fn key_of_chan(&self, c: Chan) -> Option<ChanKey> {
+    pub(crate) fn key_of_chan(&self, c: Chan) -> Option<ChanKey> {
         match c {
             Chan::Record(k) => Some(k).filter(|&k| self.key_resolves(k)),
             Chan::Computed(seq) => self.computed.iter().position(|c| c.seq == seq).map(ChanKey::Computed),
@@ -457,31 +455,15 @@ impl Doc {
         freqcorr::ordered(&self.osc).into_iter().map(key).collect()
     }
 
-    /// Every channel key the document keeps goes through `to`, but those of `removed`'s lists. `names`: the comments'
-    /// ([`Doc::comment_names`]) before the lists changed. The comments on a channel that is gone are returned.
-    fn rekey(&mut self, names: Vec<[Option<String>; 2]>, to: &dyn Fn(ChanKey) -> Option<ChanKey>) -> Vec<DroppedComment> {
+    /// Every channel key the document keeps goes through `to`, but those of `removed`'s lists. `on`: which channel each was before
+    /// the lists changed. The marks on a channel that is gone are returned.
+    fn rekey(&mut self, to: &dyn Fn(ChanKey) -> Option<ChanKey>, on: &dyn Fn(ChanKey) -> Option<Chan>) -> Vec<DroppedMark> {
         self.selection = self.selection.iter().filter_map(|&k| to(k)).collect();
         self.sel_anchor = self.sel_anchor.and_then(to);
-        for h in &mut self.hviz {
-            if let Some(k) = h.chan {
-                *h = to(k).map_or_else(HVizir::default, |k| HVizir { chan: Some(k), ..*h });
-            }
-        }
+        self.visors_follow(to, on);
         let role = |i: &mut Option<usize>| *i = i.and_then(|i| if let Some(ChanKey::Analog(i)) = to(ChanKey::Analog(i)) { Some(i) } else { None });
         self.analysis.u_abc.iter_mut().chain(&mut self.analysis.i_abc).for_each(role);
-        let mut dropped = Vec::new();
-        for (at, (mut c, names)) in std::mem::take(&mut self.comments).into_iter().zip(names).enumerate() {
-            let was = c.clone();
-            let there = match &mut c.kind {
-                CommentKind::Level { chan, .. } => to(*chan).map(|k| *chan = k),
-                CommentKind::Area { chan_from, chan_to, .. } => to(*chan_from).zip(to(*chan_to)).map(|(a, b)| (*chan_from, *chan_to) = (a, b)),
-                CommentKind::Moment { .. } | CommentKind::Kept(_) => Some(()),
-            };
-            match there {
-                Some(()) => self.comments.push(c),
-                None => dropped.push(DroppedComment { at, comment: was, names }),
-            }
-        }
+        let dropped = self.marks_follow(to, on);
         self.comment_hot = None;
         // What the hide buttons hid is told by the lists as they were.
         self.hide_memo = Default::default();
@@ -497,14 +479,8 @@ impl Doc {
         let digital = of(|k| if let ChanKey::Digital(i) = k { Some(*i) } else { None });
         let computed = of(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None });
         let to = |k: ChanKey| after(dead, k);
-        let names = self.comment_names();
         let (called, primary) = (self.called(), self.primary_values());
-        let on = |k: ChanKey| self.key_resolves(k).then(|| self.chan_of(k));
-        let marked: Vec<[Option<Chan>; 2]> = self.comments.iter().map(|c| match c.kind {
-            CommentKind::Level { chan, .. } => [on(chan), None],
-            CommentKind::Area { chan_from, chan_to, .. } => [on(chan_from), on(chan_to)],
-            _ => [None, None],
-        }).collect();
+        let chans: Vec<(ChanKey, Chan)> = self.record_channels().chain((0..self.computed.len()).map(ChanKey::Computed)).map(|k| (k, self.chan_of(k))).collect();
         let levels = self.hviz.map(|h| h.chan.filter(|&k| self.key_resolves(k)).map(|k| (self.chan_of(k), h)));
         let (correction, corrected_by) = (self.osc.freq_sel, self.correction_channel());
         let corrector = corrected_by.map(|k| self.chan_of(k));
@@ -581,7 +557,7 @@ impl Doc {
         let of_lane = |p: &ClipChan| computed.iter().any(|(_, c)| c.formula == PENDING && c.seq == p.lane);
         let pasted: Vec<usize> = (0..self.pending.len()).filter(|&i| of_lane(&self.pending[i])).collect();
         let pending = take_at(&mut self.pending, &pasted);
-        let comments = self.rekey(names, &to).into_iter().map(|c| (marked[c.at], c)).map(|(on, c)| (c, on)).collect();
+        let marks = self.rekey(&to, &|k| chans.iter().find(|c| c.0 == k).map(|c| c.1));
         let levels = [0, 1].map(|n| levels[n].filter(|_| self.hviz[n].chan.is_none()));
         let left = self.chan_names();
         let (rx_pairs, dif_pairs) = (drop_pairs(&mut self.rx_pairs, &left), drop_pairs(&mut self.dif_pairs, &left));
@@ -622,7 +598,7 @@ impl Doc {
             axes,
             groups,
             levels,
-            comments,
+            marks,
             rx_pairs,
             dif_pairs,
             roles,
@@ -638,8 +614,8 @@ impl Doc {
     }
 
     /// Takes the copies `dead` out for others to come in their place; the marks that were on them.
-    pub(super) fn take_copies(&mut self, dead: &BTreeSet<ChanKey>) -> Vec<DroppedComment> {
-        self.take_channels(dead, &BTreeSet::new(), &BTreeSet::new()).comments.into_iter().map(|c| c.0).collect()
+    pub(super) fn take_copies(&mut self, dead: &BTreeSet<ChanKey>) -> Vec<DroppedMark> {
+        self.take_channels(dead, &BTreeSet::new(), &BTreeSet::new()).marks
     }
 
     /// The record comment from before the paste whose last channel has gone, its summary of two records given back.
@@ -654,7 +630,6 @@ impl Doc {
     /// Puts new channels into the lists at their places, in ascending order; what names the others by their places
     /// follows. The places of the computed ones.
     pub(super) fn insert_channels(&mut self, new_analog: Vec<Taken<AnalogChannel, ChanView>>, new_digital: Vec<Taken<DigitalChannel, (bool, DigFlags)>>, new_computed: Vec<(usize, Computed)>) -> Vec<usize> {
-        let names = self.comment_names();
         let na = self.osc.analog.len() + new_analog.len();
         let analog: Vec<usize> = new_analog.iter().map(|t| t.at).collect();
         let digital: Vec<usize> = new_digital.iter().map(|t| t.at).collect();
@@ -691,7 +666,7 @@ impl Doc {
             }
         }
         let to = |k| back(&analog, &digital, &computed, k);
-        self.rekey(names, &|k| Some(to(k)));
+        self.rekey(&|k| Some(to(k)), &|_| None);
         // The pasted lanes stand before the same channels, the axes among the discrete ones too.
         for c in self.computed.iter_mut().filter(|c| c.formula == PENDING) {
             c.before = c.before.map(to);
@@ -756,17 +731,20 @@ impl Doc {
         let keys: Vec<ChanKey> = keys.chain(names_back.iter().filter_map(|&seq| self.key_of_chan(Chan::Computed(seq)))).collect();
         let was: Vec<(String, Option<Chan>)> = r.names.iter().map(|(n, c)| (n.clone(), Some(*c))).collect();
         // (Also those shown now: one may get another name below.)
-        let hidden = [self.hidden_file_names(), self.record_channels().map(|k| self.key_name(k)).collect()].concat();
+        let in_file = self.hidden_file_names();
+        let hidden = [in_file.clone(), self.record_channels().map(|k| self.key_name(k)).collect()].concat();
         for k in keys {
             let id = Some(self.chan_of(k));
             let others: Vec<(String, Option<Chan>)> = self.called().into_iter().map(|(n, c)| (n, Some(c))).chain(self.loose_defs.iter().map(|l| (l.0.clone(), None))).collect();
             let key = if let ChanKey::Computed(j) = k { self.computed[j].key.clone() } else { None };
             let old = self.key_name(k);
-            if let Some(name) = crate::app::free_name(&old, &id, &others, &was, &hidden) {
+            let formula = matches!(k, ChanKey::Computed(j) if self.computed[j].formula != PENDING);
+            let free = |n: &str| if formula { crate::app::free_formula_name(n, &id, &others, &was, &in_file) } else { crate::app::free_name(n, &id, &others, &was, &hidden) };
+            if let Some(name) = free(&old) {
                 self.call(k, &name);
                 named[1].push((old, name));
             }
-            if let (ChanKey::Computed(j), Some(free)) = (k, key.and_then(|key| crate::app::free_name(&key, &id, &others, &was, &hidden))) {
+            if let (ChanKey::Computed(j), Some(free)) = (k, key.and_then(|key| free(&key))) {
                 self.computed[j].key = Some(free);
             }
         }
@@ -817,17 +795,7 @@ impl Doc {
                 self.hviz[n] = HVizir { chan: Some(k), ..h };
             }
         }
-        for (DroppedComment { at, comment: mut c, .. }, on) in r.comments {
-            let [a, b] = on.map(|c| self.key_of_chan(c?));
-            let there = match &mut c.kind {
-                CommentKind::Level { chan, .. } => a.map(|k| *chan = k),
-                CommentKind::Area { chan_from, chan_to, .. } => a.zip(b).map(|(a, b)| (*chan_from, *chan_to) = (a, b)),
-                CommentKind::Moment { .. } | CommentKind::Kept(_) => None,
-            };
-            if there.is_some() {
-                self.comments.insert(at.min(self.comments.len()), c);
-            }
-        }
+        self.put_back_marks(r.marks);
         let (rx, dif) = (self.pairs_now(&r.names, r.rx_pairs), self.pairs_now(&r.names, r.dif_pairs));
         put_in(&mut self.rx_pairs, rx);
         put_in(&mut self.dif_pairs, dif);

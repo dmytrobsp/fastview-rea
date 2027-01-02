@@ -1,7 +1,7 @@
 //! Channels deleted from a record (#584, [`super::delete`]).
 
 use crate::app::{App, ChanKey, Doc, HVizir, UndoStep};
-use crate::comments::{Comment, CommentKind};
+use crate::marks::{Mark, MarkKind};
 use crate::diaginst::ChosenChart;
 use crate::diagram::ChanPair;
 use crate::paneid::PaneId;
@@ -86,7 +86,7 @@ pub(super) fn all_of(app: &App) -> String {
     let of_doc = format!(
         "{analog:?}\n{digital:?}\n{computed:?}\n{members:?} {:?}\n{:?}\n{:?}\n{:?} {:?}\n{:?} {:?} {}\n{:?}\n{:?} {:?}\n{:?}\n{:?} {:?} {:?}\n{:?} {}",
         d.group_names.values().collect::<Vec<_>>(),
-        d.comments,
+        d.marks,
         d.hviz,
         d.rx_pairs,
         d.dif_pairs,
@@ -135,14 +135,14 @@ fn furnished() -> (App, tempfile::TempDir) {
     let copy = PaneId { n: 1, ..PaneId::CIRCLE };
     let serial = app.docs[0].serial;
     let d = &mut *app.docs[0];
-    d.comments = vec![
-        Comment::new(CommentKind::Moment { pos: 10 }),
-        Comment::new(CommentKind::Level { chan: Analog(1), value: 5.0, from: 3, to: 9 }),
-        Comment::new(CommentKind::Level { chan: Analog(3), value: 6.0, from: 3, to: 9 }),
-        Comment::new(CommentKind::Area { chan_from: Analog(1), chan_to: Analog(2), from: 3, to: 9 }),
-        Comment::new(CommentKind::Area { chan_from: Analog(2), chan_to: Digital(3), from: 3, to: 9 }),
-        Comment::new(CommentKind::Level { chan: Computed(1), value: 7.0, from: 3, to: 9 }),
-        Comment::new(CommentKind::Level { chan: Digital(1), value: 0.5, from: 3, to: 9 }),
+    d.marks = vec![
+        Mark::moment_at(ChanKey::Analog(0), 10),
+        Mark::level(Analog(1), 5.0, 3, 9),
+        Mark::level(Analog(3), 6.0, 3, 9),
+        Mark::area(Analog(1), Analog(2), 3, 9),
+        Mark::area(Analog(2), Digital(3), 3, 9),
+        Mark::level(Computed(1), 7.0, 3, 9),
+        Mark::level(Digital(1), 0.5, 3, 9),
     ];
     d.hviz = [HVizir { shown: true, chan: Some(Analog(1)), value: 4.0 }, HVizir { shown: true, chan: Some(Computed(1)), value: 3.0 }];
     d.make_group(&[Analog(1), Analog(2), Computed(0)]);
@@ -181,14 +181,14 @@ fn what_names_a_deleted_channel_goes_and_comes_back() {
     let after = all_of(&app);
     let d = &app.docs[0];
     assert_eq!(names(d), ["Ua", "Uc", "Ia", "F", "Y", "D0", "D2", "D3"]);
-    let marks: Vec<CommentKind> = d.comments.iter().map(|c| c.kind.clone()).collect();
+    let marks: Vec<MarkKind> = d.marks.iter().map(|c| c.kind.clone()).collect();
     assert_eq!(
         marks,
         [
-            CommentKind::Moment { pos: 10 },
-            CommentKind::Level { chan: Analog(2), value: 6.0, from: 3, to: 9 },
-            CommentKind::Area { chan_from: Analog(1), chan_to: Digital(2), from: 3, to: 9 },
-            CommentKind::Level { chan: Computed(0), value: 7.0, from: 3, to: 9 },
+            MarkKind::moment(ChanKey::Analog(0), 10),
+            MarkKind::level(Analog(2), 6.0, 3, 9),
+            MarkKind::area(Analog(1), Digital(2), 3, 9),
+            MarkKind::level(Computed(0), 7.0, 3, 9),
         ]
     );
     assert_eq!(d.hviz, [HVizir::default(), HVizir { shown: true, chan: Some(Computed(0)), value: 3.0 }]);
@@ -883,7 +883,7 @@ fn names_read_in_another_code_page_meanwhile() {
         let (mut app, dir) = cyrillic();
         app.append_computed(&[("X".into(), "\"Шб\"*2".into()), ("Y".into(), "\"X\"+\"Шв\"".into())]).unwrap();
         let d = &mut *app.docs[0];
-        d.comments = vec![Comment::new(CommentKind::Area { chan_from: Analog(1), chan_to: Analog(2), from: 3, to: 9 })];
+        d.marks = vec![Mark::area(Analog(1), Analog(2), 3, 9)];
         d.rx_pairs = vec![ChanPair::new("Шб", "Шв")];
         app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("Шб".into());
         app.docs[0].undo.clear();
@@ -898,7 +898,7 @@ fn names_read_in_another_code_page_meanwhile() {
         for (n, c) in app.docs[0].computed.iter().enumerate() {
             s = s.replace(&format!("None, {})", c.seq), &format!("None, #{n})"));
         }
-        for c in &app.docs[0].comments {
+        for c in &app.docs[0].marks {
             s = s.replace(&format!("{:?}", c.id), "");
         }
         s

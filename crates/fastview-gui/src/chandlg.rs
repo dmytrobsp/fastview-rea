@@ -1768,18 +1768,17 @@ mod tests {
         assert_eq!(d.chans[0].group, Some(3), "no dissolve from the header");
     }
 
-    /// A level keeps the name it was made on: renaming its channel unbinds
-    /// it (not drawn, saved with that name), renaming back binds it again.
+    /// A mark is on the channel, whatever it is called: a rename leaves it there.
     #[test]
-    fn a_rename_unbinds_a_level_by_name() {
-        use crate::comments::{Comment, CommentKind};
+    fn a_rename_leaves_a_level_on_its_channel() {
+        use crate::marks::{Mark, MarkKind};
         let mut d = demo_doc();
         let old = d.osc.analog[0].id.clone();
-        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
+        d.marks.push(Mark::level(ChanKey::Analog(0), 1.0, 10, 20));
         assert_eq!(rename(&mut d, ChanKey::Analog(0), "Новое"), Ok(()));
-        assert!(matches!(&d.comments[0].kind, CommentKind::Kept(r) if matches!(&r.kind, fvb_core::recset::CommentKindRec::Level { channel, .. } if *channel == old)));
+        assert_eq!(d.marks[0].kind, MarkKind::level(ChanKey::Analog(0), 1.0, 10, 20));
         assert_eq!(rename(&mut d, ChanKey::Analog(0), &old), Ok(()));
-        assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(0), .. }));
+        assert_eq!(d.marks[0].kind, MarkKind::level(ChanKey::Analog(0), 1.0, 10, 20));
     }
 
     /// A renamed channel shows its file name after the new one.

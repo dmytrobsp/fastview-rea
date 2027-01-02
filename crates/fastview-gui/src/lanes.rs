@@ -8,8 +8,9 @@
 //! selected channels, a comment's). Lanes have a minimum
 //! height and the view scrolls vertically when there are many channels.
 
-use crate::app::{App, ChanKey, Command, CommentEdit, Doc, PressedRow, RectZoom, TimeUnit, ValueMode};
+use crate::app::{App, ChanKey, Command, Doc, PressedRow, RectZoom, TimeUnit, ValueMode};
 use crate::i18n::{tr, tr_args};
+use crate::marks::{Mark, MarkEdit, MarkKind};
 use crate::oscgeom::{self as g, PixelLines};
 use crate::chansel::{select_click, ChanFlag, ItemState, SelClick};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
@@ -229,6 +230,8 @@ pub struct LaneFrame<'a> {
     /// The window the horizontal visors read their value from: the lane's min / max as the loop left
     /// them, which for a lane without a finite sample is (DBL_MAX, -DBL_MAX) (#244).
     pub vranges: Vec<(f64, f64)>,
+    /// The marks: the document's, on the screen with the one that is dragged now.
+    pub marks: &'a [Mark],
 }
 
 impl<'a> LaneFrame<'a> {
@@ -239,7 +242,7 @@ impl<'a> LaneFrame<'a> {
         let ruler_top = ruler_bottom - g::ruler_h();
         let v_bottom = if doc.diff_band { g::band_visor_end(ruler_top) } else { ruler_top };
         let (f, n) = (doc.xscale.unwrap_or(1.0), doc.osc.sample_count());
-        LaneFrame { doc, f, first, n, x0, left, right, top, plot_bottom: ruler_bottom - band_h(doc), v_bottom, ruler_top, ruler_bottom, rows, tops, ranges, vranges }
+        LaneFrame { doc, f, first, n, x0, left, right, top, plot_bottom: ruler_bottom - band_h(doc), v_bottom, ruler_top, ruler_bottom, rows, tops, ranges, vranges, marks: &doc.marks }
     }
 
     /// The frame for [`hit_test`] and the lanes under a point.
@@ -249,7 +252,7 @@ impl<'a> LaneFrame<'a> {
 
     /// The painter of the lanes, the ruler, the band and the vertical visors on this frame.
     pub fn osc_view(&self, print: bool, hover: Option<Pos2>) -> OscView<'a> {
-        OscView { doc: self.doc, unit: self.doc.time_unit, f: self.f, first: self.first, n: self.n, left: self.left, right: self.right, x0: self.x0, print, hover }
+        OscView { doc: self.doc, unit: self.doc.time_unit, f: self.f, first: self.first, n: self.n, left: self.left, right: self.right, x0: self.x0, print, hover, marks: self.marks }
     }
 
     /// The row of horizontal visor `j`; none without a channel of a lane laid out, or before its first show gave it a
@@ -259,16 +262,22 @@ impl<'a> LaneFrame<'a> {
         hv.chan.filter(|_| !hv.value.is_nan()).and_then(|ch| rows.iter().position(|r| r.has(ch))).map(|li| hviz_y(hv.value, tops[li], rows[li].h, vranges[li].0, vranges[li].1))
     }
 
-    /// A level line uses its channel's current
+    /// A level line, `v` as the mark keeps it, uses its channel's current
     /// range — a digital channel its raw 0 / 1 window, the line snapped —
-    /// outside it the line is neither drawn nor hit.
+    /// outside it the line is neither drawn nor hit; but one so far off that the lane was not made high enough for it
+    /// ([`Doc::levels_on`]) stands at the lane's edge.
     pub fn level_y(&self, k: ChanKey, v: f64) -> Option<g::LevelY> {
+        let mut v = self.doc.shown_level(k, v);
+        if let Some(li) = self.rows.iter().position(|r| r.has(k)).filter(|&li| analog_kind(self.doc, k) && !self.doc.limited(&self.rows[li].members)) {
+            let (lo, hi) = self.ranges[li];
+            v = v.max(lo).min(hi);
+        }
         level_place(self.doc, (&self.rows, &self.tops, &self.ranges), k, v)
     }
 
-    /// `f` with what the comments need of the frame. `x_of` is the caller's: the screen takes [`g::x_at`], the print
+    /// `f` with what the marks need of the frame. `x_of` is the caller's: the screen takes [`g::x_at`], the print
     /// [`g::x_of`], and the two multiply in a different order (they can differ in the last bit before the rounding).
-    pub fn with_comment_geo<R>(&self, x_of: &dyn Fn(f64) -> f32, f: impl FnOnce(&crate::comments::Geo) -> R) -> R {
+    pub fn with_comment_geo<R>(&self, x_of: &dyn Fn(f64) -> f32, f: impl FnOnce(&crate::marks::Geo) -> R) -> R {
         let (doc, rows, tops) = (self.doc, &self.rows, &self.tops);
         let lane_of = |k: ChanKey| {
             rows.iter().position(|r| r.has(k)).map(|li| (tops[li], rows[li].h))
@@ -278,7 +287,10 @@ impl<'a> LaneFrame<'a> {
         let time_at = |k: usize| doc.osc.time.get(k).copied().unwrap_or(0.0) - t0;
         let us_at = |k: usize| g::micros(time_at(k));
         let abs_at = |dt: i64| fvb_core::comtrade::moment_time_text(&doc.osc.stamps, doc.osc.rev_year, dt);
-        f(&crate::comments::Geo { x_of, lane: &lane_of, value_y: &level_y, top: self.top, v_bottom: self.v_bottom, us: &us_at, abs: &abs_at })
+        let seen = |m: &Mark| doc.mark_applies(m);
+        let words = |m: &Mark| doc.mark_words(m);
+        let level = |k: ChanKey, v: f64| doc.shown_level(k, v);
+        f(&crate::marks::Geo { x_of, lane: &lane_of, value_y: &level_y, top: self.top, v_bottom: self.v_bottom, seen: &seen, last: self.n.saturating_sub(1), words: &words, level: &level, us: &us_at, abs: &abs_at })
     }
 }
 
@@ -350,19 +362,19 @@ impl<'a> LaneView<'a> {
     }
 
     /// [`LaneFrame::with_comment_geo`] with the screen's x.
-    fn with_comment_geo<R>(&self, f: impl FnOnce(&crate::comments::Geo) -> R) -> R {
+    fn with_comment_geo<R>(&self, f: impl FnOnce(&crate::marks::Geo) -> R) -> R {
         self.fr.with_comment_geo(&|k| self.x_of(k), f)
     }
 
-    /// The first comment at `pos` and its part there.
-    fn comment_at(&self, pos: Pos2) -> Option<(usize, crate::comments::Part)> {
-        self.with_comment_geo(|cgeo| self.fr.doc.comments.iter().enumerate().find_map(|(i, c)| crate::comments::hit(c, pos, cgeo).map(|part| (i, part))))
+    /// The first mark at `pos` and its part there.
+    fn comment_at(&self, pos: Pos2) -> Option<(usize, crate::marks::Part)> {
+        self.with_comment_geo(|cgeo| self.fr.marks.iter().enumerate().find_map(|(i, c)| crate::marks::hit(c, pos, cgeo).map(|part| (i, part))))
     }
 
     /// The drag / cursor test: the first unlocked element
     /// with a grabbable part (an area's top and bottom border have none).
-    fn part_at(&self, pos: Pos2) -> Option<crate::comments::Part> {
-        self.with_comment_geo(|cgeo| self.fr.doc.comments.iter().filter(|c| !c.locked).find_map(|c| crate::comments::hit(c, pos, cgeo).filter(|&part| part != 0)))
+    fn part_at(&self, pos: Pos2) -> Option<crate::marks::Part> {
+        self.with_comment_geo(|cgeo| self.fr.marks.iter().filter(|c| !c.locked).find_map(|c| crate::marks::hit(c, pos, cgeo).filter(|&part| part != 0)))
     }
 }
 
@@ -544,23 +556,16 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
         },
         Lane::Digital(_) | Lane::Axis(_) => return (0.0, 1.0),
     }
+    // A level above or below the curve is seen too, but for limits of the user's own.
+    if lo <= hi && !doc.limited(&r.members) {
+        for v in doc.levels_on(&r.members, (lo, hi)) {
+            (lo, hi) = (lo.min(v), hi.max(v));
+        }
+    }
     if lo > hi {
         (0.0, 0.0)
     } else {
         (lo, hi)
-    }
-}
-
-/// A level's range for its edit's commit: the scale its lane is drawn on (a group lane's union, a formula channel's
-/// displayed series), the whole record; `None` when the channel does not resolve (#405).
-fn level_range(doc: &crate::app::Doc, chan: crate::app::ChanKey) -> Option<(f64, f64)> {
-    use crate::app::ChanKey;
-    match chan {
-        ChanKey::Analog(i) if i >= doc.osc.analog.len() => None,
-        ChanKey::Computed(j) if j >= doc.computed.len() => None,
-        ChanKey::Digital(k) if k < doc.osc.digital.len() => Some((0.0, 1.0)),
-        ChanKey::Digital(_) | ChanKey::Axis(_) => None,
-        _ => lane_layout(doc).iter().find(|r| r.has(chan)).map(|r| row_range(doc, r)),
     }
 }
 
@@ -703,7 +708,10 @@ impl App {
         let doc = &self.docs[ai];
 
         // ---- layout ----
-        let lv = LaneView::new(doc, full);
+        let dragged = self.drags.comment_drag.as_ref().filter(|_| self.drags.drag_doc.is_none_or(|s| s == serial)).map(|d| d.0.clone());
+        let marks = doc.marks_with(dragged.as_ref());
+        let mut lv = LaneView::new(doc, full);
+        lv.fr.marks = &marks;
         let LaneView { ref fr, client, left_w, vmin, hmax, .. } = lv;
         let LaneFrame { left, right: plot_right, plot_bottom, ruler_bottom, .. } = *fr;
         self.geo.view_left = left_w;

@@ -86,12 +86,12 @@ impl OscView<'_> {
         painter.px_hline(self.x0..=client_right, g::px_at(ruler_top, lw), Stroke::new(lw, crate::theme::LANE_BORDER));
         // Positions: leftW + trunc((s − first)·25·f).
         let bx = |k: usize| left + ((k as f64 - self.first as f64) * g::px_per_sample() * self.f).trunc() as f32;
-        // Labels: В1 В2 В3 first, then the comment moments by sample; one is
+        // Labels: В1 В2 В3 first, then the moments among the marks by sample; one is
         // dropped when its cell ±3 px overlaps a placed one; only x > leftW.
         // A map by sample: a later moment on the same sample
         // replaces the earlier one.
-        let moments: std::collections::BTreeMap<usize, Option<&str>> = doc.comments.iter().filter_map(|c| c.moment().map(|k| (k, (!c.hidden).then_some(c.text.as_str())))).collect();
-        let order = self.viz().iter().filter(|v| v.1).map(|v| (v.0, None)).chain(moments.iter().map(|(&k, &t)| (k, t))).collect::<Vec<_>>();
+        let moments: std::collections::BTreeMap<usize, Option<String>> = self.marks.iter().filter(|m| doc.mark_applies(m)).filter_map(|m| m.moment().map(|k| (k, (!m.hidden).then(|| doc.mark_words(m))))).collect();
+        let order = self.viz().iter().filter(|v| v.1).map(|v| (v.0, None)).chain(moments.iter().map(|(&k, t)| (k, t.as_deref()))).collect::<Vec<_>>();
         let mut taken: Vec<(f32, f32)> = Vec::new();
         let label_mid = ruler_top - crate::dpi::zs(18.0);
         for (k, text) in order {
@@ -126,7 +126,7 @@ impl OscView<'_> {
         let dim_down = (lw + (label_mid - band_top) + num_h / 2.0 + gap - end) / 2.0;
         let dim_y = band_top + (dim_down / px).round() * px;
         // An end tick stays under the visor painted over it: it ends a device pixel higher, as the last row of a line can
-        // be half transparent. (A comment moment's line covers its tick on paper only; on screen it stops over the band.)
+        // be half transparent. (A moment's line covers its tick on paper only; on screen it stops over the band.)
         let ticks = dim_y - end..=(dim_y + end).min(g::band_visor_end(ruler_top) - px);
         for w in marks.windows(2) {
             let (xa, xb) = (w[0].0, w[1].0);

@@ -10,7 +10,7 @@ type OpenDialog = fn(&mut App, &std::path::Path);
 fn every_dialog() -> Vec<(&'static str, OpenDialog)> {
     use app::Command as C;
     let dialogs: Vec<(&str, OpenDialog)> = vec![
-        ("diagram comment", |a, _| a.slots.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() })),
+        ("diagram comment", |a, _| a.slots.comment_edit = Some(crate::marks::MarkEdit { idx: 0, text: "x".into() })),
         ("channels", |a, _| a.dispatch(C::ChannelsDialog)),
         ("header comment text", |a, _| a.dlg.hdr_edit = Some(crate::recdlg::HdrEdit { text: "x".into() })),
         ("names encoding", |a, _| {

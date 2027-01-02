@@ -4,8 +4,8 @@
 //! Save As writes them as channels, and they are no copies any more. A copy of a computed channel is a second one with the
 //! same formula, of a pasted lane a second lane: these know of no original.
 
-use super::delete::{DeleteStep, Taken};
-use super::{complex, DroppedComment, UndoStep};
+use super::delete::{Chan, DeleteStep, Taken};
+use super::{complex, DroppedMark, UndoStep};
 use crate::app::{App, ChanKey, Computed, Copying, Doc};
 use crate::lanesize::ViewStep;
 use crate::merge_ui::{ClipChan, PENDING};
@@ -71,19 +71,19 @@ impl Doc {
     }
 
     /// The numbers of the originals that are there.
-    fn marks(&self) -> HashSet<u64> {
+    fn original_marks(&self) -> HashSet<u64> {
         self.record_channels().filter_map(|k| self.copying(k).mark).collect()
     }
 
     /// The copies whose originals are there.
     pub(super) fn copies(&self) -> BTreeSet<ChanKey> {
-        let marks = self.marks();
+        let marks = self.original_marks();
         self.record_channels().filter(|&k| self.copying(k).of.is_some_and(|m| marks.contains(&m))).collect()
     }
 
     /// Whether there is a channel left of a copy whose original has been deleted.
     pub(super) fn has_lone_copy(&self) -> bool {
-        let marks = self.marks();
+        let marks = self.original_marks();
         self.record_channels().any(|k| self.copying(k).of.is_some_and(|m| !marks.contains(&m)))
     }
 
@@ -106,7 +106,7 @@ impl Doc {
         if !self.record_channels().any(|k| self.copied(k)) {
             return;
         }
-        let (marks, places) = (self.marks(), self.places_in_file());
+        let (marks, places) = (self.original_marks(), self.places_in_file());
         let mut n = 0;
         for (i, k) in self.record_channels().enumerate() {
             let Some(mark) = self.copying(k).of.filter(|m| gone || marks.contains(m)) else { continue };
@@ -141,11 +141,13 @@ impl Doc {
         !keys.is_empty() && (takes == 0 || takes <= self.room_for_copies())
     }
 
-    /// Makes the copies the settings say, in place of those there are; the marks that were on these. What is not a copy of a
+    /// Makes the copies the settings say, in place of those there are; the marks that were on these, but for one on a copy that
+    /// comes again under its name (#706): it stays there, as does a horizontal visor. What is not a copy of a
     /// channel of the record, or has the name of one, is none; more than a record can have without the question about its
     /// size, or than it has channels, are not made, which [`super::DocSet::cut`] says.
-    pub(super) fn read_copies(&mut self) -> Vec<DroppedComment> {
+    pub(super) fn read_copies(&mut self) -> Vec<DroppedMark> {
         let there = self.copies();
+        let (were, visors) = (self.record_idents(false), self.hviz);
         // (Their sections go with them, but the tree has those of the ones to come already.)
         let tree = (!there.is_empty()).then(|| self.set.tree.clone());
         let dropped = if there.is_empty() { Vec::new() } else { self.take_copies(&there) };
@@ -177,7 +179,21 @@ impl Doc {
         if !new.analog.is_empty() || !new.digital.is_empty() {
             self.put_new(new);
         }
-        dropped
+        if there.is_empty() {
+            return dropped;
+        }
+        let now = self.record_idents(false);
+        let record = |k: ChanKey| now.iter().find(|n| Some(&n.1) == were.iter().find(|w| w.0 == k).map(|w| &w.1)).map(|n| n.0);
+        for (h, was) in self.hviz.iter_mut().zip(visors).filter(|(h, _)| h.chan.is_none()) {
+            if let Some(k) = was.chan.filter(|k| !matches!(k, ChanKey::Computed(_))).and_then(record) {
+                *h = crate::app::HVizir { chan: Some(k), ..was };
+            }
+        }
+        let computed: Vec<u64> = self.computed.iter().map(|c| c.seq).collect();
+        self.put_back_where(dropped, &|c| match c {
+            Chan::Record(k) => record(k),
+            Chan::Computed(seq) => computed.iter().position(|s| *s == seq).map(ChanKey::Computed),
+        })
     }
 
     /// A copy of the record's channel `k` called `name`, to stand below it and the copies it has.
@@ -196,13 +212,13 @@ impl Doc {
             (ChanKey::Analog(i), Some(ChanKey::Analog(at))) => {
                 let mut chan = self.osc.analog[i].clone();
                 chan.id = name;
-                let view = crate::app::ChanView { copying, group: None, order: None, custom_color: true, ..self.chans[i].clone() };
+                let view = crate::app::ChanView { copying, lane: None, group: None, order: None, custom_color: true, ..self.chans[i].clone() };
                 new.analog.push(Taken { at: at + 1, chan, view, raw: Some(raw), key: Some(key) });
             }
             (ChanKey::Digital(i), Some(ChanKey::Digital(at))) => {
                 let mut chan = self.osc.digital[i].clone();
                 chan.id = name;
-                let view = (self.digital_visible.get(i).copied().unwrap_or(true), crate::app::DigFlags { copying, order: None, ..self.dig(i) });
+                let view = (self.digital_visible.get(i).copied().unwrap_or(true), crate::app::DigFlags { copying, lane: None, order: None, ..self.dig(i) });
                 new.digital.push(Taken { at: at + 1, chan, view, raw: Some(raw), key: Some(key) });
             }
             _ => {}
@@ -320,7 +336,7 @@ impl Doc {
                 UndoStep::Record(r) => ids(&r.osc, &r.keys) != now,
                 UndoStep::Settings(s) => ids(&s.record.osc, &s.record.keys) != now,
                 UndoStep::Delete(s) => s.of_record_channels(),
-                UndoStep::View(_) => false,
+                UndoStep::View(_) | UndoStep::Marks(_) => false,
             };
             let from = steps.iter().rposition(other).map_or(0, |i| i + 1);
             steps.drain(..from);
@@ -336,7 +352,7 @@ impl Doc {
                         after.keep_colours(&kept);
                         continue;
                     }
-                    UndoStep::Delete(_) | UndoStep::View(_) => continue,
+                    UndoStep::Delete(_) | UndoStep::View(_) | UndoStep::Marks(_) => continue,
                 };
                 // (The colours of a step are its lanes'.)
                 r.chans.iter_mut().for_each(|c| c.copying = Copying::default());

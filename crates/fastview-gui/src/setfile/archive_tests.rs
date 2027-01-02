@@ -3,7 +3,7 @@
 use super::delete_tests::{all_of, at};
 use super::new_record_tests::{again, opened};
 use crate::app::{App, ChanKey, Command, Doc, HVizir, ValueMode};
-use crate::comments::{Comment, CommentKind};
+use crate::marks::{Mark, MarkKind};
 use crate::diagram::ChanPair;
 use crate::oscgeom::Window;
 use crate::timeaxis::AxisZero;
@@ -184,14 +184,17 @@ fn check(app: &App, b: &App, merged: Option<f64>, tag: &str) {
     // (A channel made of a formula one that is gone has its unit without the prefix.)
     let times = |d: &Doc, k: ChanKey| if let ChanKey::Computed(j) = k { fvb_core::units::normalize(d.computed[j].unit.trim()).mult } else { 1.0 };
     let marks = |d: &Doc| {
-        let one = |c: &Comment| {
+        let one = |c: &Mark| {
             let mut c = c.clone();
-            if let CommentKind::Level { chan, value, .. } = &mut c.kind {
+            if let MarkKind::Level { chan, value, .. } = &mut c.kind {
                 *value *= times(d, *chan);
             }
-            format!("{:?}", d.comment_rec(&c))
+            let on: Vec<String> = c.chans().map(|k| d.key_name(k)).collect();
+            // (A formula channel that is gone is a channel of the record there.)
+            c.chans_mut().for_each(|k| *k = ChanKey::Analog(0));
+            format!("{on:?} {:?} {:?} {:?} {:?}", c.kind, c.text, c.locked, c.hidden)
         };
-        sorted(d.comments.iter().map(one).collect())
+        sorted(d.marks.iter().map(one).collect())
     };
     assert_eq!(marks(d), marks(e), "{tag}: the marks");
     assert_eq!((&d.rx_pairs, &d.dif_pairs), (&e.rx_pairs, &e.dif_pairs), "{tag}: the pairs");
@@ -247,8 +250,8 @@ fn dress(app: &mut App) {
     d.computed[1].invert = true;
     d.dig_mut(1).invert = true;
     let (ia, kv) = (at(d, "Ia"), at(d, "Kv"));
-    d.comments.push(Comment { text: "рівень".into(), ..Comment::new(CommentKind::Level { chan: kv, value: 1.25, from: 10, to: 90 }) });
-    d.comments.push(Comment { text: "moment".into(), ..Comment::new(CommentKind::Moment { pos: 33 }) });
+    d.marks.push(Mark::level(kv, 1.25, 10, 90).said("рівень"));
+    d.marks.push(Mark::moment_at(ChanKey::Analog(0), 33).said("moment"));
     d.hviz[0] = HVizir { shown: true, chan: Some(ia), value: -0.5 };
     (d.main_cursor, d.v_shown[0], d.v1_placed) = (123, true, true);
     d.rx_pairs = vec![ChanPair { a: "Ua".into(), b: "Ia".into(), on: true }];
@@ -806,8 +809,8 @@ fn chain(seed: u64, done: &mut BTreeMap<&'static str, usize>) {
                 if app.docs[0].pending.iter().len() > 0 {
                     continue;
                 }
-                app.docs[0].comments.push(Comment { text: "рівень \"1\"".into(), ..Comment::new(CommentKind::Level { chan: k, value: 1.5, from: 5, to: 60 }) });
-                app.docs[0].comments.push(Comment { text: "м".into(), ..Comment::new(CommentKind::Moment { pos: 1 + random(300) }) });
+                app.docs[0].marks.push(Mark::level(k, 1.5, 5, 60).said("рівень \"1\""));
+                app.docs[0].marks.push(Mark::moment_at(ChanKey::Analog(0), 1 + random(300)).said("м"));
                 "marks"
             }
             7 => {

@@ -7,6 +7,7 @@ use crate::app::{App, ChanKey, ColorTarget, Doc, NamePart, TimeUnit, ValueMode};
 use crate::lanes::{AxisCmd, MenuCmd};
 use crate::timeaxis::AxisZero;
 use eframe::egui::{self, Color32};
+use crate::marks::MarkKind;
 use fvb_core::recset::{CommentKindRec, CommentRec};
 use std::collections::{BTreeMap, BTreeSet};
 use ChanKey::{Analog, Digital};
@@ -839,11 +840,11 @@ fn a_merged_channel_back_has_a_name_of_its_own() {
         app.merge_records();
         let merged = app.docs[0].osc.analog[2].id.clone();
         make(&mut app, "Over", &format!("\"{merged}\"*3"));
-        let level = crate::comments::CommentKind::Level { chan: Analog(2), value: 1.0, from: 1, to: 9 };
-        app.docs[0].comments.push(crate::comments::Comment::new(level));
+        let level = MarkKind::level(Analog(2), 1.0, 1, 9);
+        app.docs[0].marks.push(crate::marks::Mark::new(level));
         app.undo();
         app.undo();
-        assert!(app.docs[0].comments.is_empty());
+        assert!(app.docs[0].marks.is_empty());
         let taken = if how.ends_with("letters") { merged.to_lowercase() } else { merged.clone() };
         make(&mut app, &taken, "Ua*7");
         let own = value(&app, &taken);
@@ -857,7 +858,7 @@ fn a_merged_channel_back_has_a_name_of_its_own() {
             }
             assert_eq!(app.docs[0].osc.analog[2].id, merged, "{how}: its name in the file");
             assert_eq!(value(&app, "Over"), 3.0 * value(&app, "Ub"), "{how}");
-            assert!(matches!(app.docs[0].comments[..], [crate::comments::Comment { kind: crate::comments::CommentKind::Level { chan: Analog(2), .. }, .. }]), "{how}: {:?}", app.docs[0].comments);
+            assert!(matches!(app.docs[0].marks[..], [crate::marks::Mark { kind: MarkKind::Level { chan: Analog(2), .. }, .. }]), "{how}: {:?}", app.docs[0].marks);
             app.undo();
             app.undo();
             fresh(&mut app, how);
@@ -1266,14 +1267,14 @@ fn a_channel_made_after_a_load_keeps_what_it_has() {
     assert_eq!(app.docs[0].osc.analog[3].id, "Loaded");
     make(&mut app, "Current", "Ua*4");
     make(&mut app, "Z", "Current*2");
-    let level = crate::comments::CommentKind::Level { chan: ChanKey::Computed(0), value: 1.0, from: 1, to: 9 };
-    app.docs[0].comments.push(crate::comments::Comment::new(level));
+    let level = MarkKind::level(ChanKey::Computed(0), 1.0, 1, 9);
+    app.docs[0].marks.push(crate::marks::Mark::new(level));
     app.docs[0].hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 3.0 };
     app.undo();
     fresh(&mut app, "undone");
     let c = at(&app.docs[0], "Current_2");
     assert_eq!((app.docs[0].osc.analog[3].id.as_str(), value(&app, "Z")), ("Current", 8.0 * value(&app, "Ua")));
-    assert!(matches!(app.docs[0].comments[0].kind, crate::comments::CommentKind::Level { chan, .. } if chan == c));
+    assert!(matches!(app.docs[0].marks[0].kind, MarkKind::Level { chan, .. } if chan == c));
     assert_eq!(app.docs[0].hviz[0].chan, Some(c));
     let ChanKey::Computed(j) = c else { panic!() };
     (app.docs[0].computed[j].mode, app.docs[0].computed[j].height) = (ValueMode::Rms, Some(1.5));
@@ -1283,33 +1284,28 @@ fn a_channel_made_after_a_load_keeps_what_it_has() {
     assert_eq!((c.mode, c.height), (ValueMode::Rms, Some(1.5)));
 }
 
-/// An element without a channel made after a load is not dropped by its redo; one the load dropped is.
+/// A mark of a file whose channel the record has not is kept whatever happens to the others.
 #[test]
-fn a_mark_without_a_channel_stays_through_a_loads_redo() {
+fn a_mark_without_a_channel_stays_through_a_load_and_a_deletion() {
     let (mut app, dir) = opened();
     let set = dir.path().join("other.set");
     let mut t = app.docs[0].set.tree.clone();
     app.docs[0].store_settings(&mut t, false);
     std::fs::write(&set, t.to_file_bytes()).unwrap();
     make(&mut app, "X", "Ua*2");
-    // (A rename leaves an element on the old name without a channel.)
-    let mark = |app: &mut App, n: &str, to: &str| {
-        let chan = at(&app.docs[0], n);
-        app.docs[0].comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Level { chan, value: 1.0, from: 1, to: 9 }));
-        rename(app, n, to);
-        assert!(matches!(app.docs[0].comments.last().unwrap().kind, crate::comments::CommentKind::Kept(_)));
-    };
-    mark(&mut app, "D3", "Before");
-    app.load_settings_from(0, &set);
-    assert!(app.docs[0].comments.is_empty());
     let unbound = CommentRec { kind: CommentKindRec::Level { channel: "Nobody".into(), y: 1.0, from: 1, to: 9 }, text: String::new(), locked: false, visible: true };
-    app.docs[0].comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Kept(Box::new(unbound))));
+    app.docs[0].marks.push(crate::marks::Mark::new(MarkKind::Kept(Box::new(crate::marks::Kept::Old(unbound)))));
+    let was = app.docs[0].marks.clone();
+    app.load_settings_from(0, &set);
+    assert_eq!(app.docs[0].marks, was);
     for _ in 0..2 {
         app.undo();
-        assert_eq!(app.docs[0].comments.len(), 2);
+        assert_eq!(app.docs[0].marks, was);
         app.redo();
-        assert_eq!(app.docs[0].comments.len(), 1);
+        assert_eq!(app.docs[0].marks, was);
     }
+    app.docs[0].removing_channels(|d| d.computed.clear());
+    assert_eq!(app.docs[0].marks, was);
 }
 
 /// The phases are the channels they were chosen for, whatever these are called on the other side of a load.
@@ -1424,20 +1420,22 @@ fn a_combined_lane_goes_with_its_formula() {
 #[test]
 fn marks_come_back_in_their_order() {
     let (mut app, dir) = opened();
+    app.duplicate_channels(0, &[Analog(1)]);
     let set = dir.path().join("other.set");
     let mut t = app.docs[0].set.tree.clone();
     app.docs[0].store_settings(&mut t, false);
     std::fs::write(&set, t.to_file_bytes()).unwrap();
     make(&mut app, "X", "Ua*2");
     app.duplicate_channels(0, &[Analog(0)]);
-    for n in ["X", "Ua (2)", "Ub", "X", "Ua (2)", "Uc"] {
+    for n in ["X", "Ua (2)", "Ub", "X", "Ub (2)", "Uc", "Ub (2)", "Ua (2)", "Ub"] {
         let chan = at(&app.docs[0], n);
-        app.docs[0].comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Level { chan, value: 1.0, from: 1, to: 9 }));
+        app.docs[0].marks.push(crate::marks::Mark::level(chan, 1.0, 1, 9));
     }
-    let of = |app: &App| app.docs[0].comment_names().into_iter().map(|n| n[0].clone().unwrap()).collect::<Vec<_>>();
+    let of = |app: &App| app.docs[0].marks.iter().map(|m| app.docs[0].key_name(m.chans().next().unwrap())).collect::<Vec<_>>();
     let was = of(&app);
     app.load_settings_from(0, &set);
-    assert!(of(&app).len() < was.len());
+    // (The file has the copy of Ub too: it is the same one.)
+    assert_eq!(of(&app), ["Ub", "Ub (2)", "Uc", "Ub (2)", "Ub"]);
     app.undo();
     assert_eq!(of(&app), was);
 }

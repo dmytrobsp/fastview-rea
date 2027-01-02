@@ -9,7 +9,7 @@ pub(super) struct LaneInput<'a> {
     resp: &'a egui::Response,
     hover: Option<Pos2>,
     menu_busy: bool,
-    /// The selected comment, the horizontal visors' rows and the vertical ones (sample, shown).
+    /// The selected mark, the horizontal visors' rows and the vertical ones (sample, shown).
     hot: Option<usize>,
     hrows: [Option<f32>; 2],
     viz: [(usize, bool); 3],
@@ -90,7 +90,7 @@ impl<'a> LaneInput<'a> {
         self.lv.client.contains(p) && p.x < self.lv.fr.right
     }
 
-    /// Both grips yield to what a press would otherwise take there: in the plot a visor, a comment's part, a pasted
+    /// Both grips yield to what a press would otherwise take there: in the plot a visor, a mark's part, a pasted
     /// lane (its time drag); in the edge's own columns a visor on the first sample (drawn on the edge); in the header a
     /// toggle; and Shift+press anywhere (a horizontal visor / a range selection). A visor scrolled off to the left
     /// maps into the header, where it is not drawn: the header's border grip does not yield to it.
@@ -207,9 +207,11 @@ pub(super) enum Act {
     SetVScroll(f32),
     /// The vertical bar's own command: its position (the offset clamps it in the view).
     SetVBar(f32),
-    PlaceComment(crate::comments::Comment, bool),
-    CommentDrag(usize, crate::comments::Part),
-    MoveComment(usize, crate::comments::Part, usize, Option<(ChanKey, Option<f64>)>),
+    /// A new mark, a level in it as it is shown; whether it is dragged out.
+    PlaceComment(Mark, bool),
+    CommentDrag(usize, crate::marks::Part),
+    /// To this sample; the lane under the pointer, the value as it is shown.
+    MoveComment(usize, Option<crate::marks::Under>),
     EndCommentDrag,
     RectZoom(RectZoom),
     MergeDrag(Option<(f32, f64)>),
@@ -478,20 +480,26 @@ impl App {
                 d.vscroll = (-v).clamp(vmin_c, 0.0);
                 d.vbar_pos = Some((v, d.vscroll));
             }
-            Act::PlaceComment(c, drag) => {
+            Act::PlaceComment(mut m, drag) => {
+                if let MarkKind::Level { chan, value, .. } = &mut m.kind {
+                    d.settle_formula_limits(&[*chan]);
+                    *value = d.stored_level(*chan, *value);
+                }
                 // The tools are one-shot: a moment ends here, a level line or
                 // an area when the button is released.
-                d.comments.push(c);
                 if drag {
-                    self.drags.comment_drag = Some((d.comments.len() - 1, 1));
+                    self.drags.comment_drag = Some((m, 1));
                     self.drags.drag_doc = Some(d.serial);
                 } else {
+                    d.mark_step(|all| all.push(m));
                     d.comment_mode = 0;
                 }
             }
             Act::CommentDrag(i, part) => {
-                self.drags.comment_drag = Some((i, part));
-                self.drags.drag_doc = Some(d.serial);
+                if let Some(m) = d.marks.get(i) {
+                    self.drags.comment_drag = Some((m.clone(), part));
+                    self.drags.drag_doc = Some(d.serial);
+                }
             }
             Act::RectZoom(z) => {
                 if matches!(z, RectZoom::Dragging { .. }) {
@@ -511,20 +519,28 @@ impl App {
                 self.lane_step(serial, |d| d.apply_window_zoom(chan, a, b));
                 self.drags.rect_zoom = RectZoom::Off;
             }
-            Act::MoveComment(i, part, k, under) => {
-                if let Some(c) = d.comments.get_mut(i) {
-                    c.drag(part, k, under);
+            Act::MoveComment(k, mut under) => {
+                if let Some((m, part)) = &mut self.drags.comment_drag {
+                    if let Some(u) = under.as_mut().filter(|_| matches!(m.kind, MarkKind::Level { .. })) {
+                        d.settle_formula_limits(&[u.chan]);
+                        u.value = u.value.map(|v| d.stored_level(u.chan, v));
+                    }
+                    m.drag(*part, k, under);
                 }
             }
             Act::EndCommentDrag => {
-                if let Some((i, part)) = self.drags.comment_drag.take() {
-                    if let Some(c) = d.comments.get_mut(i) {
-                        c.normalise();
-                    }
+                if let Some((mut m, part)) = self.drags.comment_drag.take() {
+                    m.normalise();
+                    let id = m.id;
+                    d.mark_step(|all| match all.iter_mut().find(|o| o.id.same(id)) {
+                        Some(o) => *o = m,
+                        None if part == 1 => all.push(m),
+                        None => {}
+                    });
                     // The element stays the selected one (a level
                     // just drawn keeps its 3 px line and its info box
                     // with the pointer still).
-                    d.comment_hot = Some(i);
+                    d.comment_hot = d.mark_at(id);
                     if part == 1 {
                         d.comment_mode = 0;
                     }
@@ -725,7 +741,7 @@ impl App {
         border_press.is_some() || edge_press.is_some()
     }
 
-    /// A press in the view, on no grip: the selection and the toggles in the stats panel; in the plot a visor, a comment,
+    /// A press in the view, on no grip: the selection and the toggles in the stats panel; in the plot a visor, a mark,
     /// a pasted lane, a placement tool, the rectangle zoom, a visor's new place.
     pub(super) fn press_input(&self, inp: &LaneInput, grip_pressed: bool, actions: &mut Vec<Act>) {
         let LaneInput { lv, resp, menu_busy, hot, shift, ctrl, pressed_l, pressed_r, press_pos, .. } = *inp;
@@ -786,19 +802,21 @@ impl App {
                             // a moment in one click; a level line on an analog
                             // lane and an area on any lane are dragged out from
                             // the press.
-                            use crate::comments::{Comment, CommentKind};
                             let lane = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h);
                             match doc.comment_mode {
-                                1 => actions.push(Act::PlaceComment(Comment::new(CommentKind::Moment { pos: k }), false)),
+                                1 => {
+                                    let on = lane.map(|li| rows[li].key).filter(|&c| doc.takes_marks(c)).or_else(|| doc.first_mark_channel());
+                                    actions.extend(on.map(|c| Act::PlaceComment(Mark::new(MarkKind::Time { at: doc.end_at(c, k) }), false)));
+                                }
                                 2 => {
-                                    if let Some((chan, value)) = level_lane_at(doc, pos.y, &geo, ranges) {
-                                        actions.push(Act::PlaceComment(Comment::new(CommentKind::Level { chan, value, from: k, to: k }), true));
+                                    if let Some((chan, value)) = level_lane_at(doc, pos.y, &geo, ranges).filter(|l| doc.takes_marks(l.0)) {
+                                        actions.push(Act::PlaceComment(Mark::new(MarkKind::Level { chan, mode: doc.mark_mode(chan), value, span: Some((k, k)) }), true));
                                     }
                                 }
                                 _ => {
-                                    if let Some(li) = lane.filter(|&li| rows[li].key.is_channel()) {
-                                        let key = rows[li].key;
-                                        actions.push(Act::PlaceComment(Comment::new(CommentKind::Area { chan_from: key, chan_to: key, from: k, to: k }), true));
+                                    if let Some(li) = lane.filter(|&li| doc.takes_marks(rows[li].key)) {
+                                        let end = doc.end_at(rows[li].key, k);
+                                        actions.push(Act::PlaceComment(Mark::new(MarkKind::Interval { a: end, b: end, vertical: false }), true));
                                     }
                                 }
                             }
@@ -826,7 +844,7 @@ impl App {
     }
 
     /// The pointer drags of the plot: the rectangle zoom (its rubber line is painted here, over everything), a pasted
-    /// lane in time, a comment, a visor.
+    /// lane in time, a mark, a visor.
     pub(super) fn drag_input(&self, ui: &egui::Ui, painter: &egui::Painter, inp: &LaneInput, actions: &mut Vec<Act>) {
         let LaneInput { lv, own, .. } = *inp;
         let client = lv.client;
@@ -859,14 +877,14 @@ impl App {
                 actions.push(Act::MergeDrag(None));
             }
         }
-        if let (Some((ci, part)), Some(pos), true) = (self.drags.comment_drag, ui.input(|i| i.pointer.interact_pos()), own) {
+        if let (true, Some(pos), true) = (self.drags.comment_drag.is_some(), ui.input(|i| i.pointer.interact_pos()), own) {
             if ui.input(|i| i.pointer.primary_down()) {
                 let k = lv.sample_at(pos.x.clamp(left, plot_right.max(left)));
-                let under = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h && r.key.is_channel()).map(|li| {
-                    let v = analog_kind(doc, rows[li].key).then(|| g::y_value(pos.y, tops[li], rows[li].h, ranges[li].0, ranges[li].1));
-                    (rows[li].key, v)
+                let under = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h && doc.takes_marks(r.key)).map(|li| {
+                    let value = analog_kind(doc, rows[li].key).then(|| g::y_value(pos.y, tops[li], rows[li].h, ranges[li].0, ranges[li].1));
+                    crate::marks::Under { chan: rows[li].key, mode: doc.mark_mode(rows[li].key), value }
                 });
-                actions.push(Act::MoveComment(ci, part, k, under));
+                actions.push(Act::MoveComment(k, under));
             } else {
                 actions.push(Act::EndCommentDrag);
             }
@@ -899,7 +917,7 @@ impl App {
         }
     }
 
-    /// The double click (a grip's reset, a comment's editor, a name's rename) and the right click (the menus).
+    /// The double click (a grip's reset, a mark's words, a name's rename) and the right click (the menus).
     pub(super) fn click_input(&self, inp: &LaneInput, name_rects: &[(usize, Rect)], actions: &mut Vec<Act>) {
         let LaneInput { lv, resp, menu_busy, hot, now_t, dbl_delay, .. } = *inp;
         let LaneFrame { doc, left, ref rows, .. } = lv.fr;
@@ -1311,17 +1329,15 @@ impl App {
     }
 
     pub(super) fn open_comment_editor(&mut self, ai: usize, idx: usize) {
-        if let Some(c) = self.docs.get(ai).and_then(|d| d.comments.get(idx)) {
-            self.slots.comment_edit = Some(CommentEdit { idx, text: c.text.clone() });
+        if let Some(text) = self.docs.get(ai).and_then(|d| Some(d.mark_words(d.marks.get(idx)?))) {
+            self.slots.comment_edit = Some(MarkEdit { idx, text });
         }
     }
 
     /// «Змінити рівень»: an edit over the level line pre-filled
     /// with `%.2f`. The commit (the level branch of the inline edit's commit)
-    /// on Enter or a press elsewhere: `_wtof` of the text, stored only if the
-    /// element selected NOW is a level whose channel resolves and the value
-    /// lies within the channel's whole-record [min, max] — else dropped —;
-    /// the document is marked modified either way. Esc just closes.
+    /// on Enter or a press elsewhere: `_wtof` of the text, for the mark selected NOW when
+    /// that is a level: one step of the history. It may lie above or below the curve. Esc just closes.
     pub(super) fn level_edit_ui(&mut self, ui: &mut egui::Ui, ai: usize, at: Option<Rect>) {
         let Some((i, mut text)) = self.drags.level_edit.take() else { return };
         self.drags.level_seen = ui.ctx().cumulative_pass_nr();
@@ -1377,19 +1393,17 @@ impl App {
     pub(super) fn finish_level(&mut self, ai: usize, text: &str) {
         let v = crate::chandlg::wtof(text);
         let d = &mut self.docs[ai];
-        let target = d.comment_hot;
-        let range = target.and_then(|t| d.comments.get(t)).and_then(|c| match c.kind {
-            crate::comments::CommentKind::Level { chan, .. } => level_range(d, chan),
-            _ => None,
-        });
-        if let (Some(t), Some((lo, hi))) = (target, range) {
-            if (lo..=hi).contains(&v) {
-                if let crate::comments::CommentKind::Level { value, .. } = &mut d.comments[t].kind {
+        let level = |d: &Doc| d.comment_hot.and_then(|t| if let MarkKind::Level { chan, value, .. } = d.marks.get(t)?.kind { Some((t, chan, d.shown_level(chan, value))) } else { None });
+        // (A level closed with the text it was opened with stays the one it was.)
+        if let Some((t, chan, _)) = level(d).filter(|l| v.is_finite() && text != format!("{:.2}", l.2)) {
+            d.settle_formula_limits(&[chan]);
+            let v = d.stored_level(chan, v);
+            d.mark_step(|all| {
+                if let MarkKind::Level { value, .. } = &mut all[t].kind {
                     *value = v;
                 }
-            }
+            });
         }
-        d.set.modified = true;
     }
 }
 

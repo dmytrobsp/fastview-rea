@@ -2,7 +2,7 @@
 //! no longer the one in its file ([`super::own_set`]).
 
 use crate::app::{App, ChanKey, Command, Doc, HVizir};
-use crate::comments::{Comment, CommentKind};
+use crate::marks::{Mark, MarkKind};
 use eframe::egui;
 use fvb_core::recset::SetTree;
 use std::path::{Path, PathBuf};
@@ -201,13 +201,13 @@ fn the_parameters_alone_fit_the_file() {
             d.chans[i].invert = true;
         }
         d.recompute_signals();
-        let level = |chan| Comment::new(CommentKind::Level { chan, value: 5.0, from: a, to: b });
-        d.comments = vec![Comment::new(CommentKind::Moment { pos: a }), level(u), level(f), level(g), level(t), Comment::new(CommentKind::Area { chan_from: u, chan_to: t, from: a, to: b })];
+        let level = |chan| Mark::level(chan, 5.0, a, b);
+        d.marks = vec![Mark::moment_at(ChanKey::Analog(0), a), level(u), level(f), level(g), level(t), Mark::area(u, t, a, b)];
         if earlier > 0.0 {
             // Before the own record's first sample, and across it.
-            d.comments.push(Comment::new(CommentKind::Moment { pos: 3 }));
-            d.comments.push(Comment::new(CommentKind::Level { chan: u, value: 1.0, from: 2, to: 9 }));
-            d.comments.push(Comment::new(CommentKind::Level { chan: u, value: 7.0, from: 2, to: a }));
+            d.marks.push(Mark::moment_at(ChanKey::Analog(0), 3));
+            d.marks.push(Mark::level(u, 1.0, 2, 9));
+            d.marks.push(Mark::level(u, 7.0, 2, a));
         }
         let pair = |a: &str, b: &str| crate::diagram::ChanPair { a: a.into(), b: b.into(), on: true };
         d.dif_pairs = vec![pair("U1", "I1"), pair("U1", &their)];
@@ -241,13 +241,13 @@ fn the_parameters_alone_fit_the_file() {
         let d = &again.docs[0];
         assert_eq!(d.computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["F", "K"], "{what}");
         assert!(d.chans[0].invert && d.osc.rate_r == 1000.0 && d.osc.analog[0].own_freq.is_empty(), "{what}");
-        let mut marks: Vec<CommentKind> = vec![CommentKind::Moment { pos: 100 }];
-        let level = |chan, value, from, to| CommentKind::Level { chan, value, from, to };
+        let mut marks: Vec<MarkKind> = vec![MarkKind::moment(ChanKey::Analog(0), 100)];
+        let level = |chan, value, from, to| MarkKind::level(chan, value, from, to);
         marks.extend([level(at(d, "U1"), 5.0, 100, 200), level(at(d, "F"), 5.0, 100, 200)]);
         if earlier > 0.0 {
             marks.push(level(at(d, "U1"), 7.0, 0, 100));
         }
-        let mut now: Vec<CommentKind> = d.comments.iter().map(|c| c.kind.clone()).collect();
+        let mut now: Vec<MarkKind> = d.marks.iter().map(|c| c.kind.clone()).collect();
         for list in [&mut now, &mut marks] {
             list.sort_by_key(|k| format!("{k:?}"));
         }

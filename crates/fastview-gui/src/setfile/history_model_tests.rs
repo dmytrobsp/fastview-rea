@@ -5,7 +5,7 @@
 //!
 //! Hiding, showing again and renaming are steps (#655). Half of the new names are some the document has had before, in any
 //! letter case: names the history holds (#674). Every other record has Cyrillic names in UTF-8 or KOI8-R, which «Кодування», no
-//! step, shows in another page.
+//! step, shows in another page. So are the marks' changes (#352, #353).
 //!
 //! A run of some seconds is part of the suite. A long one: `FV_HISTORY_RUNS=1000 cargo test -p fastview-gui history_model`,
 //! each kind in `FV_HISTORY_PARTS` side by side (one without it); `FV_HISTORY_SEED=33` repeats one run.
@@ -13,7 +13,7 @@
 use super::delete_tests::{open, opened, record};
 use super::order_tests::{name, rows};
 use crate::app::{App, ChanKey, Command, Doc, HVizir, NamePart, TimeUnit, UndoStep, ValueMode};
-use crate::comments::{Comment, CommentKind};
+use crate::marks::{Mark, MarkKind};
 use crate::lanecmd::HideKind;
 use crate::lanes::{AxisCmd, MenuCmd};
 use crate::timeaxis::AxisZero;
@@ -49,7 +49,7 @@ fn all(d: &Doc) -> Vec<String> {
     v.push(format!("loose {:?} order {:?}", d.loose_defs, d.def_order));
     v.push(format!("pend {:?} off {}", d.pending.iter().map(|p| p.name().to_string()).collect::<Vec<_>>(), d.merge_offset));
     v.push(format!("rate {} {} n{} t{:x} sel {:?} front {} diff {:?} gone {}", d.osc.rate_r, d.osc.sample_rate, d.osc.time.len(), h(&d.osc.time), d.correction_channel().map(|k| name(d, k)), d.front, d.rec_diff, d.gone.len()));
-    v.push(format!("comments {:?}", d.comment_names()));
+    v.extend(d.marks.iter().map(|m| format!("mark {}", m.told(d))));
     v.extend((0..2).map(|n| format!("hviz {n} {:?}", d.hviz[n].chan.map(|k| (name(d, k), d.hviz[n].value, d.hviz[n].shown)))));
     v.push(format!("roles {:?} {:?}", d.analysis.u_abc.map(|i| i.map(|i| d.osc.analog[i].id.clone())), d.analysis.i_abc.map(|i| i.map(|i| d.osc.analog[i].id.clone()))));
     v.push(format!("panel {:?} y {}", d.panel_w, d.y_analog));
@@ -81,6 +81,9 @@ thread_local! {
     /// The code page has been switched: a mark that a rename leaves without its channel says the channel's name as it read then,
     /// and after the way down and up as it reads now. (The marks that have their channels are compared still.)
     static PAGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A formula channel that a mark is on, on a side of some step, has been deleted in the editor: the mark stays where it is when
+    /// that side cannot be had, so that the way down and up may leave it elsewhere. The marks are not compared then.
+    static ASTRAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A formula over a channel that is not there.
@@ -93,8 +96,9 @@ fn without_channel(d: &Doc) -> Option<String> {
 /// A computed channel that gave way to one of the record keeps its new name.
 fn by_old_names(v: &[String]) -> Vec<String> {
     let told = TOLD.with_borrow(|t| t.clone());
-    let of_formulas = |l: &String| UNREAD.get() && ["C ", "rows", "drawn", "groups", "set"].iter().any(|s| l.starts_with(s));
+    let of_formulas = |l: &String| UNREAD.get() && ["C ", "rows", "drawn", "groups", "loose", "set"].iter().any(|s| l.starts_with(s));
     v.iter()
+        .filter(|l| !(ASTRAY.get() && (l.starts_with("mark ") || l.starts_with("set") && [" Kind=", "name=\"Run", "name=\"Marks\""].iter().any(|s| l.contains(s)))))
         .filter(|l| !of_formulas(l) && !(PAGED.get() && l.starts_with("set") && l.contains("<category channel")))
         .map(|l| {
             if told.is_empty() { l.clone() } else { told.iter().rev().fold(l.to_lowercase(), |l, (old, new)| l.replace(&new.to_lowercase(), &old.to_lowercase())) }
@@ -121,7 +125,7 @@ fn diff(now: &[String], was: &[String], soft: bool) -> Vec<String> {
 }
 
 fn kind(s: &UndoStep) -> &'static str {
-    match s { UndoStep::Record(_) => "Record", UndoStep::View(_) => "View", UndoStep::Settings(_) => "Settings", UndoStep::Delete(_) => "Delete" }
+    match s { UndoStep::Record(_) => "Record", UndoStep::View(_) => "View", UndoStep::Settings(_) => "Settings", UndoStep::Delete(_) => "Delete", UndoStep::Marks(_) => "Marks" }
 }
 
 /// What is no step, by what tells the channels apart: the ratios, the flags, the rows of values, the diagrams they are on.
@@ -231,10 +235,7 @@ fn sane(app: &mut App, di: usize) -> Result<(), String> {
     // Evaluated anew it is the same.
     let was: Vec<(String, u64)> = d.computed.iter().filter(|c| super::is_formula(c)).map(|c| (format!("{}={}", c.name, c.formula), h(&c.samples))).collect();
     let d = &mut *app.docs[di];
-    for (c, n) in d.comments.iter().zip(d.comment_names()) {
-        let on = match c.kind { CommentKind::Level { .. } => 1, CommentKind::Area { .. } => 2, _ => 0 };
-        if n[..on].contains(&None) { return Err(format!("comment {n:?}")); }
-    }
+    if let Some(m) = d.marks.iter().find(|m| !m.chans().all(|k| d.key_resolves(k))) { return Err(format!("mark {m:?}")); }
     let analog = (0..d.osc.analog.len()).map(|i| h(&d.flagged.analog[i].samples)).collect::<Vec<_>>();
     d.flag_channels();
     if (0..d.osc.analog.len()).map(|i| h(&d.flagged.analog[i].samples)).ne(analog) { return Err("STALE signals".into()); }
@@ -298,6 +299,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
     TOLD.with_borrow_mut(Vec::clear);
     UNREAD.set(false);
     PAGED.set(false);
+    ASTRAY.set(false);
     let mut r = Rnd(777u64.wrapping_add(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)));
     let encoding = [None, None, Some(Encoding::Utf8), Some(Encoding::Koi8r)][(seed % 4) as usize];
     let (mut app, dir) = match encoding {
@@ -338,7 +340,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
         let serial = d.serial;
         let mut nonstep = false;
         if !n.contains('"') && !had.contains(&n) { had.push(n.clone()) }
-        let what = match r.n(45) {
+        let what = match r.n(47) {
             0..=2 => {
                 let rs = crate::lanes::lane_layout(d);
                 if rs.is_empty() { continue }
@@ -474,11 +476,15 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
                 nonstep = true;
                 let i = r.n(6);
                 let mut who = String::new();
+                let seqs: Vec<u64> = d.computed.iter().map(|c| c.seq).collect();
                 let mut x = editor(&mut app, |rows| if i < rows.len() { who = rows.remove(i).0; });
                 // (As often as not what is computed from it goes with it; else the evaluation stops at that.)
                 if r.n(2) == 0 {
                     while let Some(over) = without_channel(&app.docs[di]) { x = editor(&mut app, |rows| rows.retain(|r| r.0 != over)); }
                 }
+                let d = &app.docs[di];
+                let gone = |s: &u64| !d.computed.iter().any(|c| c.seq == *s);
+                if seqs.iter().filter(|s| gone(s)).any(|&s| d.undo.iter().chain(&d.redo).any(|u| matches!(u, UndoStep::Marks(m) if m.is_on(super::Chan::Computed(s))))) { ASTRAY.set(true) }
                 format!("editor deletes {who} {x}")
             }
             32 => {
@@ -525,12 +531,28 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
                 continue;
             }
             33 => { app.active = Some(1 - di); app.track_settings(); log.push("  tab".into()); continue }
-            34 | 35 if o.nonsteps => {
-                nonstep = true;
+            34 | 35 if d.takes_marks(k) => {
                 let (a, b) = (chans[r.n(chans.len())], r.n(300));
-                let c = if matches!(k, Digital(_)) || r.n(2) == 0 { CommentKind::Area { chan_from: k, chan_to: a, from: b, to: b + 9 } } else { CommentKind::Level { chan: k, value: 1.0, from: b, to: b + 9 } };
-                app.docs[di].comments.push(Comment::new(c));
-                format!("comment on {n}")
+                let c = match r.n(4) {
+                    0 if !matches!(k, Digital(_)) => MarkKind::level(k, 1.0, b, b + 9),
+                    1 => MarkKind::moment(k, b),
+                    2 => MarkKind::Text { at: d.end_at(k, b), frame: true, arrow: Some(b + 3) },
+                    _ => MarkKind::area(k, if d.takes_marks(a) { a } else { k }, b, b + 9),
+                };
+                let txt = format!("mark {c:?} on {n}");
+                app.docs[di].mark_step(|m| m.push(Mark::new(c)));
+                txt
+            }
+            45 | 46 if !d.marks.is_empty() => {
+                let (i, to, how, level) = (r.n(d.marks.len()), r.n(300), r.n(4), d.takes_marks(k) && !matches!(k, Digital(_)));
+                let under = crate::marks::Under { chan: k, mode: ValueMode::Instant, value: Some(7.0) };
+                app.docs[di].mark_step(|m| match how {
+                    0 => _ = m.remove(i),
+                    1 => m[i].text = m[i].with_words(&format!("words {to}")),
+                    2 if level => m[i].drag(4, to, Some(under)),
+                    _ => m[i].drag(3, to, None),
+                });
+                format!("mark {i} changed: {how} {to}")
             }
             36 if o.nonsteps && !matches!(k, Digital(_)) && !matches!(k, Computed(j) if d.pending_digital(j)) => {
                 nonstep = true;

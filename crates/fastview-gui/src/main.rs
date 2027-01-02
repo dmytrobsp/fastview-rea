@@ -16,7 +16,6 @@ mod chandlg;
 mod colordlg;
 mod crisp;
 mod chansel;
-mod comments;
 mod d2d;
 mod diagram;
 mod diagram_ui;
@@ -48,6 +47,7 @@ mod limits;
 mod limits_dlg;
 #[cfg(test)]
 mod layering;
+mod marks;
 mod mdi;
 mod merge_ui;
 #[cfg(windows)]

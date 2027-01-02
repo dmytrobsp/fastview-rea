@@ -1,7 +1,7 @@
 //! The groups [`App`](super::App)'s fields are kept in, each with the values the program starts with (its `Default`).
 //! What fits no group (the documents, the library, the settings, a dialog family's own state) is a field of `App`.
 
-use super::{ChanKey, ColorTarget, CommentEdit, CopyFocus, PaneId, PaneMap, RectZoom};
+use super::{ChanKey, ColorTarget, CopyFocus, PaneId, PaneMap, RectZoom};
 use eframe::egui;
 
 /// What the last frame drew and where, in points: hit tests, the copy pictures, the printing and the tests read it.
@@ -133,8 +133,8 @@ pub struct ViewDrags {
     /// «Прямокутне збільшення»: armed, or a rectangle being dragged
     /// on an analog lane.
     pub rect_zoom: RectZoom,
-    /// The comment being created or dragged and its part.
-    pub comment_drag: Option<(usize, crate::comments::Part)>,
+    /// The mark being made or dragged, as it is now, and its part. The document gets it at the release, as one step.
+    pub comment_drag: Option<(crate::marks::Mark, crate::marks::Part)>,
     /// The visor being dragged.
     pub vizir_drag: Option<crate::lanes::VizDrag>,
     /// Where the visor being dragged was taken, until the pointer has left that place.
@@ -153,7 +153,7 @@ pub struct ViewDrags {
     pub stats_drag_arm: Option<(egui::Pos2, f64, crate::lanes::ChanDrag)>,
     /// A plain press on one of several selected rows, the button still down (#640).
     pub pressed_row: Option<PressedRow>,
-    /// The document (`Doc::serial`) whose view started the pointer drag under way (a visor, a comment, a pasted
+    /// The document (`Doc::serial`) whose view started the pointer drag under way (a visor, a mark, a pasted
     /// lane in time, the zoom rectangle, the channel drag's arming): with several tab groups every group's view is
     /// drawn each frame, and only that document's view follows the drag. `None`: any view (as set by tests).
     pub drag_doc: Option<u64>,
@@ -191,7 +191,7 @@ pub struct PressedRow {
 }
 
 impl ViewDrags {
-    /// Is a pointer drag begun in a record's view under way (a grip, a visor, a comment, the zoom rectangle, a
+    /// Is a pointer drag begun in a record's view under way (a grip, a visor, a mark, the zoom rectangle, a
     /// pasted lane in time, the channel drag's arming)? Every field is named, so that a new one is decided on here.
     pub fn under_way(&self) -> bool {
         let ViewDrags {
@@ -404,8 +404,8 @@ pub struct DialogSlots {
     pub show_file_params: bool,
     pub show_channel_map: bool,
     pub show_settings: bool,
-    /// The comment whose text is being edited.
-    pub comment_edit: Option<CommentEdit>,
+    /// The mark whose words are being edited.
+    pub comment_edit: Option<crate::marks::MarkEdit>,
     /// «Додати нову формулу» while open.
     pub formula_dlg: Option<crate::formula_dlg::AddFormulaDlg>,
     /// The «Вікна» dialog (the list of open documents), when open.

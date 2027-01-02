@@ -12,7 +12,7 @@ pub enum LaneMenuKind {
     Channels,
     /// The row of an added time axis, over its whole width: `axis_menu`.
     Axis(u32),
-    /// A comment under the pointer in the plot: `comment_menu`.
+    /// A mark under the pointer in the plot: `comment_menu`.
     Comment(usize),
 }
 
@@ -89,7 +89,7 @@ impl App {
             return;
         }
         if let LaneMenuKind::Comment(i) = menu.kind {
-            if i >= doc.comments.len() {
+            if i >= doc.marks.len() {
                 self.lane_menu = None;
                 return;
             }
@@ -127,7 +127,7 @@ impl App {
                             LaneMenuKind::Channels => channel_menu(ui, doc, can_paste, &diags, &mut pick),
                             LaneMenuKind::TimeAxis => time_axis_menu(ui, time_unit, grid, band, &mut pick),
                             LaneMenuKind::Axis(id) => axis_menu(ui, doc, id, &mut |c| pick(MenuCmd::Axis(id, c))),
-                            LaneMenuKind::Comment(i) => comment_menu(ui, &doc.comments[i], i, &mut pick),
+                            LaneMenuKind::Comment(i) => comment_menu(ui, &doc.marks[i], i, &mut pick),
                         }
                     });
                 });
@@ -299,7 +299,8 @@ impl App {
             MenuCmd::Cmd(c) => self.dispatch(c),
             MenuCmd::EditComment(i) => self.open_comment_editor(ai, i),
             MenuCmd::EditLevel(i) => {
-                if let Some(crate::comments::CommentKind::Level { value, .. }) = self.docs.get(ai).and_then(|d| d.comments.get(i)).map(|c| &c.kind) {
+                let level = |d: &Doc| if let MarkKind::Level { chan, value, .. } = d.marks.get(i)?.kind { Some(d.shown_level(chan, value)) } else { None };
+                if let Some(value) = self.docs.get(ai).and_then(|d| level(d)) {
                     // An open edit is destroyed without its commit.
                     self.drags.rename_edit = None;
                     self.drags.level_doc = self.docs.get(ai).map(|d| d.serial);
@@ -338,13 +339,15 @@ impl App {
                         }
                     }
                     MenuCmd::Split => d.lane_step(Doc::split_selected),
-                    MenuCmd::LockComment(i) => d.comments[i].locked = !d.comments[i].locked,
+                    MenuCmd::LockComment(i) => d.mark_step(|all| all[i].locked = !all[i].locked),
                     MenuCmd::DeleteComment(i) => {
                         // The selection goes with it.
-                        d.comments.remove(i);
+                        d.mark_step(|all| {
+                            all.remove(i);
+                        });
                         d.comment_hot = None;
                     }
-                    MenuCmd::HideComment(i) => d.comments[i].hidden = !d.comments[i].hidden,
+                    MenuCmd::HideComment(i) => d.mark_step(|all| all[i].hidden = !all[i].hidden),
                     _ => {}
                 }
             }
@@ -494,7 +497,7 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     if doc.limits_selected() && menu_item(ui, &tr("cmenu-limits-reset"), true) {
         pick(MenuCmd::ResetLimits);
     }
-    if menu_check(ui, &tr("cmenu-level-line"), ItemState { enabled: doc.comments_allowed(), checked: doc.comment_mode == 2 }) {
+    if menu_check(ui, &tr("cmenu-level-line"), ItemState { enabled: true, checked: doc.comment_mode == 2 }) {
         pick(MenuCmd::Cmd(Command::CommentMode(2)));
     }
     crate::popmenu::separator(ui);
@@ -684,14 +687,15 @@ fn time_axis_menu(ui: &mut egui::Ui, unit: TimeUnit, grid: bool, band: bool, pic
     }
 }
 
-/// The comment menu (a comment under the pointer), relabelled by the comment's kind:
+/// The menu of the mark under the pointer, relabelled by its kind:
 /// a moment (a visor) or a level line (the `kind` argument of the `kmenu-*` keys);
 /// «Змінити рівень» exists only for a level line.
-fn comment_menu(ui: &mut egui::Ui, c: &crate::app::Comment, i: usize, pick: &mut dyn FnMut(MenuCmd)) {
-    let kind: &str = match c.kind_no() {
-        1 => "visor",
-        2 => "level",
-        _ => "area",
+fn comment_menu(ui: &mut egui::Ui, c: &Mark, i: usize, pick: &mut dyn FnMut(MenuCmd)) {
+    let level = matches!(c.kind, MarkKind::Level { .. });
+    let kind: &str = match c.kind {
+        MarkKind::Time { .. } | MarkKind::Text { .. } => "visor",
+        MarkKind::Level { .. } => "level",
+        MarkKind::Interval { .. } | MarkKind::Kept(_) => "area",
     };
     if menu_item(ui, &tr("kmenu-edit"), true) {
         pick(MenuCmd::EditComment(i));
@@ -709,7 +713,7 @@ fn comment_menu(ui: &mut egui::Ui, c: &crate::app::Comment, i: usize, pick: &mut
     if menu_check(ui, &hide, ItemState { enabled: true, checked: !c.hidden }) {
         pick(MenuCmd::HideComment(i));
     }
-    if c.kind_no() == 2 && menu_item(ui, &tr("kmenu-edit-level"), true) {
+    if level && menu_item(ui, &tr("kmenu-edit-level"), true) {
         pick(MenuCmd::EditLevel(i));
     }
 }

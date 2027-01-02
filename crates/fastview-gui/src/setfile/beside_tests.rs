@@ -5,7 +5,7 @@ use super::new_record_tests::{again, opened};
 use super::own_set_tests::set;
 use super::SaveHow;
 use crate::app::{App, ChanKey, Command};
-use crate::comments::{Comment, CommentKind};
+use crate::marks::{Mark, MarkKind};
 use crate::diagram::ChanPair;
 use fvb_core::comtrade::{self, Encoding};
 use std::path::Path;
@@ -287,7 +287,7 @@ fn an_older_set_file_finds_a_name_that_was_cut() {
     old.docs[0].chans[0].invert = true;
     old.append_computed(&[("K".into(), "Фаз*2".into())]).unwrap();
     old.docs[0].rx_pairs = vec![ChanPair { a: "Фаз".into(), b: "U".into(), on: true }];
-    old.docs[0].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 1, to: 5 }));
+    old.docs[0].marks.push(Mark::level(ChanKey::Analog(0), 1.0, 1, 5));
     old.docs[0].set.modified = true;
     old.dispatch(Command::Save);
     let dir = tempfile::tempdir().unwrap();
@@ -299,7 +299,7 @@ fn an_older_set_file_finds_a_name_that_was_cut() {
     assert!(d.chans[0].invert, "the channel's own settings");
     assert_eq!(d.computed.iter().map(|c| c.formula.replace('"', "")).collect::<Vec<_>>(), ["Фаза*2"]);
     assert_eq!(d.rx_pairs, [ChanPair { a: "Фаза".into(), b: "Uа".into(), on: true }]);
-    assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(0), .. }), "{:?}", d.comments[0].kind);
+    assert!(matches!(d.marks[0].kind, MarkKind::Level { chan: ChanKey::Analog(0), .. }), "{:?}", d.marks[0].kind);
 }
 
 /// A name that no code page holds whole is in the archive whole: the settings have it.
@@ -408,15 +408,14 @@ fn older_set(dir: &Path) -> std::path::PathBuf {
     old.docs[0].chans[0].invert = true;
     old.append_computed(&[("K".into(), "Фаз*2".into())]).unwrap();
     old.docs[0].rx_pairs = vec![ChanPair { a: "Фаз".into(), b: "U".into(), on: true }];
-    let mut level = Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 1, to: 5 });
-    level.text = "Фаз".into();
-    let mut moment = Comment::new(CommentKind::Moment { pos: 3 });
-    moment.text = "Фаз".into();
-    old.docs[0].comments = vec![level, moment];
+    let element = |kind| fvb_core::recset::CommentRec { kind, text: "Фаз".into(), locked: false, visible: true };
+    let level = element(fvb_core::recset::CommentKindRec::Level { channel: "Фаз".into(), y: 1.0, from: 1, to: 5 });
+    let moment = element(fvb_core::recset::CommentKindRec::Moment { position: 3 });
     old.docs[0].set.modified = true;
     old.dispatch(Command::Save);
     let mut t = set(old_dir.path(), "rec");
     // Texts and values that only look like the name.
+    fvb_core::recset::write_comments(t.section_mut("Comments"), &[level, moment]);
     t.section_mut("Comments").set_str("UserData", "Фаз");
     t.section_mut("Circle Chart").set_str("SelectedBlock", "Фаз");
     t.section_mut("PhaseResistPage").set_str("R0", "Фаз");
@@ -433,8 +432,8 @@ fn an_older_set_file_keeps_its_texts() {
     let dir = tempfile::tempdir().unwrap();
     let app = again(&older_set(dir.path()));
     let d = &app.docs[0];
-    assert_eq!(d.comments.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Фаз", "Фаз"]);
-    assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(0), .. }));
+    assert_eq!(d.marks.iter().map(|m| m.says()).collect::<Vec<_>>(), ["Фаз", "Фаз"]);
+    assert!(matches!(d.marks[0].kind, MarkKind::Level { chan: ChanKey::Analog(0), .. }));
     assert_eq!(d.hdr.as_deref(), Some("Фаз"));
     let t = &d.set.tree;
     let text = |s: &str, a: &str| t.section(s).map(|n| n.get_str(a, ""));

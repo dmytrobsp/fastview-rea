@@ -198,18 +198,18 @@ fn a_loaded_parameter_set_has_its_own_copies() {
     copy(&mut app, &["Ua", "D0"]);
     let d = &mut *app.docs[0];
     d.analysis.u_abc = [Some(0), Some(2), Some(3)];
-    d.comments = vec![crate::comments::Comment::new(crate::comments::CommentKind::Level { chan: Analog(1), value: 1.0, from: 3, to: 9 })];
-    d.comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Level { chan: Analog(3), value: 2.0, from: 3, to: 9 }));
-    let was = (names(&app.docs[0]), app.docs[0].comments.clone());
+    d.marks = vec![crate::marks::Mark::level(Analog(1), 1.0, 3, 9)];
+    d.marks.push(crate::marks::Mark::level(Analog(3), 2.0, 3, 9));
+    let was = (names(&app.docs[0]), app.docs[0].marks.clone());
     app.load_settings_from(0, &dir.path().join("one.set"));
     whole(&app);
     let d = &app.docs[0];
     assert_eq!(names(d), ["Ua", "Ub", "Ub (2)", "Uc", "Ia", "F", "D0", "D1", "D2", "D3"]);
-    assert_eq!((d.analysis.u_abc, d.comments.len()), ([Some(0), Some(1), Some(3)], 1));
+    assert_eq!((d.analysis.u_abc, d.marks.len()), ([Some(0), Some(1), Some(3)], 1));
     app.undo();
     whole(&app);
     let d = &app.docs[0];
-    assert_eq!((names(d), d.comments.clone(), d.analysis.u_abc), (was.0, was.1, [Some(0), Some(2), Some(3)]));
+    assert_eq!((names(d), d.marks.clone(), d.analysis.u_abc), (was.0, was.1, [Some(0), Some(2), Some(3)]));
     app.redo();
     assert_eq!(app.docs[0].analysis.u_abc, [Some(0), Some(1), Some(3)]);
 }

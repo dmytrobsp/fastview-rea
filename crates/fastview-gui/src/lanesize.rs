@@ -919,7 +919,7 @@ impl Doc {
         }
     }
 
-    fn mode_of(&self, k: ChanKey) -> ValueMode {
+    pub(crate) fn mode_of(&self, k: ChanKey) -> ValueMode {
         match k {
             ChanKey::Analog(i) => self.chans[i].mode,
             ChanKey::Computed(j) => self.computed[j].mode,

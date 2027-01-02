@@ -488,9 +488,9 @@ impl App {
         // top when it is on (#509).
         let ys = [0, 1].map(|j| (doc.hviz[j].shown, fr.hviz_row(j)));
         lanes::paint_hvizirs(&painter, (x0, left, right), (dy, fr.plot_bottom), ys);
-        // Comments over the whole image's plot area.
+        // The marks over the whole image's plot area.
         // The element under the pointer prints selected (the same Draw).
-        fr.with_comment_geo(&|k| ov.x_of(k), |cgeo| crate::comments::paint(&pp, &doc.comments, doc.comment_hot, cgeo));
+        fr.with_comment_geo(&|k| ov.x_of(k), |cgeo| crate::marks::paint(&pp, fr.marks, doc.comment_hot, cgeo));
     }
 
     /// The header and footer of page `idx` of the

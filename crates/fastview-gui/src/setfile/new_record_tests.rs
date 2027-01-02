@@ -2,7 +2,7 @@
 
 use super::own_set_tests::{at, files, new_app, open, set};
 use crate::app::{App, ChanKey, Command, HVizir, Pane, PaneId, ValueMode};
-use crate::comments::{Comment, CommentKind};
+use crate::marks::{Mark, MarkKind};
 use crate::oscgeom::Window;
 use eframe::egui;
 use std::path::{Path, PathBuf};
@@ -113,8 +113,8 @@ fn formula_channels_are_channels_of_the_new_record() {
         {
             let d = &mut app.docs[0];
             let kv = ChanKey::Computed(0);
-            d.comments.push(Comment { text: "level".into(), ..Comment::new(CommentKind::Level { chan: kv, value: 1.25, from: 10, to: 90 }) });
-            d.comments.push(Comment { text: "area".into(), ..Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(1), chan_to: ChanKey::Computed(1), from: 20, to: 80 }) });
+            d.marks.push(Mark::level(kv, 1.25, 10, 90).said("level"));
+            d.marks.push(Mark::area(ChanKey::Analog(1), ChanKey::Computed(1), 20, 80).said("area"));
             d.hviz[0] = HVizir { shown: true, chan: Some(kv), value: -0.5 };
             (d.main_cursor, d.v_shown[0], d.v1_placed) = (123, true, true);
             d.rx_pairs = vec![crate::diagram::ChanPair { a: "Kv".into(), b: "Ia".into(), on: true }];
@@ -169,9 +169,9 @@ fn formula_channels_are_channels_of_the_new_record() {
             let peak = display.iter().fold(0.0f64, |m, v| m.max(v.abs()));
             assert!(crate::lanes::lane_layout(d).iter().map(|r| d.key_name(r.key)).eq(was.1.iter().cloned()), "{tag}: the lanes");
             assert!((d.harmonic_at(3, 200) - display[200] * 1000.0).abs() < peak * 0.1, "{tag}");
-            let marks: Vec<_> = d.comments.iter().map(|c| (c.text.as_str(), c.kind.clone())).collect();
-            let area = CommentKind::Area { chan_from: ChanKey::Analog(1), chan_to: ChanKey::Analog(4), from: 20, to: 80 };
-            assert_eq!(marks, [("area", area), ("level", CommentKind::Level { chan: ChanKey::Analog(3), value: 1250.0, from: 10, to: 90 })], "{tag}");
+            let marks: Vec<_> = d.marks.iter().map(|c| (c.says(), c.kind.clone())).collect();
+            let area = MarkKind::area(ChanKey::Analog(1), ChanKey::Analog(4), 20, 80);
+            assert_eq!(marks, [("level".to_string(), MarkKind::level(ChanKey::Analog(3), 1250.0, 10, 90)), ("area".into(), area)], "{tag}");
             assert_eq!(d.hviz[0], HVizir { shown: true, chan: Some(ChanKey::Analog(3)), value: -500.0 }, "{tag}");
             assert_eq!((d.main_cursor, d.v_shown, d.v1_placed), (123, [true, false, false], true), "{tag}");
             assert_eq!((d.rx_pairs[0].a.as_str(), d.rx_pairs[0].b.as_str(), d.rx_pairs[0].on), ("Kv", "Ia", true), "{tag}");
@@ -248,7 +248,7 @@ fn a_renamed_channel_has_its_name_in_the_new_file() {
         (d.chans[0].invert, d.chans[0].on_vector, d.chans[1].remove_dc) = (true, true, true);
         d.dig_mut(1).invert = true;
         d.make_group(&[ChanKey::Analog(0), ChanKey::Analog(1)]);
-        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 1, to: 9 }));
+        d.marks.push(Mark::level(ChanKey::Analog(0), 1.0, 1, 9));
     }
     app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("Ia".into());
     app.track_settings();
@@ -267,7 +267,7 @@ fn a_renamed_channel_has_its_name_in_the_new_file() {
         assert!([ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Digital(1)].into_iter().all(|k| d.original_name(k).is_none()), "{tab}");
         assert!(d.chans[0].invert && d.chans[0].on_vector && !d.chans[1].invert && d.chans[1].remove_dc && d.dig(1).invert && !d.dig(0).invert, "{tab}");
         assert!(d.group_of(ChanKey::Analog(0)).is_some() && d.group_of(ChanKey::Analog(0)) == d.group_of(ChanKey::Analog(1)), "{tab}");
-        assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(0), .. }), "{tab}");
+        assert!(matches!(d.marks[0].kind, MarkKind::Level { chan: ChanKey::Analog(0), .. }), "{tab}");
         assert_eq!(app.opts(PaneId::VECTOR).vec_angle_ref.as_deref(), Some("Ia"), "{tab}");
     }
     // Nothing was made: the history goes on, and its steps leave the names, which are the file's now.

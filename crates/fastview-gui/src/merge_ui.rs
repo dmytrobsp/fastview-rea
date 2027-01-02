@@ -442,14 +442,7 @@ impl Doc {
         for h in &mut self.hviz {
             h.chan = h.chan.map(|k| if let ChanKey::Analog(i) = k { ChanKey::Analog(analog(i)) } else { k });
         }
-        for c in &mut self.comments {
-            use crate::comments::CommentKind::*;
-            match &mut c.kind {
-                Level { chan, .. } => *chan = key(*chan),
-                Area { chan_from, chan_to, .. } => (*chan_from, *chan_to) = (key(*chan_from), key(*chan_to)),
-                Moment { .. } | Kept(_) => {}
-            }
-        }
+        self.marks.iter_mut().flat_map(|m| m.chans_mut()).for_each(|k| *k = key(*k));
     }
 
     /// The allowed merge offsets: the pasted record may slide until one
@@ -671,8 +664,9 @@ struct Pend {
     /// The lane's frequency / vector / circle bits (#133): the merged
     /// channel is the lane's channel and keeps them.
     bits: Option<[bool; 3]>,
-    /// The lane's place in the computed list (its `ChanKey::Computed`).
+    /// The lane's place in the computed list (its `ChanKey::Computed`), and its own number.
     lane: Option<usize>,
+    seq: u64,
     /// The lane's name colour and format: the merged channel keeps them.
     name: Option<(Option<egui::Color32>, crate::app::NameStyle)>,
 }
@@ -698,6 +692,7 @@ impl Pend {
             raw: c.and_then(|c| c.name_raw.clone()),
             bits: c.map(|c| [c.on_freq, c.on_vector, c.on_circle]),
             lane: j,
+            seq: p.lane,
             name: c.map(|c| (c.name_color, c.name_style)),
         }
     }
@@ -734,9 +729,10 @@ impl Doc {
         let d = self;
         // The undo of a deletion puts channels back into the record they were taken from: when it would be the first one to
         // change the record after the merge's, a step before it brings that record back (the paste's undo does it else). The
-        // steps of the axes, of combined lanes and of the channels' looks are undone in the record they were made in too.
+        // steps of the axes, of combined lanes and of the channels' looks are undone in the record they were made in too, and the
+        // marks' at its times.
         let moves = |s: &&UndoStep| matches!(s, UndoStep::View(v) if v.of_lanes_only());
-        let deleted = matches!(d.undo.iter().rev().find(|s| !moves(s)), Some(UndoStep::Delete(_) | UndoStep::View(_)));
+        let deleted = matches!(d.undo.iter().rev().find(|s| !moves(s)), Some(UndoStep::Delete(_) | UndoStep::View(_) | UndoStep::Marks(_)));
         let unmerged = deleted.then(|| App::snapshot_of_doc(d));
         let own_rate = merged.own_rate;
         d.take_series(&mut merged.osc, nb);
@@ -780,14 +776,14 @@ impl Doc {
             // Pasted at the block's end or before a formula channel: the
             // merged channel stays there, among the formula channels.
             v.merged_after = p.after.clone();
-            v.foreign = true;
+            (v.foreign, v.lane) = (true, Some(p.seq));
             d.chans.push(v);
         }
         d.digital_visible.resize(d.osc.digital.len(), true);
         for (i, p) in (nd..d.osc.digital.len()).zip(&pend_d) {
             if let Some((invert, remove_dc, _, mode)) = p.flags {
                 let (name_color, name_style) = p.name.unwrap_or_default();
-                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style, foreign: true, ..Default::default() };
+                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style, foreign: true, lane: Some(p.seq), ..Default::default() };
             }
         }
         d.move_appended(at_a, nb, at_d, nd);
@@ -837,7 +833,7 @@ impl Doc {
                 d.selection.insert(ChanKey::Digital(i));
             }
         }
-        // The visors and the level / area comments on formula channels follow their channels' new places.
+        // The visors and the marks on formula channels follow their channels' new places.
         for h in &mut d.hviz {
             if let Some(k) = h.chan {
                 match remap(k) {
@@ -846,7 +842,7 @@ impl Doc {
                 }
             }
         }
-        // A comment on a pending lane follows it to the merged record channel it became (its rank among the pending
+        // A mark on a pending lane follows it to the merged record channel it became (its rank among the pending
         // lanes of its kind, as the selection above); one that maps nowhere goes.
         let merged = |j: usize| {
             let rank = |pend: &[Pend], n: usize| pend.iter().take(n).position(|p| p.lane == Some(j));
@@ -856,20 +852,7 @@ impl Doc {
             ChanKey::Computed(j) => remap(k).or_else(|| merged(j)),
             k => Some(k),
         };
-        d.comments.retain_mut(|c| {
-            use crate::comments::CommentKind::*;
-            match &mut c.kind {
-                Level { chan, .. } => follow(*chan).map(|k| *chan = k).is_some(),
-                Area { chan_from, chan_to, .. } => match (follow(*chan_from), follow(*chan_to)) {
-                    (Some(a), Some(b)) => {
-                        (*chan_from, *chan_to) = (a, b);
-                        true
-                    }
-                    _ => false,
-                },
-                _ => true,
-            }
-        });
+        d.marks_follow(&follow, &|_| None);
         d.computed.retain(|c| c.formula != PENDING);
         d.pending.clear();
         if let Some(drawn) = drawn {
@@ -975,8 +958,10 @@ impl App {
             // A channel of the file that is shown under another name keeps its own in the settings; a formula channel has the
             // one of its definition there.
             let hidden = d.hidden_file_names();
+            // (In any letter case: formulas do not tell two such names apart, #704.)
             let taken = |n: &str, d: &Doc| {
-                hidden.iter().any(|o| o == n) || d.osc.analog.iter().any(|a| a.id == n) || d.osc.digital.iter().any(|x| x.id == n) || d.computed.iter().any(|x| x.name == n || x.def_name() == n) || d.loose_defs.iter().any(|l| l.0 == n)
+                let same = |o: &str| crate::setfile::same_name(o, n);
+                hidden.iter().any(|o| same(o)) || d.osc.analog.iter().any(|a| same(&a.id)) || d.osc.digital.iter().any(|x| same(&x.id)) || d.computed.iter().any(|x| same(&x.name) || same(x.def_name())) || d.loose_defs.iter().any(|l| same(&l.0))
             };
             let base = crate::i18n::tr_args("merge-pasted-name", &[("name", c.name().into())]);
             let mut name = base.clone();
@@ -1140,7 +1125,7 @@ impl App {
 
     /// «Об’єднати»: the record and the pending channels on one grid: the plan is read from the document, a merged copy of
     /// its record made ([`merge::merge`]) and put in place ([`Doc::apply_merge`], which keeps the undo order).
-    /// Visors, comments and the view keep their moments in time; then the modified
+    /// Visors, marks and the view keep their moments in time; then the modified
     /// mark and the bar hidden.
     pub(crate) fn merge_records(&mut self) {
         let Some(ai) = self.active else { return };
@@ -1328,7 +1313,7 @@ mod tests {
     /// merged record channel it becomes.
     #[test]
     fn the_merge_commit_keeps_visors_and_levels_on_formula_channels() {
-        use crate::comments::{Comment, CommentKind};
+        use crate::marks::{Mark, MarkKind};
         let mut app = demo_app();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
         app.copy_channels_for_merge();
@@ -1340,8 +1325,8 @@ mod tests {
         assert!(matches!(y, ChanKey::Computed(j) if j > pend), "the formulas come after the pending lane");
         d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(y), value: 1.0 };
         d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(pend)), value: 1.0 };
-        d.comments.push(Comment::new(CommentKind::Level { chan: y, value: 0.5, from: 1, to: 2 }));
-        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(pend), value: 0.5, from: 1, to: 2 }));
+        d.marks.push(Mark::level(y, 0.5, 1, 2));
+        d.marks.push(Mark::level(ChanKey::Computed(pend), 0.5, 1, 2));
         let pasted = d.key_name(ChanKey::Computed(pend));
         app.merge_records();
         let d = app.active_doc().unwrap();
@@ -1349,7 +1334,7 @@ mod tests {
         assert_eq!(d.hviz[0].chan, Some(at(d, "Y")), "ГВ1 on Y follows it");
         assert_eq!(d.hviz[1], crate::app::HVizir::default(), "ГВ2 was on the pending lane, which is gone");
         let merged = ChanKey::Analog(d.osc.analog.iter().position(|a| a.id == pasted).expect("the merged channel"));
-        let chans: Vec<ChanKey> = d.comments.iter().filter_map(|c| if let CommentKind::Level { chan, .. } = c.kind { Some(chan) } else { None }).collect();
+        let chans: Vec<ChanKey> = d.marks.iter().filter_map(|c| if let MarkKind::Level { chan, .. } = c.kind { Some(chan) } else { None }).collect();
         assert_eq!(chans, [at(d, "Y"), merged], "the level on Y follows it, the one on the pending lane follows to the merged channel");
         assert!(app.cursor_status().is_some());
     }
@@ -1360,7 +1345,7 @@ mod tests {
     /// panic on the next `.set` save).
     #[test]
     fn a_comment_on_a_pasted_lane_follows_it_to_the_merged_channel() {
-        use crate::comments::{Comment, CommentKind};
+        use crate::marks::{Mark, MarkKind};
         let mut app = demo_app();
         app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Digital(0)]);
         app.copy_channels_for_merge();
@@ -1372,34 +1357,34 @@ mod tests {
         let (a1, dg) = (ChanKey::Computed(analog[1]), ChanKey::Computed(digital[0]));
         let names = [d.key_name(a1), d.key_name(dg)];
         let rec = d.key_name(ChanKey::Analog(2));
-        d.comments.push(Comment::new(CommentKind::Level { chan: a1, value: 0.5, from: 1, to: 2 }));
-        d.comments.push(Comment::new(CommentKind::Area { chan_from: dg, chan_to: dg, from: 3, to: 4 }));
-        d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(2), chan_to: a1, from: 5, to: 6 }));
+        d.marks.push(Mark::level(a1, 0.5, 1, 2));
+        d.marks.push(Mark::area(dg, dg, 3, 4));
+        d.marks.push(Mark::area(ChanKey::Analog(2), a1, 5, 6));
         app.merge_records();
         let d = app.active_doc().unwrap();
         assert!(d.pending.is_empty());
         let named: Vec<Vec<String>> = d
-            .comments
+            .marks
             .iter()
             .map(|c| match c.kind {
-                CommentKind::Level { chan, .. } => vec![d.key_name(chan)],
-                CommentKind::Area { chan_from, chan_to, .. } => vec![d.key_name(chan_from), d.key_name(chan_to)],
+                MarkKind::Level { chan, .. } => vec![d.key_name(chan)],
+                MarkKind::Interval { a: crate::marks::End { chan: chan_from, .. }, b: crate::marks::End { chan: chan_to, .. }, .. } => vec![d.key_name(chan_from), d.key_name(chan_to)],
                 _ => vec![],
             })
             .collect();
         assert_eq!(named, [vec![names[0].clone()], vec![names[1].clone(), names[1].clone()], vec![rec, names[0].clone()]]);
-        assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(_), .. }));
-        assert!(matches!(d.comments[1].kind, CommentKind::Area { chan_from: ChanKey::Digital(_), chan_to: ChanKey::Digital(_), .. }));
+        assert!(matches!(d.marks[0].kind, MarkKind::Level { chan: ChanKey::Analog(_), .. }));
+        assert!(matches!(d.marks[1].kind, MarkKind::Interval { a: crate::marks::End { chan: ChanKey::Digital(_), .. }, b: crate::marks::End { chan: ChanKey::Digital(_), .. }, .. }));
         let a = d.osc.analog.iter().position(|a| a.id == names[0]).unwrap();
-        assert!(matches!(d.comments[2].kind, CommentKind::Area { chan_to: ChanKey::Analog(i), .. } if i == a));
+        assert!(matches!(d.marks[2].kind, MarkKind::Interval { b: crate::marks::End { chan: ChanKey::Analog(i), .. }, .. } if i == a));
         assert!(!d.settings_print().is_empty(), "the .set writer names every comment's channel");
         // The merge's own undo point keeps the merged channels (the old rate) and the comments; the next one goes back
         // to before the paste: the comments on the pasted channels go with them, none is left dangling.
         app.undo();
-        assert_eq!(app.active_doc().unwrap().comments.len(), 3);
+        assert_eq!(app.active_doc().unwrap().marks.len(), 3);
         app.undo();
         let d = app.active_doc().unwrap();
-        assert!(d.pending.is_empty() && d.comments.is_empty(), "{:?}", d.comments);
+        assert!(d.pending.is_empty() && d.marks.is_empty(), "{:?}", d.marks);
         assert!(!d.settings_print().is_empty());
     }
 
@@ -2106,8 +2091,9 @@ mod tests {
         assert_eq!(d.undo.len(), 2);
         assert_eq!(d.undo[1].record().unwrap().osc.sample_rate, rate0, "the snapshot carries the old rate");
         assert_eq!(d.undo[1].record().unwrap().osc.analog.len(), n0 + 1, "… and the resampled channels");
-        // A comment made after the paste survives every undo.
-        app.active_doc_mut().unwrap().comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Moment { pos: 5 }));
+        // A mark on a channel that stays is no part of the record.
+        let own = app.active_doc().unwrap().chans.iter().position(|c| !c.foreign).map(ChanKey::Analog).unwrap();
+        app.active_doc_mut().unwrap().marks.push(crate::marks::Mark::moment_at(own, 5));
         app.undo();
         let d = app.active_doc().unwrap();
         assert_eq!((d.osc.analog.len(), d.chans.len()), (n0 + 1, n0 + 1), "first undo: still merged");
@@ -2115,7 +2101,7 @@ mod tests {
         let d = app.active_doc().unwrap();
         assert_eq!((d.osc.analog.len(), d.chans.len()), (n0, n0), "second undo: before the paste");
         assert!(d.pending.is_empty() && d.undo.is_empty() && d.redo.len() == 2);
-        assert_eq!(d.comments.len(), 1, "comments are not part of the record");
+        assert_eq!(d.marks.len(), 1);
         // Another document has its own (empty) history.
         app.dispatch(Command::Demo);
         assert!(app.active_doc().unwrap().redo.is_empty());
@@ -2412,7 +2398,7 @@ mod tests {
     /// the merged channel it is dropped by the undo back before the paste and comes back with the redo of the merge.
     #[test]
     fn a_comment_on_a_pasted_channel_comes_back_with_the_redo_of_the_paste_and_the_merge() {
-        use crate::comments::{Comment, CommentKind};
+        use crate::marks::{Mark, MarkKind};
         let mut app = demo_app();
         app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
         app.copy_channels_for_merge();
@@ -2420,26 +2406,24 @@ mod tests {
         let j = app.active_doc().unwrap().computed.iter().position(|c| c.formula == PENDING).unwrap();
         {
             let d = app.active_doc_mut().unwrap();
-            d.comments.push(Comment::new(CommentKind::Moment { pos: 3 }));
-            let mut c = Comment::new(CommentKind::Level { chan: ChanKey::Computed(j), value: 1.5, from: 10, to: 20 });
-            c.text = "pasted".into();
-            d.comments.push(c);
+            d.marks.push(Mark::moment_at(ChanKey::Analog(0), 3));
+            d.marks.push(Mark::level(ChanKey::Computed(j), 1.5, 10, 20).said("pasted"));
         }
-        let pasted = app.active_doc().unwrap().comments.clone();
+        let pasted = app.active_doc().unwrap().marks.clone();
         app.undo();
-        assert_eq!(app.active_doc().unwrap().comments.len(), 1, "the paste is undone, its channel's comment dropped");
+        assert_eq!(app.active_doc().unwrap().marks.len(), 1, "the paste is undone, its channel's comment dropped");
         app.redo();
-        assert_eq!(app.active_doc().unwrap().comments, pasted, "back with the pasted channel");
+        assert_eq!(app.active_doc().unwrap().marks, pasted, "back with the pasted channel");
         app.merge_records();
-        let merged = app.active_doc().unwrap().comments.clone();
-        assert!(matches!(merged[1].kind, CommentKind::Level { chan: ChanKey::Analog(_), .. }), "on the merged channel: {merged:?}");
+        let merged = app.active_doc().unwrap().marks.clone();
+        assert!(matches!(merged[1].kind, MarkKind::Level { chan: ChanKey::Analog(_), .. }), "on the merged channel: {merged:?}");
         app.undo();
         app.undo();
         let d = app.active_doc().unwrap();
-        assert!(d.computed.iter().all(|c| c.formula != PENDING) && d.comments.len() == 1, "before the paste: {:?}", d.comments);
+        assert!(d.computed.iter().all(|c| c.formula != PENDING) && d.marks.len() == 1, "before the paste: {:?}", d.marks);
         app.redo();
         app.redo();
-        assert_eq!(app.active_doc().unwrap().comments, merged, "back on the merged channel");
+        assert_eq!(app.active_doc().unwrap().marks, merged, "back on the merged channel");
         assert!(!app.active_doc().unwrap().settings_print().is_empty());
     }
 
@@ -2784,7 +2768,7 @@ ASCII
                 let (a, b) = (d.osc.analog[0].id.clone(), d.osc.analog[1].id.clone());
                 d.dif_pairs.push(crate::diagram::ChanPair::new(a, b));
             }),
-            ("a comment", |d| d.comments.push(crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 7 }, text: "t".into(), locked: false, hidden: false, id: Default::default() })),
+            ("a comment", |d| d.marks.push(crate::marks::Mark::moment_at(ChanKey::Analog(0), 7).said("t"))),
             ("a frequency vector", |d| {
                 let n = d.osc.time.len();
                 d.osc.analog[0].own_freq = vec![49.9; n].into();
