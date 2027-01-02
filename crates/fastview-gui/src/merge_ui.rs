@@ -958,8 +958,10 @@ impl App {
             // A channel of the file that is shown under another name keeps its own in the settings; a formula channel has the
             // one of its definition there.
             let hidden = d.hidden_file_names();
+            // (In any letter case: formulas do not tell two such names apart, #704.)
             let taken = |n: &str, d: &Doc| {
-                hidden.iter().any(|o| o == n) || d.osc.analog.iter().any(|a| a.id == n) || d.osc.digital.iter().any(|x| x.id == n) || d.computed.iter().any(|x| x.name == n || x.def_name() == n) || d.loose_defs.iter().any(|l| l.0 == n)
+                let same = |o: &str| crate::setfile::same_name(o, n);
+                hidden.iter().any(|o| same(o)) || d.osc.analog.iter().any(|a| same(&a.id)) || d.osc.digital.iter().any(|x| same(&x.id)) || d.computed.iter().any(|x| same(&x.name) || same(x.def_name())) || d.loose_defs.iter().any(|l| same(&l.0))
             };
             let base = crate::i18n::tr_args("merge-pasted-name", &[("name", c.name().into())]);
             let mut name = base.clone();

@@ -177,7 +177,8 @@ impl Doc {
     }
 
     /// The rows of a list loaded into the formula editor, in the place of the formulas there were: one called as a channel is,
-    /// or an earlier row in another letter case, gets the first free name. The formulas mean the other one, as they did.
+    /// or an earlier row in another letter case, gets the first free name. The formulas mean the channel, as they did; of the two
+    /// rows the one that they write as it was called (#704).
     pub(crate) fn rows_beside_channels(&self, rows: Vec<(String, String)>) -> Vec<(String, String)> {
         let mut rows = self.beside_the_file(rows);
         let hidden = self.hidden_file_names();
@@ -186,7 +187,13 @@ impl Doc {
             let name = rows[i].0.clone();
             if shown.iter().any(|n| same_name(n, &name)) || rows[..i].iter().any(|r| r.0 != name && same_name(&r.0, &name)) {
                 let others: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
-                rows[i].0 = self.free_beside(&name, &hidden, &others);
+                let new = self.free_beside(&name, &hidden, &others);
+                if !shown.iter().any(|n| same_name(n, &name)) {
+                    for (_, f) in &mut rows[i + 1..] {
+                        *f = fvb_core::expr::rename_refs_as_typed(f, &|_, typed| (typed.trim_end_matches(' ') == name.trim_end_matches(' ')).then(|| new.clone()));
+                    }
+                }
+                rows[i].0 = new;
             }
         }
         rows

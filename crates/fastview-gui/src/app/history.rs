@@ -89,6 +89,15 @@ pub(crate) fn free_name<T: PartialEq>(name: &str, id: &T, others: &[(String, T)]
     given.then(|| fvb_core::quick::unique_name(name, &others.iter().map(|o| &o.0).chain(also).map(|n| n.trim_end_matches(' ').to_string()).collect::<Vec<_>>()))
 }
 
+/// [`free_name`] for a formula channel: a channel of the record may have been given the name `name` in its file since (a Save As
+/// writes the names shown), and be shown by another one (#704). `hidden`: [`Doc::hidden_file_names`].
+pub(crate) fn free_formula_name<T: PartialEq>(name: &str, id: &T, others: &[(String, T)], was: &[(String, T)], hidden: &[String]) -> Option<String> {
+    free_name(name, id, others, was, hidden).or_else(|| {
+        let taken = || others.iter().filter(|o| o.1 != *id).map(|o| &o.0).chain(hidden).map(|n| n.trim_end_matches(' ').to_string()).collect::<Vec<_>>();
+        hidden.iter().any(|h| crate::setfile::same_name(h, name)).then(|| fvb_core::quick::unique_name(name, &taken()))
+    })
+}
+
 impl DocSnapshot {
     /// The record the document has is the snapshot's: with the same channels at the same times, whatever they are called
     /// and however they are shown.
@@ -303,7 +312,8 @@ impl Doc {
             if !moved.came.contains(&c.seq) && (c.formula != PENDING || now(c.seq).is_some()) {
                 continue;
             }
-            let [name, key] = [Some(&c.name), c.key.as_ref()].map(|n| free_name(n?, &id, &names, &side_names, &hidden));
+            let free = if c.formula == PENDING { free_name } else { free_formula_name };
+            let [name, key] = [Some(&c.name), c.key.as_ref()].map(|n| free(n?, &id, &names, &side_names, &hidden));
             if name.is_none() && key.is_none() {
                 continue;
             }

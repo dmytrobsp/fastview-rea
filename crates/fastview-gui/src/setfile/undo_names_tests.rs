@@ -1038,3 +1038,92 @@ fn a_pair_whose_section_is_the_records() {
     let d = &app.docs[0];
     assert_eq!((d.chans[1].mode, d.computed[0].name.as_str(), d.computed[0].mode), (ValueMode::Rms, "Ub_2", ValueMode::Instant));
 }
+
+// ---- rare cases of names (#704)
+
+/// A formula channel that an undo brings back is not called as a channel of the record is in its file since a Save As, though that
+/// one is shown by another name: both would share a section of the settings.
+#[test]
+fn a_formula_channel_back_is_not_called_as_a_channel_is_in_the_file() {
+    for alias in [false, true] {
+        let (mut app, dir) = opened();
+        make(&mut app, "X", "Ua*2");
+        if alias {
+            (app.docs[0].computed[0].key, app.docs[0].computed[0].name) = (Some("X".into()), "Shown".into());
+        }
+        delete(&mut app, &[if alias { "Shown" } else { "X" }], true);
+        rename(&mut app, "Ub", "X", false);
+        let to = dir.path().join("as.cfg");
+        app.save_doc_to(0, &to).unwrap();
+        assert_eq!(app.docs[0].original_name(Analog(1)), None);
+        app.undo();
+        assert_eq!((app.docs[0].osc.analog[1].id.as_str(), app.docs[0].original_name(Analog(1)).as_deref()), ("Ub", Some("X")), "alias {alias}");
+        app.undo();
+        let c = &app.docs[0].computed[0];
+        assert_eq!((c.name.as_str(), c.def_name()), if alias { ("Shown", "X_2") } else { ("X_2", "X_2") });
+        app.docs[0].computed[0].invert = true;
+        app.recompute_doc(0);
+        app.save_settings(0).unwrap();
+        let mut b = App::new();
+        b.persist = false;
+        open(&mut b, &to);
+        let d = &b.docs[0];
+        assert_eq!((d.osc.analog[1].id.as_str(), d.chans[1].invert, d.computed[0].def_name(), d.computed[0].invert), ("Ub", false, "X_2", true), "alias {alias}");
+    }
+}
+
+/// A pasted channel is not called as another one is in another letter case.
+#[test]
+fn a_paste_sees_names_in_any_letter_case() {
+    let (mut app, _dir) = opened();
+    rename(&mut app, "Ia", "UB (ВСТ.)", false);
+    app.docs[0].selection = [Analog(1)].into();
+    app.copy_channels_for_merge();
+    app.paste_channels_for_merge();
+    assert_eq!(app.docs[0].computed[0].name, "Ub (вст.)(2)");
+}
+
+/// A settings load gives no channel the name another one has: the status line says what it is called instead, the undo gives the
+/// names back. Two that change names are no such case.
+#[test]
+fn a_load_gives_no_channel_anothers_name() {
+    for (names, want, said) in [
+        (["Ub", ""], ["Ub_2", "Ub"], "«Ub» → «Ub_2»"),
+        (["uB", ""], ["uB_2", "Ub"], "«uB» → «uB_2»"),
+        (["Ub", "Ua"], ["Ub", "Ua"], ""),
+        (["N", "N"], ["N_2", "N"], "«N» → «N_2»"),
+        (["D1", ""], ["D1_2", "Ub"], "«D1» → «D1_2»"),
+    ] {
+        let (mut app, dir) = opened();
+        let mut t = app.docs[0].set.tree.clone();
+        app.docs[0].store_settings(&mut t, false);
+        for (key, alias) in ["Ua", "Ub"].into_iter().zip(names) {
+            t.section_mut(key).set_str("AliasName", alias);
+        }
+        let set = dir.path().join("x.set");
+        std::fs::write(&set, t.to_file_bytes()).unwrap();
+        assert_eq!(told(&mut app), "");
+        app.load_settings_from(0, &set);
+        let now = |app: &App| [0, 1].map(|i| app.docs[0].osc.analog[i].id.clone());
+        assert_eq!(now(&app), want, "{names:?}");
+        assert_eq!(told(&mut app), if said.is_empty() { String::new() } else { renamed(said) }, "{names:?}");
+        app.undo();
+        assert_eq!(now(&app), ["Ua", "Ub"], "{names:?}");
+        app.redo();
+        assert_eq!(now(&app), want, "{names:?}");
+    }
+}
+
+/// In a list with the rows «Z» and «z» a later formula means the one it writes.
+#[test]
+fn a_later_row_reads_the_row_it_names() {
+    let (mut app, _dir) = opened();
+    app.formula_page_open();
+    app.fp_load_rows([("Z", "Ua*2"), ("z", "Uc*2"), ("A", "z*3"), ("B", "\"Z\"*3+Z"), ("C", "\"z\"+Ua")].map(|(n, f)| (n.to_string(), f.to_string())).to_vec());
+    app.fp_apply();
+    assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+    let quoted: Vec<String> = app.docs[0].computed.iter().map(|c| format!("{}={}", c.name, c.formula)).collect();
+    assert_eq!(quoted, ["Z=Ua*2", "z_2=Uc*2", "A=\"z_2\"*3", "B=\"Z\"*3+Z", "C=\"z_2\"+Ua"]);
+    let d = &app.docs[0];
+    assert_eq!(d.computed[2].samples[37], 6.0 * d.osc.analog[2].samples[37]);
+}

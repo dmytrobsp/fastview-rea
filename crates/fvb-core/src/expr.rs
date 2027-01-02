@@ -575,6 +575,11 @@ pub fn formula_unit(src: &str, chans: &dyn Channels) -> String {
 /// tokenizer's (functions, numbers, `[...]`, quoted and bare names); a
 /// formula it rejects comes back unchanged. A reference follows its channel across an encoding change.
 pub fn rename_channel_refs(src: &str, rename: &dyn Fn(&str) -> Option<String>) -> String {
+    rename_refs_as_typed(src, &|name, _| rename(name))
+}
+
+/// [`rename_channel_refs`]; `rename` is also given the name as it is typed.
+pub fn rename_refs_as_typed(src: &str, rename: &dyn Fn(&str, &str) -> Option<String>) -> String {
     // The lower-cased text as the tokenizer scans it, with each of its
     // char boundaries' place in `src`.
     let mut low = String::with_capacity(src.len());
@@ -616,7 +621,8 @@ pub fn rename_channel_refs(src: &str, rename: &dyn Fn(&str) -> Option<String>) -
         } else {
             return src.to_string();
         };
-        if let Some(new) = name.and_then(rename) {
+        let typed = || orig(pos).zip(orig(pos + len)).map_or("", |(a, b)| src[a..b].trim_matches('"'));
+        if let Some(new) = name.and_then(|n| rename(n, typed())) {
             let (Some(a), Some(b)) = (orig(pos), orig(pos + len)) else { return src.to_string() };
             out.push_str(&src[copied..a]);
             out.push('"');

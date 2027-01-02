@@ -657,6 +657,23 @@ impl Doc {
         self.mark_alias(k, on);
     }
 
+    /// A settings load may have called a channel of the record as another one is called, which a rename refuses: it gets the first
+    /// free name after that, and the status line says so (#704). The formulas and pairs of the file mean the other one.
+    fn part_loaded_names(&mut self) {
+        let all: Vec<ChanKey> = self.record_channels().chain((0..self.computed.len()).map(ChanKey::Computed)).collect();
+        for k in self.record_channels().collect::<Vec<_>>() {
+            let name = self.key_name(k);
+            let others: Vec<String> = all.iter().filter(|&&o| o != k).map(|&o| self.key_name(o)).collect();
+            if self.original_name(k).is_none() || !others.iter().any(|o| same_name(o, &name)) {
+                continue;
+            }
+            let hidden = self.hidden_file_names();
+            let new = fvb_core::quick::unique_name(&name, &others.into_iter().chain(hidden).chain([name.clone()]).collect::<Vec<_>>());
+            self.call(k, &new);
+            self.new_names.push((name, new));
+        }
+    }
+
     /// File channel `i`'s name as read, in the record's code page (as
     /// `Doc::set_codepage` decodes the names).
     fn file_name(&self, i: usize) -> String {
@@ -1230,6 +1247,9 @@ impl Doc {
                 *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color, name_style, order, ..d.dig(k) };
                 d.take_alias(ChanKey::Digital(k), r.alias, sec.attrs.contains_key("AliasName"));
             }
+        }
+        if from_command {
+            d.part_loaded_names();
         }
         // The formula channels, then the new channels' own sections.
         let calc = d.set.tree.section("CalculatedChannels").map(recset::read_calculated).unwrap_or_default();

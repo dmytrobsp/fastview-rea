@@ -731,17 +731,20 @@ impl Doc {
         let keys: Vec<ChanKey> = keys.chain(names_back.iter().filter_map(|&seq| self.key_of_chan(Chan::Computed(seq)))).collect();
         let was: Vec<(String, Option<Chan>)> = r.names.iter().map(|(n, c)| (n.clone(), Some(*c))).collect();
         // (Also those shown now: one may get another name below.)
-        let hidden = [self.hidden_file_names(), self.record_channels().map(|k| self.key_name(k)).collect()].concat();
+        let in_file = self.hidden_file_names();
+        let hidden = [in_file.clone(), self.record_channels().map(|k| self.key_name(k)).collect()].concat();
         for k in keys {
             let id = Some(self.chan_of(k));
             let others: Vec<(String, Option<Chan>)> = self.called().into_iter().map(|(n, c)| (n, Some(c))).chain(self.loose_defs.iter().map(|l| (l.0.clone(), None))).collect();
             let key = if let ChanKey::Computed(j) = k { self.computed[j].key.clone() } else { None };
             let old = self.key_name(k);
-            if let Some(name) = crate::app::free_name(&old, &id, &others, &was, &hidden) {
+            let formula = matches!(k, ChanKey::Computed(j) if self.computed[j].formula != PENDING);
+            let free = |n: &str| if formula { crate::app::free_formula_name(n, &id, &others, &was, &in_file) } else { crate::app::free_name(n, &id, &others, &was, &hidden) };
+            if let Some(name) = free(&old) {
                 self.call(k, &name);
                 named[1].push((old, name));
             }
-            if let (ChanKey::Computed(j), Some(free)) = (k, key.and_then(|key| crate::app::free_name(&key, &id, &others, &was, &hidden))) {
+            if let (ChanKey::Computed(j), Some(free)) = (k, key.and_then(|key| free(&key))) {
                 self.computed[j].key = Some(free);
             }
         }

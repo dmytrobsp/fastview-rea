@@ -18,7 +18,7 @@ pub(crate) use crate::oscgeom::TimeUnit;
 mod computed;
 mod groups;
 mod history;
-pub(crate) use history::{free_name, Ident};
+pub(crate) use history::{free_formula_name, free_name, Ident};
 pub use computed::ComputedChans;
 pub use groups::PressedRow;
 use groups::{Chrome, DialogSlots, DockUi, FrameGeo, MdiUi, ViewDrags};
