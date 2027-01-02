@@ -119,10 +119,9 @@ fn lane_view_timing() {
                     for m in &rows[i].members {
                         let (span, top, h, range) = ((first, last), tops[i], rows[i].h, lv.fr.ranges[i]);
                         match *m {
-                            Lane::Analog(a) => draw_series(&p, span, &|k| mode_disp(doc, a, k), &x_of, top, h, range, Color32::RED, f, true, (doc.shown_gaps(Lane::Analog(a)), doc.osc.sample_count())),
-                            Lane::Computed(j) => {
-                                let c = &doc.computed[j];
-                                draw_series(&p, span, &|k| c.shown(k), &x_of, top, h, range, Color32::RED, f, true, (c.shown_gaps(), doc.osc.sample_count()));
+                            Lane::Analog(_) | Lane::Computed(_) => {
+                                let values = doc.values_of(*m);
+                                draw_series(&p, span, &|k| values.at(k), &x_of, top, h, range, Color32::RED, f, true, (&doc.no_values_of(*m), doc.osc.sample_count()));
                             }
                             Lane::Digital(_) | Lane::Axis(_) => continue,
                         }
@@ -211,7 +210,7 @@ fn check_ranges(d: &Doc, what: &str) {
         let (.., mx, mn, _, _, _) = lane_stats(d, &Lane::Computed(j), 1);
         // (The header shows 0 for what is only rounding beside the channel's samples, #695: never anything else.)
         let (lo, hi) = before::stats_minmax(d, j);
-        let series = d.computed[j].shown_series().iter().chain(d.computed[j].own_series());
+        let series = d.series_of(Lane::Computed(j)).into_iter().chain(d.computed[j].own_series().to_vec());
         let peak = series.filter(|v| v.is_finite()).fold(0.0f64, |m, v| m.max(v.abs()));
         for (got, want) in [(mn, lo), (mx, hi)] {
             assert!(got.to_bits() == want.to_bits() || (got == 0.0 && want.abs() < 1e-9 * peak), "{what}: Min / Max of channel {j}: {got} for {want}");
@@ -300,13 +299,13 @@ fn a_formula_lanes_range_follows_every_change_of_its_series() {
     step(&mut app, "the DC removed", |a| a.dispatch(Command::ToggleFlag(ChanFlag::RemoveDc)));
     step(&mut app, "the DC back", |a| a.dispatch(Command::ToggleFlag(ChanFlag::RemoveDc)));
     step(&mut app, "RMS", |a| a.dispatch(Command::SetValueMode(ValueMode::Rms)));
-    step(&mut app, "the first harmonic", |a| a.dispatch(Command::SetValueMode(ValueMode::FirstHarmonic)));
+    step(&mut app, "the first harmonic", |a| a.dispatch(Command::SetValueMode(ValueMode::H1)));
     step(&mut app, "the mode and a formula changed", |a| {
         a.dispatch(Command::SetValueMode(ValueMode::Instant));
         calculate(a, &[("X", "Ua*5+50"), ("Y", "Ib*2+4")]);
     });
     step(&mut app, "both as before", |a| {
-        a.dispatch(Command::SetValueMode(ValueMode::FirstHarmonic));
+        a.dispatch(Command::SetValueMode(ValueMode::H1));
         calculate(a, &[("X", "Ua*3+50"), ("Y", "Ia+4")]);
     });
     // Undo and redo of a step of the record, the mode changed after it.
@@ -315,7 +314,7 @@ fn a_formula_lanes_range_follows_every_change_of_its_series() {
     step(&mut app, "the rate undone", |a| a.dispatch(Command::Undo));
     step(&mut app, "the rate redone", |a| a.dispatch(Command::Redo));
     step(&mut app, "the rate undone again", |a| a.dispatch(Command::Undo));
-    step(&mut app, "the first harmonic again", |a| a.dispatch(Command::SetValueMode(ValueMode::FirstHarmonic)));
+    step(&mut app, "the first harmonic again", |a| a.dispatch(Command::SetValueMode(ValueMode::H1)));
     // What the formula reads: a channel's flags, its ratio, primary values.
     select(&mut app, &[ChanKey::Analog(0)]);
     step(&mut app, "the source channel inverted", |a| a.dispatch(Command::ToggleFlag(ChanFlag::Invert)));
@@ -344,7 +343,7 @@ fn a_formula_lanes_range_follows_every_change_of_its_series() {
     select(&mut app, &[x]);
     step(&mut app, "the correction off, the first harmonic", |a| {
         a.active_doc_mut().unwrap().osc.freq_sel = 0;
-        a.dispatch(Command::SetValueMode(ValueMode::FirstHarmonic));
+        a.dispatch(Command::SetValueMode(ValueMode::H1));
         a.recompute_doc(0);
     });
     step(&mut app, "the first harmonic's gain", |a| {
@@ -491,7 +490,7 @@ fn an_opened_record_comes_with_its_ranges() {
     let mut app = App::new();
     open(&mut app, &cfg);
     app.append_computed(&rows(&[("X", "Ua*2+30"), ("Y", "Ub*5"), ("Z", "Ia*3")])).unwrap();
-    for (key, mode) in [(ChanKey::Analog(1), ValueMode::Rms), (ChanKey::Analog(2), ValueMode::FirstHarmonic), (ChanKey::Computed(2), ValueMode::Rms)] {
+    for (key, mode) in [(ChanKey::Analog(1), ValueMode::Rms), (ChanKey::Analog(2), ValueMode::H1), (ChanKey::Computed(2), ValueMode::Rms)] {
         select(&mut app, &[key]);
         app.dispatch(Command::SetValueMode(mode));
     }
@@ -515,7 +514,7 @@ fn an_opened_record_comes_with_its_ranges() {
         }
         let d = app.active_doc().unwrap();
         if set {
-            assert_eq!([1, 2].map(|i| d.chans[i].mode), [ValueMode::Rms, ValueMode::FirstHarmonic], "the settings were read");
+            assert_eq!([1, 2].map(|i| d.chans[i].mode), [ValueMode::Rms, ValueMode::H1], "the settings were read");
             let lanes: Vec<_> = lane_layout(d).into_iter().map(|r| r.members).collect();
             assert!(d.computed.len() == 3 && d.computed[2].mode == ValueMode::Rms && lanes.iter().any(|m| m.len() == 2), "{} formulas, lanes {lanes:?}", d.computed.len());
         }
@@ -544,7 +543,7 @@ fn any_mutable_access_forgets_the_kept_ranges() {
     let ways: [(&str, Change); 12] = [
         ("a sample written", |d| d.computed[0].samples[3] = 1e6),
         ("the series replaced", |d| d.computed[0].samples = vec![7.0; 3].into()),
-        ("an own series", |d| d.computed[0].pending_own = vec![7.0; 3]),
+        ("an own series", |d| d.computed[0].pending_own = vec![7.0; 3].into()),
         ("the mode alone", |d| d.computed[0].mode = ValueMode::Rms),
         ("a display series", |d| d.computed[0].display = vec![4.0, -4.0].into()),
         ("all of them", |d| d.computed.iter_mut().for_each(|c| c.mode = ValueMode::Instant)),
@@ -636,7 +635,7 @@ fn odd_series_have_the_ranges_a_scan_gives() {
                     // Different series in the two members.
                     let s = &series[(k + j) % series.len()];
                     let c = &mut d.computed[j];
-                    (c.mode, c.samples, c.display, c.pending_own) = (mode, s.clone().into(), s.iter().rev().copied().collect(), s.clone());
+                    (c.mode, c.samples, c.display, c.pending_own) = (mode, s.clone().into(), s.iter().rev().copied().collect(), s.clone().into());
                 }
                 check_ranges(d, &format!("series {k} ({} samples), {mode:?}, group {group:?}, pasted lane {pasted}", s.len()));
             }
@@ -766,12 +765,12 @@ mod before {
             }
             // A pasted channel's own samples.
             Lane::Computed(i) => match doc.pending_of(i).map(|p| &p.pasted.channel) {
-                Some(Ok(_)) => doc.computed[i].own_series().iter().for_each(|&v| take(v)),
+                Some(Ok(_)) => doc.series_of(r.key).iter().for_each(|&v| take(v)),
                 Some(Err(_)) => return (0.0, 1.0),
                 // A formula lane's range counts the finite samples only: the min / max loop takes a value
                 // strictly between -DBL_MAX and DBL_MAX, so an infinite or NaN sample is
                 // out of it and a lane of none has the flat range (#243).
-                None => doc.computed[i].shown_series().iter().filter(|v| v.is_finite()).for_each(|&v| take(v)),
+                None => doc.series_of(r.key).iter().filter(|v| v.is_finite()).for_each(|&v| take(v)),
             },
             Lane::Digital(_) | Lane::Axis(_) => return (0.0, 1.0),
         }
@@ -785,8 +784,8 @@ mod before {
     fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
         match k {
             Lane::Analog(i) => chan_range(doc, i),
-            Lane::Computed(j) => {
-                let v = doc.computed[j].shown_series().iter().copied().filter(|v| v.is_finite());
+            Lane::Computed(_) => {
+                let v = doc.series_of(k).into_iter().filter(|v| v.is_finite());
                 let (lo, hi) = v.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(x), h.max(x)));
                 if lo > hi {
                     (0.0, 0.0)
@@ -801,7 +800,7 @@ mod before {
     pub fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) -> (f64, f64) {
         let finite = |k: &ChanKey| match k {
             Lane::Analog(i) => doc.shown_samples(*i).iter().any(|v| v.is_finite()),
-            Lane::Computed(j) if doc.pending_of(*j).is_none() => doc.computed[*j].shown_series().iter().any(|v| v.is_finite()),
+            Lane::Computed(j) if doc.pending_of(*j).is_none() => doc.series_of(*k).iter().any(|v| v.is_finite()),
             _ => true,
         };
         if r.members.iter().any(finite) {
@@ -937,14 +936,13 @@ mod before {
 
     /// The least and the greatest value of the header's Min / Max rows.
     pub fn stats_minmax(doc: &Doc, j: usize) -> (f64, f64) {
-        let c = &doc.computed[j];
         if matches!(doc.pasted_times(j).map(|(_, p)| &p.pasted.channel), Some(Ok(_))) {
-            let finite = c.own_series().iter().copied().filter(|v| v.is_finite());
+            let finite = doc.series_of(Lane::Computed(j)).into_iter().filter(|v| v.is_finite());
             let (mx, mn) = finite.fold((f64::MIN, f64::MAX), |(hi, lo), v| (hi.max(v), lo.min(v)));
             return (mn, mx);
         }
         let (mut mx, mut mn) = (f64::MIN, f64::MAX);
-        for &v in c.shown_series() {
+        for v in doc.series_of(Lane::Computed(j)) {
             mx = mx.max(v);
             mn = mn.min(v);
         }

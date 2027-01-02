@@ -146,7 +146,7 @@ fn a_range_leaves_out_what_is_held() {
     }
     let ua = ChanKey::Analog(0);
     assert_eq!(app.docs[0].osc.analog[0].samples[0], 500.0, "what the first samples hold");
-    for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::FirstHarmonic] {
+    for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::H1] {
         for app in [&mut app, &mut whole] {
             app.docs[0].chans[0].mode = mode;
             app.docs[0].computed[0].mode = mode;
@@ -160,7 +160,7 @@ fn a_range_leaves_out_what_is_held() {
         let want = range(&|k| mode_raw(w, 0, k), &there);
         assert_eq!((chan_range(d, 0), d.range_in_effect(ua)), (want, want), "{mode:?}");
         assert!(want.1 < 100.0);
-        let of_formula = range(&|k| w.computed[0].shown(k), &there);
+        let of_formula = range(&|k| w.values_of(ChanKey::Computed(0)).at(k), &there);
         assert_eq!(member_range(d, ChanKey::Computed(0)), of_formula, "{mode:?}, a formula");
         let (_, _, _, max, min, ..) = lane_stats(d, &ua, 300);
         assert_eq!((min, max), want, "{mode:?}: Min and Max");

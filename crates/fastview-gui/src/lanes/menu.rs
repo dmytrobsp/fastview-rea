@@ -332,7 +332,7 @@ fn channel_menu(doc: &crate::app::Doc, can_paste: bool, diags: &[Vec<DiagRow>; 3
         cmd("cmenu-hide", true, MenuCmd::Hide),
         PanelRow::Sep,
     ]);
-    for (key, m, g) in [("cmenu-instant", ValueMode::Instant, Mini::Instant), ("cmenu-rms", ValueMode::Rms, Mini::RmsMode), ("cmenu-h1", ValueMode::FirstHarmonic, Mini::Harm1)] {
+    for (key, m, g) in [("cmenu-instant", ValueMode::Instant, Mini::Instant), ("cmenu-rms", ValueMode::Rms, Mini::RmsMode), ("cmenu-h1", ValueMode::H1, Mini::Harm1)] {
         rows.push(check(key, &tr(key), curve_state(doc.mode_state(m)), MenuCmd::Mode(m)).icon(mini_icon(g)));
     }
     rows.extend([

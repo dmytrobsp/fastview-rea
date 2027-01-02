@@ -62,7 +62,7 @@ fn a_constant_without_its_dc_reads_zero() {
 #[test]
 fn the_harmonic_display_of_a_constant_reads_zero() {
     let a = app(|d| {
-        d.chans[0].mode = ValueMode::FirstHarmonic;
+        d.chans[0].mode = ValueMode::H1;
         d.recompute(d.chans[0].primary);
     });
     let [val, _, a1, min, max] = header(&a, ChanKey::Analog(0));

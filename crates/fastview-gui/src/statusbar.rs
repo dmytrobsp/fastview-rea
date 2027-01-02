@@ -131,6 +131,7 @@ pub fn place_fields(widths: &[f32], left: f32, right: f32, gap: f32) -> Vec<(usi
 /// The channel's shown unit; none for a key that names no channel.
 fn unit_of(d: &Doc, ch: ChanKey) -> Option<fvb_core::units::Shown> {
     match ch {
+        _ if d.shows_percent(ch) => Some(d.shown_unit_of(ch)),
         ChanKey::Analog(i) => d.osc.analog.get(i).map(|a| a.shown_unit()),
         ChanKey::Computed(j) => d.computed.get(j).map(|c| fvb_core::units::Shown::computed(&c.unit)),
         ChanKey::Digital(_) | ChanKey::Axis(_) => None,
@@ -150,7 +151,7 @@ fn level_of(d: &Doc, j: usize) -> Option<(ChanKey, f64)> {
 
 /// In ADC mode: a value has no unit.
 fn in_adc(d: &Doc, ch: ChanKey) -> bool {
-    matches!(ch, ChanKey::Analog(i) if d.chans.get(i).is_some_and(|c| c.adc_counts))
+    matches!(ch, ChanKey::Analog(i) if d.chans.get(i).is_some_and(|c| c.adc_counts) && !d.shows_percent(ch))
 }
 
 /// A lane without a single sample has no scale to read a value from.

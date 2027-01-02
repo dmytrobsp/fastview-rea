@@ -93,7 +93,7 @@ impl LaneView<'_> {
         let (at, least) = ((pos.x, f64::from(base - pos.y)), f64::from(RIPPLE * crate::dpi::kz()));
         let found = r.members.iter().filter_map(|&chan| {
             self.with_curve(chan, |span, value, x_of| {
-                let gaps = doc.shown_gaps(chan);
+                let gaps = doc.no_values_of(chan);
                 let lacks = !gaps.is_empty();
                 // The samples of a column of pixels one after another, its place asked for once: of a long record there are many.
                 let (mut x, mut end) = (f32::NAN, span.0);
@@ -143,18 +143,21 @@ impl LaneView<'_> {
         let last = g::drawn_last(n, first, self.fr.f, right - left, doc.lane_ratio(chan))?;
         let ppf = g::px_per_sample() * self.fr.f;
         let x_at = |k: f64| g::x_at(k, first, ppf, left);
+        let values = doc.values_of(chan);
+        if values.working() {
+            return None;
+        }
+        let value = |k: usize| values.at(k);
         match chan {
             Lane::Analog(i) => {
-                let value = |k: usize| mode_disp(doc, i, k);
                 Some(match self.fr.osc_view(false, None).skewed(i, (first, last)) {
                     Some((from, places)) => f((from, from + places.len() - 1), &value, &|k| x_at(places[k - from])),
                     None => f((first, last), &value, &|k| x_at(k as f64)),
                 })
             }
             Lane::Computed(j) if doc.pending_of(j).is_none() => {
-                let c = &doc.computed[j];
-                let last = last.min(c.samples.len().checked_sub(1)?);
-                (first <= last).then(|| f((first, last), &|k| c.shown(k), &|k| x_at(k as f64)))
+                let last = last.min(doc.computed[j].samples.len().checked_sub(1)?);
+                (first <= last).then(|| f((first, last), &value, &|k| x_at(k as f64)))
             }
             _ => None,
         }

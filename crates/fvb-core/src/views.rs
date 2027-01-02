@@ -82,12 +82,35 @@ pub fn finite_or_zero(z: Complex64) -> Complex64 {
 pub const NOISE_FRACTION: f64 = 1e-9;
 
 /// The largest |sample| of the `w` samples ending at `i` (0 before a full window): the scale the noise threshold of
-/// [`percent_bar_value`] is taken against.
+/// [`percent_bar_value`] is a part of.
 pub fn window_magnitude(samples: &[f64], i: usize, w: usize) -> f64 {
     if w == 0 || i + 1 < w || i >= samples.len() {
         return 0.0;
     }
     samples[i + 1 - w..=i].iter().filter(|v| v.is_finite()).fold(0.0, |m, v| m.max(v.abs()))
+}
+
+/// How much `x` bends at sample `i`, by it and the two before it: a quarter of the change of its step, of a wave with `n` samples in
+/// a period up to its amplitude times `sin²(π/n)`, so next to nothing of a slow one.
+pub(crate) fn bend(x: &[f64], i: usize) -> f64 {
+    ((x[i] - 2.0 * x[i - 1] + x[i - 2]) / 4.0).abs()
+}
+
+/// [`remainder`] of a window of `intervals` whole sample intervals in which the channel bends by `most` at the most.
+pub(crate) fn remainder_of(most: f64, intervals: usize) -> f64 {
+    0.5 * most / intervals as f64
+}
+
+/// The most that the frequency correction leaves of the other harmonics in the first one over the samples `first..=last`, a window
+/// that is no whole number of samples ([`crate::freqcorr::FreqCorr::has_part`], [`crate::freqcorr::FreqCorr::reach`]): the part
+/// interval at its end is interpolated by a straight line, which errs the more the channel bends (#660). Worked out for single
+/// harmonics up to half the sampling rate: what is left is below this from 8 samples a period on, seven times below it for the
+/// harmonics under a seventh of the rate. Of a curve with corners or steps more may be left.
+pub fn remainder(samples: &[f64], first: usize, last: usize) -> f64 {
+    if last >= samples.len() || last < first + 2 {
+        return 0.0;
+    }
+    remainder_of((first + 2..=last).map(|k| bend(samples, k)).fold(0.0, f64::max), last - first - 1)
 }
 
 /// The scale of a channel near sample `i`: the largest finite |sample| of the `w` samples that end there, of the first `w`
@@ -108,11 +131,12 @@ pub fn quiet(v: f64, scale: f64) -> f64 {
 /// The percentage a frequency diagram gives for a bin. Of the fundamental it is `100·v / norm`
 /// except for the fundamental's own bar, which always reads 100: `(v·100)/v`
 /// lands one bit under 100 for some `v`, and a «%2.1f below 100» branch would then print
-/// «100.0» (#60). `None`, a percentage of nothing, when the norm is 0 (#622) or no number, and when it is only rounding
-/// noise (below [`NOISE_FRACTION`] of `magnitude`, the window's largest |sample|): dividing
-/// noise by noise would print numbers like «37.5» for a channel stuck at one value (#93).
-pub fn percent_bar_value(v: f64, norm: f64, fundamental: bool, magnitude: f64) -> Option<f64> {
-    if norm == 0.0 || !norm.is_finite() || norm.abs() < NOISE_FRACTION * magnitude {
+/// «100.0» (#60). `None`, a percentage of nothing, when the norm is 0 (#622) or no number, and when it is below `least`, what
+/// the computation itself leaves of a norm that is not there: [`NOISE_FRACTION`] of the window's largest |sample|
+/// ([`window_magnitude`]), as dividing noise by noise would print numbers like «37.5» for a channel stuck at one value (#93),
+/// and of a fundamental under the frequency correction [`remainder`] (#660).
+pub fn percent_bar_value(v: f64, norm: f64, fundamental: bool, least: f64) -> Option<f64> {
+    if norm == 0.0 || !norm.is_finite() || norm.abs() < least {
         None
     } else if fundamental {
         Some(100.0)
@@ -521,7 +545,7 @@ mod tests {
             let i = x.len() - 1;
             let sp = crate::signal::spectrum(x, i, n, periods, k_max, 1.0);
             let mag = window_magnitude(x, i, n * periods);
-            sp.iter().enumerate().map(|(k, &v)| percent_bar_value(v, sp[periods], k == periods, mag).map_or("—".into(), |p| freq_label(p).trim().to_string())).collect()
+            sp.iter().enumerate().map(|(k, &v)| percent_bar_value(v, sp[periods], k == periods, NOISE_FRACTION * mag).map_or("—".into(), |p| freq_label(p).trim().to_string())).collect()
         };
         for level in [220.5, -17.3, 3.7e6, 0.00123] {
             let flat = vec![level; 200];

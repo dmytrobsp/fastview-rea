@@ -43,8 +43,25 @@ pub struct FreqCorr<'a> {
     pub as_0_11: bool,
 }
 
+/// The weights and the wave of a corrected harmonic's sum at one frequency ([`FreqCorr::sums`]).
+struct Sums {
+    f: f64,
+    n: f64,
+    p: f64,
+    k: usize,
+    /// By how many samples before the newest one.
+    parts: Vec<(f64, Complex64)>,
+    /// The weighted sum of the wave alone.
+    wave: Complex64,
+}
+
 /// A part of the step between two samples that is only the rounding of their times.
 const NOTHING: f64 = 1e-9;
+
+/// Whether a window ends between two samples, `tau` after one of them.
+pub(crate) fn is_part(tau: f64, dt: f64) -> bool {
+    tau > NOTHING * dt
+}
 
 /// The frequency units of the candidate test (exact compares).
 const UNITS: [&str; 8] = ["Гц", "ГЦ", "Герц", "ГЕРЦ", "Hz", "HZ", "Herz", "HERZ"]; // not translated: the frequency unit spellings a record carries
@@ -174,7 +191,7 @@ impl<'a> FreqCorr<'a> {
     }
 
     /// `f` at `idx`, the nominal one when it is 0 or missing; `None` past the channel's end.
-    fn f_at(&self, idx: usize) -> Option<f64> {
+    pub(crate) fn f_at(&self, idx: usize) -> Option<f64> {
         self.freq.get(idx).map(|&f| if f == 0.0 || self.missing.get(idx) == Some(&true) { self.nominal } else { f })
     }
 
@@ -183,7 +200,7 @@ impl<'a> FreqCorr<'a> {
     pub fn reach(&self, idx: usize, p: f64) -> Option<(usize, usize)> {
         let (k, tau, dt) = self.window(self.f_at(idx).unwrap_or(self.nominal), p)?;
         // (The part interval may be none: its far sample then weighs nothing.)
-        (idx > k).then(|| (idx - k - usize::from(tau > NOTHING * dt), idx))
+        (idx > k).then(|| (idx - k - usize::from(is_part(tau, dt)), idx))
     }
 
     /// The samples of [`FreqCorr::fault`] at `idx`, in the same way: its own, and those one and two periods before.
@@ -197,9 +214,15 @@ impl<'a> FreqCorr<'a> {
         Some([(idx, idx), back(1.0, m[0].floor() as usize), back(2.0, m[1].floor() as usize)])
     }
 
+    /// Whether the window of `p` periods that ends at `idx` is no whole number of samples: its first part interval is
+    /// interpolated then, which leaves something of every harmonic in the others ([`crate::views::remainder`]).
+    pub fn has_part(&self, idx: usize, p: f64) -> bool {
+        self.window(self.f_at(idx).unwrap_or(self.nominal), p).is_some_and(|(_, tau, dt)| is_part(tau, dt))
+    }
+
     /// The window over `p` measured periods: `(K, τ, dt)`, `None` when it
     /// is not a usable length (a guard).
-    fn window(&self, f: f64, p: f64) -> Option<(usize, f64, f64)> {
+    pub(crate) fn window(&self, f: f64, p: f64) -> Option<(usize, f64, f64)> {
         let dt = 1.0 / self.fs;
         let m = p * self.fs / f;
         if !m.is_finite() || m < 1.0 {
@@ -210,7 +233,7 @@ impl<'a> FreqCorr<'a> {
     }
 
     /// The integration weight of `x[idx − j]`.
-    fn weight(j: usize, k: usize, tau: f64, dt: f64) -> f64 {
+    pub(crate) fn weight(j: usize, k: usize, tau: f64, dt: f64) -> f64 {
         let tail = tau * tau / (2.0 * dt);
         if j == 0 {
             dt / 2.0
@@ -231,23 +254,43 @@ impl<'a> FreqCorr<'a> {
     /// frequency channel's end `f` is the nominal one.
     pub fn harmonic(&self, x: &[f64], idx: usize, n: f64, by_p: bool, p: f64) -> Complex64 {
         let f = self.f_at(idx).unwrap_or(self.nominal);
-        let Some((k, tau, dt)) = self.window(f, p) else { return Complex64::default() };
-        if idx <= k || idx >= x.len() {
-            return Complex64::default();
+        // (First whether there is a whole window: at a frequency next to 0 it is longer than any record.)
+        match self.window(f, p) {
+            Some((k, ..)) if idx > k && idx < x.len() => self.sums(f, n, by_p, p).map_or_else(Complex64::default, |s| self.summed(&s, x, idx)),
+            _ => Complex64::default(),
         }
+    }
+
+    /// What [`FreqCorr::harmonic`] sums with at the frequency `f`: as long as that stays, one serves many samples.
+    fn sums(&self, f: f64, n: f64, by_p: bool, p: f64) -> Option<Sums> {
+        let (k, tau, dt) = self.window(f, p)?;
+        let mut s = Sums { f, n, p, k, parts: Vec::new(), wave: Complex64::default() };
+        if n == 0.0 && !self.as_0_11 {
+            return Some(s);
+        }
+        let th = 2.0 * std::f64::consts::PI * if by_p { n / p } else { n } * f * dt;
+        s.parts.reserve_exact(k + 2);
+        for j in 0..=k + 1 {
+            let w = Self::weight(j, k, tau, dt);
+            let a = j as f64 * th;
+            let u = Complex64::new(-crate::trig::sin(a), crate::trig::cos(a));
+            s.wave += u * w;
+            s.parts.push((w, u));
+        }
+        Some(s)
+    }
+
+    /// The harmonic at `idx`, past the whole window, whose frequency is that of `sums`.
+    fn summed(&self, sums: &Sums, x: &[f64], idx: usize) -> Complex64 {
+        let Sums { f, n, p, k, ref parts, wave } = *sums;
         if n == 0.0 && !self.as_0_11 {
             return Complex64::new(0.0, self.a0(x, idx, p));
         }
-        let th = 2.0 * std::f64::consts::PI * if by_p { n / p } else { n } * f * dt;
-        // The sums of the samples times the wave, of the wave and of the samples, weighted.
-        let (mut s, mut wave, mut sum) = (Complex64::default(), Complex64::default(), 0.0);
-        for j in 0..=k + 1 {
-            let w = Self::weight(j, k, tau, dt);
-            let v = w * x[idx - j];
-            let a = j as f64 * th;
-            let u = Complex64::new(-crate::trig::sin(a), crate::trig::cos(a));
+        // The sums of the samples times the wave and of the samples, weighted.
+        let (mut s, mut sum) = (Complex64::default(), 0.0);
+        for (&(w, u), x) in parts.iter().zip(x[idx - k - 1..=idx].iter().rev()) {
+            let v = w * x;
             s += u * v;
-            wave += u * w;
             sum += v;
         }
         let mean = f / p * sum;
@@ -256,6 +299,27 @@ impl<'a> FreqCorr<'a> {
             s -= wave * mean;
         }
         s * (2f64.sqrt() * f / p)
+    }
+
+    /// [`FreqCorr::phasor`] at every sample of `x`; `None` once `go` says no at one. The sines are worked out anew only where
+    /// the frequency changes.
+    pub(crate) fn phasors_while(&self, x: &[f64], go: impl Fn(usize) -> bool) -> Option<Vec<Complex64>> {
+        let mut last: Option<Sums> = None;
+        (0..x.len())
+            .map(|i| {
+                if !go(i) {
+                    return None;
+                }
+                let f = self.f_at(i).unwrap_or(self.nominal);
+                if self.window(f, 1.0).is_none_or(|(k, ..)| i <= k) {
+                    return Some(Complex64::default());
+                }
+                if last.as_ref().is_none_or(|s| s.f.to_bits() != f.to_bits()) {
+                    last = self.sums(f, 1.0, false, 1.0);
+                }
+                last.as_ref().map(|s| self.summed(s, x, i))
+            })
+            .collect()
     }
 
     /// The fundamental phasor (n = 1 over one period).
@@ -312,7 +376,7 @@ impl<'a> FreqCorr<'a> {
 /// corrected fundamental when `corr` applies to it, else the normal DFT.
 pub fn sliding_phasors(corr: Option<FreqCorr<'_>>, ch: usize, x: &[f64], n: usize) -> crate::signal::Phasors {
     match corr.and_then(|c| c.for_chan(ch)) {
-        Some(c) => (0..x.len()).map(|i| c.phasor(x, i)).collect(),
+        Some(c) => c.phasors_while(x, |_| true).unwrap_or_default(),
         None => crate::signal::sliding_phasors(x, n),
     }
 }

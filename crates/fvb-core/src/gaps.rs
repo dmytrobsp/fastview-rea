@@ -22,6 +22,28 @@ impl Gaps {
         g
     }
 
+    /// All of `n` samples.
+    pub fn whole(n: usize) -> Gaps {
+        Gaps(if n == 0 { Vec::new() } else { vec![(0, n)] })
+    }
+
+    /// These and those of `other`.
+    pub fn with(&self, other: &Gaps) -> Gaps {
+        if self.is_empty() || other.is_empty() {
+            return if self.is_empty() { other.clone() } else { self.clone() };
+        }
+        let mut runs: Vec<(usize, usize)> = self.0.iter().chain(&other.0).copied().collect();
+        runs.sort_unstable();
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for (from, to) in runs {
+            match out.last_mut() {
+                Some(run) if from <= run.1 => run.1 = run.1.max(to),
+                _ => out.push((from, to)),
+            }
+        }
+        Gaps(out)
+    }
+
     /// Those marked in `missing`, which may be shorter than the samples.
     pub fn marked(missing: &[bool]) -> Gaps {
         Gaps::of(missing.len(), |k| missing[k])
@@ -186,6 +208,11 @@ mod tests {
             }
         }
         assert_eq!((g.marks(9), g.marks(3)), (marks, vec![false, false, true]));
+        // Two lots together, whatever lies over, beside or apart from what; and all of them.
+        let other = Gaps::of(14, |k| (4..6).contains(&k) || k == 8 || k == 11);
+        let both = Gaps::of(14, |k| g.at(k) || other.at(k));
+        assert_eq!((g.with(&other), other.with(&g), g.with(Gaps::NONE), Gaps::NONE.with(&g)), (both.clone(), both, g.clone(), g.clone()));
+        assert_eq!((Gaps::whole(4), Gaps::whole(0)), (Gaps::of(4, |_| true), Gaps::default()));
         let none = Gaps::marked(&[false; 4]);
         assert!(none.is_empty() && !none.within((0, 3)) && none.marks(4).is_empty());
     }
