@@ -241,6 +241,11 @@ the comma for it in the first line (else the revision would be read as the devic
   quite the curve: how far it is from it, with the number of the farther samples and the farthest one, is kept beside it in the
   `.set`, and another formula is told by that. Where that is over 5 % the channel has no angle, and
   the window says it before.
+- **An angle after a merge.** The curve of a vector channel is taken to the new times, and its formula gives something else between
+  the samples: they belong together where three quarters of the samples that say something agree, each within 2 % of itself and of
+  the middle one. The time without a signal that the merge has added says nothing, and has no angle. The `.set` keeps the DC part
+  that was taken off a channel (`Mean`), for the added time changes the mean. Where the two are too far apart the channel has no
+  angle, and the window says it, also for the record's own type (#634).
 - **ADC counts** are the numbers of the file: a channel with a scale made for it has others. A formula that was worked out over
   counts keeps its angle: the `.set` has the scale they were counted on (`CountStep`, `CountOffset`, #664).
 - **The header.** To 1991: no revision in the first line, dates as month/day/year with two digits of the year (four for a

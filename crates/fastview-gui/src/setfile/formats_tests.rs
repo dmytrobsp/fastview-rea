@@ -42,7 +42,7 @@ pub(super) fn source(dir: &Path, t: FileType, cff: bool, utf8: bool) -> PathBuf 
     source_at(dir, t, cff, utf8, false)
 }
 
-/// [`source`], `even`: at one rate.
+/// [`source`]; `even`: at one rate, and all numbers of a size.
 pub(super) fn source_at(dir: &Path, t: FileType, cff: bool, utf8: bool, even: bool) -> PathBuf {
     let marks = t.rev >= 1999;
     let first = match t.rev {
@@ -67,11 +67,13 @@ pub(super) fn source_at(dir: &Path, t: FileType, cff: bool, utf8: bool, even: bo
         cfg += "+2,+2\r\nB,3\r\n";
     }
     let mut dat = Vec::new();
+    // (A single number far beyond the others would be all that a scale is made for.)
+    let number = |i: usize, k: usize| number(t, i, if even && t.data == DataFormat::Float32 && (i, k) == (2, 100) { 99 } else { k });
     for k in 0..N {
         let us = if k < 150 || even { k * 1000 } else { 149_000 + (k - 149) * 500 };
         let bits: Vec<bool> = (0..17).map(|j| (k / (7 + j)) % 2 == 1).collect();
         if t.data == DataFormat::Ascii {
-            let values: Vec<String> = (0..4).map(|i| number(t, i, k).map_or("99999".into(), |x| x.to_string())).collect();
+            let values: Vec<String> = (0..4).map(|i| number(i, k).map_or("99999".into(), |x| x.to_string())).collect();
             let bits: Vec<&str> = bits.iter().map(|b| if *b { "1" } else { "0" }).collect();
             dat.extend(format!("{},{us},{},{}\r\n", k + 1, values.join(","), bits.join(",")).into_bytes());
             continue;
@@ -79,7 +81,7 @@ pub(super) fn source_at(dir: &Path, t: FileType, cff: bool, utf8: bool, even: bo
         dat.extend((k as u32 + 1).to_le_bytes());
         dat.extend((us as u32).to_le_bytes());
         for i in 0..4 {
-            let x = number(t, i, k);
+            let x = number(i, k);
             match t.data {
                 DataFormat::Int16 => dat.extend(x.map_or(i16::MIN, |x| x as i16).to_le_bytes()),
                 DataFormat::Int32 => dat.extend(x.map_or(i32::MIN, |x| x as i32).to_le_bytes()),

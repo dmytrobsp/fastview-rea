@@ -77,9 +77,12 @@ fn holds(d: &Doc, c: &AnalogChannel, from: fvb_core::comtrade::DataFormat) -> bo
     use fvb_core::comtrade::DataFormat as F;
     let t = d.osc.file_type();
     let numbers = || c.samples.iter().enumerate().filter(|(k, _)| !c.is_missing(*k)).map(|(_, v)| c.number(*v));
-    let whole = |x: f64| (x - x.round()).abs() < 1e-9 + 1e-13 * (x.abs() + (c.offset() / c.step()).abs());
+    let near = |x: f64| if c.offset() == 0.0 { 1e-15 * x.abs() } else { 1e-9 + 1e-13 * (x.abs() + (c.offset() / c.step()).abs()) };
+    let whole = |x: f64| (x - x.round()).abs() <= near(x);
     let most = match t.data {
         F::Float32 => return true,
+        // (Another type's numbers have five digits there.)
+        F::Ascii if t.rev < 2013 && c.decimals && from != F::Ascii && numbers().any(|x| x.round().abs() > 99_999.0) => return false,
         F::Ascii if t.rev == 2013 || c.decimals => return !numbers().any(|x| t.rev > 1991 && x.round() == 99_999.0 && whole(x)),
         F::Ascii if from == F::Ascii => f64::INFINITY,
         F::Ascii => 99_999.0,
@@ -175,7 +178,9 @@ impl Shown {
                     assert_eq!(&(c.a, c.b, c.raw_unit.clone()), scale, "{} in {what}", w.name);
                 }
                 let marks = d.osc.rev_year >= 1999;
-                if let Some(s) = w.ohms.as_ref().filter(|_| !float && !c.decimals && !d.osc.format.eq_ignore_ascii_case("BINARY32")).and_then(Ohms::smallest) {
+                // (A scale that has each value exactly is fine enough, whatever its step is.)
+                let exact = w.values.iter().filter(|v| v.is_finite()).all(|v| (c.number(*v) - c.number(*v).round()).abs() < 1e-9);
+                if let Some(s) = w.ohms.as_ref().filter(|_| !exact && !float && !c.decimals && !d.osc.format.eq_ignore_ascii_case("BINARY32")).and_then(Ohms::smallest) {
                     assert!(c.step() <= (0.11 * s).max(0.05) || !c.samples.iter().any(|x| *x != c.samples[0]), "{} in {what}: a step is {} for {s}", w.name, c.step());
                 }
                 let needed = w.ohms.as_ref().map(Ohms::needed).unwrap_or_default();

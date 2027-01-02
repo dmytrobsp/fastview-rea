@@ -176,10 +176,10 @@ impl Doc {
             let dead = dead_formulas(g, &keys, &lost);
             for f in numbered(g, "Formula").zip(dead).filter(|(_, dead)| *dead).map(|(f, _)| f) {
                 let of = (f.get_str("File", ""), f.get_int("Nth", 0));
-                lost.extend(place_of(f, &keys).into_iter().chain(copies.iter().filter(|c| c.1 == of).map(|c| c.0)));
+                // (One that had none already takes none with it: what is over it was worked out from its samples.)
+                lost.extend(place_of(f, &keys).into_iter().chain(copies.iter().filter(|c| c.1 == of).map(|c| c.0)).filter(known));
             }
         }
-        lost.retain(known);
         lost.sort_unstable();
         lost.dedup();
         lost
@@ -239,7 +239,8 @@ impl Doc {
     }
 
     /// Whether an angle is worked out from one of the record's channels that `anew` tells of, or from a channel that has only
-    /// values: of the computed channels `complex`, and of those that the settings' formulas give.
+    /// values, or is that of a channel that it tells of: of the computed channels `complex`, and of those that the settings'
+    /// formulas give.
     pub(super) fn angles_are_over(&self, complex: &[usize], anew: &dyn Fn(usize) -> bool) -> bool {
         let corrected = usize::try_from(self.osc.freq_sel).ok().and_then(|s| freqcorr::ordered(&self.osc).get(s.checked_sub(1)?).copied());
         let of_computed = !complex.is_empty()
@@ -251,7 +252,8 @@ impl Doc {
                 }));
         let keys = self.file_keys();
         let of_settings = || groups_of(&self.set.tree).into_iter().flat_map(|g| g.children).filter(|(name, _)| !name.starts_with("Formula")).filter_map(|(_, n)| place_of(&n, &keys)).any(|i| i < self.osc.analog.len() && anew(i));
-        of_computed || of_settings()
+        let of_own = || (0..self.osc.analog.len()).any(|i| self.osc.analog[i].known_phasors().is_some() && anew(i));
+        of_computed || of_own() || of_settings()
     }
 
     /// The channels the computed ones `made` are worked out from, by way of other computed ones too, with those and
@@ -660,7 +662,8 @@ fn fits(format: &str, c: &comtrade::AnalogChannel, w: &Worked, merged: bool, rou
         return true;
     }
     let step = file_step(format, c);
-    let middle = if merged { middle(c) } else { 0.0 };
+    // (What stands for no value is none of them: the limit of an impedance would make everything near.)
+    let middle = if merged { middle_of(c, |k| !stands(c, w, step, k)) } else { 0.0 };
     let near = |x: f64| if merged { NEAR * (x.abs() + middle) } else { 0.0 };
     let off = |(k, (&x, &v)): &(usize, (&f64, &f64))| !same(c, w, step, near(x), (*k, x, v));
     let all = || c.samples.iter().zip(&w.values).enumerate();
@@ -695,7 +698,12 @@ fn file_step(format: &str, c: &comtrade::AnalogChannel) -> f64 {
 
 /// The middle one of the magnitudes of `c` that are not 0.
 fn middle(c: &comtrade::AnalogChannel) -> f64 {
-    let mut sizes: Vec<f64> = c.samples.iter().enumerate().filter(|(k, v)| !c.is_missing(*k) && **v != 0.0).map(|(_, v)| v.abs()).collect();
+    middle_of(c, |_| true)
+}
+
+/// [`middle`] of the samples that `counts` says.
+fn middle_of(c: &comtrade::AnalogChannel, counts: impl Fn(usize) -> bool) -> f64 {
+    let mut sizes: Vec<f64> = c.samples.iter().enumerate().filter(|(k, v)| !c.is_missing(*k) && **v != 0.0 && counts(*k)).map(|(_, v)| v.abs()).collect();
     let mid = sizes.len() / 2;
     if sizes.is_empty() { 1.0 } else { *sizes.select_nth_unstable_by(mid, f64::total_cmp).1 }
 }

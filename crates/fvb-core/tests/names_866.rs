@@ -37,6 +37,14 @@ fn an_866_name_keeps_its_letter_at_either_end() {
     assert_eq!(names(&spaced, Encoding::Cp1251, Encoding::Cp866), ["Фаза", "а", "Фаза", "а"]);
 }
 
+/// The byte 0xFF is a blank of 866 and «я» of 1251: read in 866, it stays at an end for the program, which may show the name in
+/// 1251.
+#[test]
+fn a_1251_name_keeps_its_last_letter_when_read_in_866() {
+    let want = ["Підстанція", "Лінія", "Напруга я", "я"];
+    assert_eq!(names(&cfg(want, Encoding::Cp1251), Encoding::Cp866, Encoding::Cp1251), want);
+}
+
 /// A `.cff` is read alike.
 #[test]
 fn an_866_name_in_a_cff_keeps_its_letter() {

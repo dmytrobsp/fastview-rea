@@ -30,6 +30,10 @@ const FLOOR: f64 = 100.0;
 /// A step under this part of the smallest level is no reason to give anything up.
 const EXACT: f64 = 0.01;
 
+/// Less than this is no impedance but what the rounding leaves of none: the time that a merge has added, where the formula is over
+/// zeros. A level of it would take every other one out of the file.
+const NOTHING: f64 = 1e-12;
+
 /// The step of a channel with values up to ±`range` in a file that has `most` numbers on a side.
 fn step(range: f64, most: f64) -> f64 {
     range / (ROOM * most - 1.0)
@@ -179,7 +183,7 @@ fn steady(v: &[f64], period: usize) -> Option<(f64, Vec<f64>)> {
     let (mut least, mut most): (VecDeque<usize>, VecDeque<usize>) = Default::default();
     let (mut from, mut windows) = (0, 0);
     for (k, &x) in v.iter().enumerate() {
-        if !(x.is_finite() && x > 0.0) {
+        if !(x.is_finite() && x > NOTHING) {
             (least, most) = Default::default();
             (from, windows) = (k + 1, 0);
             continue;
@@ -218,7 +222,7 @@ fn steady(v: &[f64], period: usize) -> Option<(f64, Vec<f64>)> {
 }
 
 fn percentiles(v: &[f64]) -> Option<(f64, Vec<f64>)> {
-    let mut v: Vec<f64> = v.iter().copied().filter(|x| x.is_finite() && *x > 0.0).collect();
+    let mut v: Vec<f64> = v.iter().copied().filter(|x| x.is_finite() && *x > NOTHING).collect();
     v.sort_unstable_by(f64::total_cmp);
     Some((*v.get(v.len() / 20)?, vec![v[v.len() / 2]]))
 }
@@ -263,6 +267,8 @@ mod tests {
             // A steady charging current, or a count of noise that stays in the window for its period.
             (vec![(20.0, 200), (1.0, 60), (50_000.0, 300)], 300.0, 300.0),
             (vec![(20.0, 200), (1.0, 60), (8e5, 22)], 300.0, 300.0),
+            // Nothing but rounding, in the time that a merge has added.
+            (vec![(1e-15, 200), (20.0, 200), (1.0, 60)], 300.0, 300.0),
             // As much as can be had of both.
             (vec![(2000.0, 200), (1.0, 60)], 2400.0, 5400.0),
             // A load of three periods is steady for two of them; a fault of nearly nothing gives up nothing under 100 Ohm.

@@ -371,6 +371,19 @@ impl App {
         self.start_thread(di, control, Next::Saved(target.to_path_buf(), then), move || Done::Saved(copy.save_as(&order)));
     }
 
+    /// A save of document 0 that never ends (tests); keep the sender alive. What came of it, once it is over.
+    #[cfg(test)]
+    pub fn test_hold_saving(&mut self) -> (std::sync::mpsc::Sender<()>, std::rc::Rc<std::cell::Cell<Option<bool>>>) {
+        let (held, waits) = std::sync::mpsc::channel();
+        let over = std::rc::Rc::new(std::cell::Cell::new(None));
+        let then = over.clone();
+        self.start_thread(0, Default::default(), Next::Saved("held.cfg".into(), Box::new(move |_, _, ok| then.set(Some(ok)))), move || {
+            let _ = waits.recv();
+            Done::Saved(Err(Failed::Cancelled))
+        });
+        (held, over)
+    }
+
     /// What is left to tell of the choices in the window of a Save As of document `di` is found out on a thread.
     pub(super) fn start_telling(&mut self, di: usize) {
         let Some(w) = &self.setfile.window else { return };

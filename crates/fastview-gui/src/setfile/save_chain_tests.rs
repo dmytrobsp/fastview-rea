@@ -55,7 +55,9 @@ fn chain(seed: u64) -> [usize; 3] {
     let from = all[random(all.len())];
     let program = [Encoding::Cp1251, Encoding::Cp1251, Encoding::Cp866, Encoding::Koi8r, Encoding::Utf8][random(5)];
     let utf8 = from.rev == 2013 && random(2) == 0;
-    let first = source_at(dir.path(), from, from.rev == 2013 && random(3) == 0, utf8, random(4) > 0);
+    // (At two rates the second part is no wave of the network, and the phasors there are nearly nothing.)
+    let even = random(4) > 0;
+    let first = source_at(dir.path(), from, from.rev == 2013 && random(3) == 0, utf8, even);
     if !utf8 && program != Encoding::Cp1251 && first.extension().unwrap() == "cfg" {
         // In the program's page; the letters that it has not go.
         let text = comtrade::decode_bytes(&std::fs::read(&first).unwrap(), Encoding::Cp1251);
@@ -200,19 +202,20 @@ fn chain(seed: u64) -> [usize; 3] {
                     };
                     let Some(z) = angle.as_ref().filter(|_| !several && have.len() == 1) else { continue };
                     // Its angle is there, or the window has said that it will not be.
-                    let said = |key: &str| {
+                    // (A note names eight at most: `or_more`, it may be among the others.)
+                    let said = |key: &str, or_more: bool| {
                         let text = tr_args(key, &[("names", "|".into())]);
                         let (a, b) = text.split_once('|').unwrap();
-                        notes.iter().filter_map(|n| n.strip_prefix(a)?.strip_suffix(b)).any(|n| n.split(", ").any(|n| n.trim() == name || n.trim() == "…" || name.contains(',')))
+                        notes.iter().filter_map(|n| n.strip_prefix(a)?.strip_suffix(b)).any(|n| n.split(", ").any(|n| n.trim() == name || or_more && n.trim() == "…") || name.contains(',') && n.contains(name))
                     };
-                    let told = said("save-note-no-angle") || said("save-note-angle-merged") || said("save-note-lost") && complex == ComplexAs::One;
+                    let told = |or_more| said("save-note-no-angle", or_more) || said("save-note-angle-merged", or_more) || said("save-note-lost", or_more) && complex == ComplexAs::One;
                     let split = complex == ComplexAs::Two && now.keys().any(|n| n.starts_with(&format!("{name} ")));
                     match &have[0] {
                         Some(y) => {
-                            assert!(!told, "{tag}: {name} has its angle, and the window said it would not");
+                            assert!(!told(false), "{tag}: {name} has its angle, and the window said it would not");
                             count[1] += 1;
-                            if !waits && z.len() == y.len() {
-                                let k = y.iter().zip(z).filter(|(a, b)| a.is_finite() && b.is_finite() && b.norm() > 0.0).map(|(a, b)| a.norm() / b.norm()).collect::<Vec<_>>();
+                            if even && !waits && z.len() == y.len() {
+                                let k = y.iter().zip(z).filter(|(a, b)| a.is_finite() && b.is_finite() && a.norm() > 0.0 && b.norm() > 0.0).map(|(a, b)| a.norm() / b.norm()).collect::<Vec<_>>();
                                 let mut sorted = k.clone();
                                 sorted.sort_by(f64::total_cmp);
                                 // (The unit's prefix.)
@@ -220,15 +223,19 @@ fn chain(seed: u64) -> [usize; 3] {
                                 let mut sizes: Vec<f64> = z.iter().map(|z| z.norm() * unit).filter(|z| *z > 0.0 && z.is_finite()).collect();
                                 sizes.sort_by(f64::total_cmp);
                                 let middle = sizes.get(sizes.len() / 2).copied().unwrap_or_default();
+                                // (A quotient by the noise of a steady channel has no angle to speak of.)
+                                if middle > 1e12 {
+                                    continue;
+                                }
                                 // (A phasor that is little beside the values it is of goes with their steps.)
                                 let peak = d.osc.analog.iter().find(|c| c.id.trim() == name).map_or(0.0, |c| c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())));
-                                let off = |(_, (a, b)): &(usize, (&Complex64, &Complex64))| a.is_finite() && b.is_finite() && (*a - *b * unit).norm() > 0.1 * (*b * unit).norm() + 0.01 * middle + 1e-3 * peak;
+                                let off = |(_, (a, b)): &(usize, (&Complex64, &Complex64))| a.is_finite() && b.is_finite() && (*a - *b * unit).norm() > 0.1 * (*b * unit).norm() + 0.01 * middle + 1e-3 * peak + 1e-9;
                                 let far: Vec<_> = y.iter().zip(z).enumerate().filter(off).collect();
                                 assert!(far.len() <= y.len() / 10, "{tag}: {name}: {} angles of {} are others: {:?} {:?} by {unit}", far.len(), y.len(), far.first(), far.last());
                             }
                         }
                         None => {
-                            assert!(told || split, "{tag}: {name} has no angle, and the window did not say so: {notes:?}");
+                            assert!(told(true) || split, "{tag}: {name} has no angle, and the window did not say so: {notes:?}");
                             count[2] += 1;
                         }
                     }

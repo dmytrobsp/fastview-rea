@@ -217,8 +217,12 @@ impl Oscillogram {
     }
 }
 
-/// How far the number `x` of `ch` may be from the one its sample came from.
+/// How far the number `x` of `ch` may be from the one its sample came from. (Without an offset it is that number but for a bit: a
+/// channel of a FLOAT32 file may have nothing but very small ones.)
 fn near(ch: &AnalogChannel, x: f64) -> f64 {
+    if ch.offset() == 0.0 {
+        return 1e-15 * x.abs();
+    }
     1e-9 + 1e-13 * (x.abs() + (ch.offset() / ch.step()).abs())
 }
 

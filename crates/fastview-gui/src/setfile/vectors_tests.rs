@@ -168,7 +168,7 @@ fn a_merged_curve_with_a_peak_is_told_from_another_formula() {
 fn a_steady_channel_keeps_its_angle_beside_an_earlier_paste() {
     let mut lost = Vec::new();
     for from in [file(1999, DataFormat::Ascii), file(2013, DataFormat::Float32)] {
-        for formula in ["Mod:(U/I)[Ohm]", "Mod:(U*I)[VA]", "Mod:U"] {
+        for formula in ["Mod:(U/I)[Ohm]", "Mod:(U*I)[VA]", "Mod:U", "U*0+5"] {
             for to in types().filter(|t| t.exists()) {
                 for (earlier, before) in [(0.05, false), (0.5, false), (0.05, true), (0.5, true)] {
                     let dir = tempfile::tempdir().unwrap();
@@ -331,4 +331,81 @@ fn counts_without_dc_keep_the_angle_in_a_merged_record() {
         }
     }
     assert!(lost.is_empty(), "{}:\n{}", lost.len(), lost.join("\n"));
+}
+
+/// A formula over a channel without its DC part keeps its angle when a merge adds time to the record, which changes the mean of
+/// all of it; so does one over a formula channel without its DC part.
+#[test]
+fn a_dc_part_taken_off_outlives_a_merge() {
+    for (adc, by_formula) in [(false, false), (true, false), (false, true)] {
+        for to in [file(2013, DataFormat::Float32), file(1999, DataFormat::Int16)] {
+            let tag = format!("counts {adc}, a formula channel {by_formula}, to {to:?}");
+            let dir = tempfile::tempdir().unwrap();
+            let path = line(dir.path(), file(2013, DataFormat::Float32), 400, |k| (wave(k, 100.0, 10.0) + 60.0, wave(k, 5.0, -20.0)));
+            let mut app = new_app();
+            open(&mut app, &path);
+            app.append_computed(&[("K".into(), "U*2".into())]).unwrap();
+            if by_formula {
+                (app.docs[0].computed[0].remove_dc, app.docs[0].computed[0].invert) = (true, true);
+            } else {
+                (app.docs[0].chans[0].adc_counts, app.docs[0].chans[0].remove_dc) = (adc, true);
+            }
+            app.docs[0].recompute_signals();
+            app.append_computed(&[("D".into(), if by_formula { "K*0+K+1" } else { "U*0+U+1" }.into())]).unwrap();
+            let first = dir.path().join("first.cfg");
+            app.save_doc_to(0, &first).unwrap();
+            let was = app.docs[0].osc.analog[3].known_phasors().unwrap_or_else(|| panic!("{tag}")).to_vec();
+            paste(&mut app, 1.0, 0.1);
+            let new = dir.path().join("new.cfg");
+            app.save_doc_with(0, &new, SaveHow { file: to, complex: ComplexAs::One }).unwrap();
+            for app in [&app, &again(&new)] {
+                let c = app.docs[0].osc.analog.iter().find(|c| c.id == "D").unwrap();
+                let z = c.known_phasors().unwrap_or_else(|| panic!("{tag}: no angle"));
+                // (100 samples later; the first period is half filled by the time added.)
+                assert!(z[150..].iter().zip(&was[50..]).all(|(a, b)| (a - b).norm() < 0.02 * b.norm()), "{tag}: {} for {}", z[200], was[100]);
+            }
+        }
+    }
+}
+
+/// A formula over a channel whose own angle is lost has none either, and is named with it: the phasor of that channel's samples is
+/// another one.
+#[test]
+fn an_angle_over_a_lost_angle_is_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY32", 2013);
+    app.append_computed(&[("Z".into(), "Mod:(Ua/Ia)[Ohm]".into())]).unwrap();
+    let first = dir.path().join("first.cfg");
+    app.save_doc_to(0, &first).unwrap();
+    app.append_computed(&[("K".into(), "Z+1".into())]).unwrap();
+    let second = dir.path().join("second.cfg");
+    app.save_doc_to(0, &second).unwrap();
+    assert!(has_angle(&again(&second), "K"));
+    // The formula of the first one is another one now.
+    let own = super::own_set_tests::set(dir.path(), "second");
+    assert!(super::formats_tests::rewrite(&second, &own, &|f| f.replace("Ua/", "2*Ua/"), &[]) > 0);
+    let file = again(&second);
+    assert!(!has_angle(&file, "Z") && !has_angle(&file, "K"));
+    // With its source deleted both are named.
+    let mut app = again(&first);
+    app.append_computed(&[("K".into(), "Z+1".into())]).unwrap();
+    app.delete_channels(0, &[ChanKey::Analog(0)], false);
+    let w = window(&mut app);
+    assert!(w.notes().contains(&crate::i18n::tr_args("save-note-lost", &[("names", "K, Z".into())])), "{:?}", w.notes());
+}
+
+/// Values far under a whole step, which a FLOAT32 file has as they are, get a scale made for them in a file of whole numbers.
+#[test]
+fn very_small_values_are_kept() {
+    for to in types().filter(|t| t.exists()) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = line(dir.path(), file(2013, DataFormat::Float32), 400, |k| (wave(k, 1e-11, 10.0), wave(k, 5.0, -20.0)));
+        let mut app = new_app();
+        open(&mut app, &path);
+        let was = app.docs[0].osc.analog[0].samples.clone();
+        let new = dir.path().join("new.cfg");
+        app.save_doc_with(0, &new, SaveHow { file: to, complex: ComplexAs::One }).unwrap();
+        let now = &again(&new).docs[0].osc.analog[0].samples;
+        assert!(now.iter().zip(&was).all(|(a, b)| (a - b).abs() < 1e-15), "{to:?}: {} for {}", now[5], was[5]);
+    }
 }
