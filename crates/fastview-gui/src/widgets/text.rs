@@ -87,7 +87,7 @@ pub fn cut_in(ctx: &egui::Context, text: &str, font: &FontId, width: f32) -> (St
     (cutting(lo), true)
 }
 
-/// A value in the room `width`: a number, with what follows it after a space (its unit), as it is, else with fewer
+/// A value in the room `width`: a number, with what follows it (its unit after a space, an angle's sign), as it is, else with fewer
 /// digits, else «…» for all of it, empty when not even «…» fits. It is never cut in the middle, which would lose an
 /// exponent or the end of the number (#695). A text without a digit is cut as any ([`cut_in`]). Whether it is not as
 /// given (the whole value is then the tooltip's).
@@ -99,9 +99,14 @@ pub(crate) fn number_in(ctx: &egui::Context, text: &str, font: &FontId, width: f
     if fits(text) {
         return (text.to_owned(), false);
     }
-    let (number, unit) = text.split_once(' ').unwrap_or((text, ""));
+    // The number and what stays with it: an angle's sign, or a unit after a space.
+    let whole = text.trim();
+    let (number, rest) = match whole.strip_suffix(['º', '°', 'π']) {
+        Some(number) => (number, &whole[number.len()..]),
+        None => whole.split_at(whole.find(' ').unwrap_or(whole.len())),
+    };
     if let Some(v) = number.trim().parse::<f64>().ok().filter(|v| v.is_finite()) {
-        let shorter = (1..=6).rev().map(|digits| format!("{} {unit}", fvb_core::views::fmt_gp(v, digits)).trim_end().to_owned());
+        let shorter = (1..=6).rev().map(|digits| format!("{}{rest}", fvb_core::views::fmt_short(v, digits)));
         if let Some(t) = { shorter }.find(|t| fits(t)) {
             return (t, true);
         }
@@ -197,6 +202,24 @@ fn number_runs(t: &str) -> Vec<(bool, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An angle loses decimals before it is «…», with its sign of degrees or π kept; a complex number is whole or «…».
+    #[test]
+    fn an_angle_loses_decimals_before_it_is_dots() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(Default::default(), |_| {});
+        let _ = ctx.run(Default::default(), |ctx| {
+            let font = FontId::monospace(12.0);
+            let within = |text: &str, chars: usize| number_in(ctx, text, &font, font_w(ctx, &"0".repeat(chars), &font)).0;
+            assert_eq!(within("-12.5º", 6), "-12.5º");
+            assert_eq!(within("-12.5º", 5), "-12º");
+            assert_eq!(within("-12.5º", 2), "…");
+            assert_eq!(within("  -118.60º", 6), "-119º");
+            assert_eq!(within("-0.50π", 5), "-0.5π");
+            assert_eq!(within("1.234+j5.678 Ом", 10), "…");
+        });
+    }
 
     #[test]
     fn numbers_are_told_from_words() {

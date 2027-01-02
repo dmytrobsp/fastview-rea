@@ -572,14 +572,21 @@ pub fn marker_on(doc: &Doc, members: &[ChanKey], t: Marker) -> bool {
 /// The display limits of a lane as its header shows them, when it is drawn in some: `[lower, upper] unit`, in the unit
 /// and the values its first channel that has them shows now.
 pub fn limits_text(doc: &Doc, r: &Row) -> Option<String> {
-    limits_to(doc, r, 6)
+    let (lo, hi, unit) = limits_of(doc, r)?;
+    Some(fvb_core::views::range_text(lo, hi, unit, &tr))
 }
 
-/// [`limits_text`] with `digits` significant digits.
-fn limits_to(doc: &Doc, r: &Row, digits: usize) -> Option<String> {
+/// The limits [`limits_text`] says, and their unit.
+fn limits_of(doc: &Doc, r: &Row) -> Option<(f64, f64, fvb_core::units::Shown)> {
     let first = r.members.iter().find(|&&k| doc.shown_window(k).is_some())?;
     let (lo, hi) = crate::lanes::row_range(doc, r);
-    Some(fvb_core::views::range_text_to(lo, hi, doc.shown_unit_of(*first), &tr, digits))
+    Some((lo, hi, doc.shown_unit_of(*first)))
+}
+
+/// [`limits_text`] with `digits` significant digits; none when the two limits would then read alike.
+fn limits_to(doc: &Doc, r: &Row, digits: usize) -> Option<String> {
+    let (lo, hi, unit) = limits_of(doc, r)?;
+    fvb_core::views::range_text_to(lo, hi, unit, &tr, digits)
 }
 
 /// The state chips of a lane as laid out in a panel `panel_w` wide, each with its left edge from the panel's, and where
@@ -596,8 +603,8 @@ fn chip_places(ctx: &egui::Context, m: &Metrics, doc: &Doc, r: &Row, panel_w: f3
     (out, right)
 }
 
-/// A lane's limits fitted to the room left of the chips and markers: in smaller letters, then with fewer digits, else
-/// «…» for all of them, never cut (#695); and that room's right end.
+/// A lane's limits fitted to the room left of the chips and markers: in smaller letters, then with fewer digits while the
+/// two still read apart, else «…» for all of them, never cut (#695); and that room's right end.
 fn limits_fit(ctx: &egui::Context, m: &Metrics, doc: &Doc, r: &Row, panel_w: f32) -> Option<(crate::i18n::fit::Fitted, f32)> {
     let right = chip_places(ctx, m, doc, r, panel_w).1;
     let fit = |text: &str| crate::i18n::fit::fit(ctx, text, crate::i18n::fit::Face::Mono, m.font.size, (right - m.pad_x).max(0.0));
@@ -1653,5 +1660,41 @@ lane-stat-max = Max:
         doc.chans.iter_mut().for_each(|c| c.adc_counts = true);
         doc.computed.clear();
         assert_eq!(unit_chars(&doc), 1, "no unit text in the ADC-counts view: the cache did not outlive the change");
+    }
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+
+    /// Limits in a narrow panel: whole, or with fewer digits that still tell the two apart, or «…»; and no exponent where
+    /// the plain number is as short.
+    #[test]
+    fn two_limits_never_read_as_one_number() {
+        crate::dpi::set(96);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let mut app = crate::testkit::demo_app();
+        let d = app.active_doc_mut().unwrap();
+        d.osc.analog[0].unit = "V".into();
+        (d.chans[0].invert, d.chans[0].remove_dc, d.chans[0].mode) = (true, true, ValueMode::FirstHarmonic);
+        d.chans[0].mode = ValueMode::Instant;
+        for (lo, hi) in [(99.5, 100.4), (-100.4, -99.5), (12340.2, 12340.4)] {
+            d.set_shown_window(ChanKey::Analog(0), lo, hi);
+            let r = crate::lanes::lane_layout(d).into_iter().find(|r| r.has(ChanKey::Analog(0))).unwrap();
+            let mut dots = false;
+            for w in (100..=500).step_by(2) {
+                let Some((f, _)) = limits_fit(&ctx, &metrics(), d, &r, w as f32) else { continue };
+                if f.text.is_empty() || f.text == "…" {
+                    dots = true;
+                    continue;
+                }
+                assert!(!f.text.contains("e+"), "{lo} {hi} in {w}: {}", f.text);
+                let (a, b) = f.text.strip_prefix('[').and_then(|t| t.split_once(']')).and_then(|(n, _)| n.split_once(", ")).unwrap_or_else(|| panic!("{}", f.text));
+                assert_ne!(a, b, "{lo} {hi} in {w}: {}", f.text);
+            }
+            assert!(dots, "{lo} {hi}: the narrowest panels were reached");
+        }
     }
 }

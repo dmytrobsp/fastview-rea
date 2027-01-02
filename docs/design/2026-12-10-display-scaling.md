@@ -227,4 +227,4 @@ The revised design was approved («Затверджую, починай»).
   pixels.
 - 2027-01-02 (#680): off Windows at a fractional scale the pass of `crisp.rs` also puts a filled bar one point wide (the
   underline of a mnemonic, the dots of a focus frame) on whole pixels, and moves a line drawn with a pen of whole device
-  pixels off its clip rectangle's edge, where it was cut in half. No other fill moves; Windows and whole scales are as before.
+  pixels off its clip rectangle's edge, where it was cut in half (one that lay outside stays there). No other fill moves; Windows and whole scales are as before.

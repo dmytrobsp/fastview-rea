@@ -278,15 +278,31 @@ fn prefix_power(key: &str) -> (f64, bool) {
 /// A range as a channel's header shows it: `[-0.12, 75] кВ`, one SI prefix for both ends; without a unit the brackets
 /// alone.
 pub fn range_text(lo: f64, hi: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr) -> String {
-    range_text_to(lo, hi, unit, tr, 6)
+    let unit = unit.into();
+    let (prefix, text) = range_unit(lo, hi, &unit, tr);
+    format!("[{}, {}] {text}", fmt_g(to_prefix(lo, prefix)), fmt_g(to_prefix(hi, prefix))).trim_end().to_owned()
 }
 
-/// [`range_text`] with `digits` significant digits, for a room too narrow for six.
-pub fn range_text_to(lo: f64, hi: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr, digits: usize) -> String {
-    let unit = unit.into();
+/// The prefix of a range's two ends and the unit with it, as [`range_text`] has them.
+fn range_unit(lo: f64, hi: f64, unit: &crate::units::Shown, tr: crate::Tr) -> (&'static str, String) {
     let prefix = if si_unit(&unit.canon) { si_prefix(lo, hi) } else { "" };
     let text = if unit.canon.to_lowercase() == "none" { String::new() } else { format!("{}{}", prefix_text(prefix, tr), unit.text(tr)) };
-    format!("[{}, {}] {text}", fmt_gp(to_prefix(lo, prefix), digits), fmt_gp(to_prefix(hi, prefix), digits)).trim_end().to_owned()
+    (prefix, text)
+}
+
+/// [`fmt_gp`] for a room too narrow for all the digits: no exponent where the plain whole number is as short.
+pub fn fmt_short(v: f64, digits: usize) -> String {
+    let t = fmt_gp(v, digits);
+    let plain = format!("{v:.0}");
+    if t.contains('e') && v.abs() >= 1.0 && plain.len() <= t.len() { plain } else { t }
+}
+
+/// [`range_text`] with `digits` significant digits, for a room too narrow for six; `None` when with so few two limits
+/// that differ would read as one number.
+pub fn range_text_to(lo: f64, hi: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr, digits: usize) -> Option<String> {
+    let (prefix, text) = range_unit(lo, hi, &unit.into(), tr);
+    let [a, b] = [lo, hi].map(|v| fmt_short(to_prefix(v, prefix), digits));
+    (a != b || lo == hi).then(|| format!("[{a}, {b}] {text}").trim_end().to_owned())
 }
 
 /// The text of the prefix key [`si`] returns.
