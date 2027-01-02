@@ -182,16 +182,21 @@ impl App {
         // The stored value as it is, the plain unit; none in ADC mode.
         let adc = |ch: ChanKey| matches!(ch, ChanKey::Analog(i) if d.chans.get(i).is_some_and(|c| c.adc_counts));
         let plain = |ch: ChanKey| if adc(ch) { String::new() } else { unit(ch).map(|u| u.text(&crate::i18n::tr)).unwrap_or_default() };
+        // A lane without a single sample has no scale to read a value from.
+        let empty = |ch: ChanKey| !d.gaps_of(ch).is_empty() && !d.lane_has_values(ch);
         for j in 0..2 {
             if let Some((ch, v)) = hval(j) {
-                out.push(StatusField { kind: FieldKind::H(j), label: FieldKind::H(j).label(false), value: format!("{:>4} {}", fvb_core::views::fmt_g(v), plain(ch)) });
+                let value = if empty(ch) { crate::laneheader::NONE.into() } else { format!("{:>4} {}", fvb_core::views::fmt_g(v), plain(ch)) };
+                out.push(StatusField { kind: FieldKind::H(j), label: FieldKind::H(j).label(false), value });
             }
         }
         // The difference, SI-prefixed; in ADC mode rounded half up with neither prefix nor unit.
         if let (Some((c1, a)), Some((c2, b))) = (hval(0), hval(1)) {
             if c1 == c2 {
                 let dv = fvb_core::views::quiet((a - b).abs(), crate::lanes::level_scale(d, c1));
-                let value = if adc(c1) {
+                let value = if empty(c1) {
+                    crate::laneheader::NONE.into()
+                } else if adc(c1) {
                     format!("{} ", fvb_core::views::fmt_g((dv + 0.5).floor()))
                 } else {
                     let (v, u) = fvb_core::views::si_shown(dv, unit(c1).expect("hval checked it"), &crate::i18n::tr, fvb_core::views::fmt_g);

@@ -990,6 +990,7 @@ mod narrow_table {
                 c1: [-28.518 + i as f64 * 11.1, 50.2 - i as f64 * 7.3],
                 c2: [0.0, 0.0],
                 lacks: false,
+                broken: false,
                 markers: false,
                 pair_units: pairs.then(|| [Shown::computed("A"), Shown::computed("A")]),
             })

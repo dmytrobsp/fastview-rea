@@ -71,11 +71,6 @@ impl Gaps {
         out
     }
 
-    /// Whether sample `k` has a value and its neighbours among `n` samples have none: a line cannot show it.
-    pub fn alone(&self, k: usize, n: usize) -> bool {
-        !self.is_empty() && !self.at(k) && (k == 0 || self.at(k - 1)) && (k + 1 >= n || self.at(k + 1))
-    }
-
     /// Of a channel that lacks these samples and whose phasors `z` are known by themselves: where there is none. (A quotient has
     /// one at the poles of its curve too, which a file marks as missing.)
     pub fn of_known(&self, z: &[num_complex::Complex64]) -> Gaps {
@@ -190,12 +185,9 @@ mod tests {
                 assert!(between.windows(2).all(|w| w[1].0 > w[0].1 + 1), "apart: {between:?}");
             }
         }
-        assert_eq!((0..9).filter(|&k| g.alone(k, 9)).collect::<Vec<_>>(), [4]);
         assert_eq!((g.marks(9), g.marks(3)), (marks, vec![false, false, true]));
-        // The ends of a record are ends of a gap's neighbour too.
-        assert!(Gaps::marked(&[false, true]).alone(0, 2) && Gaps::marked(&[true, false]).alone(1, 2));
         let none = Gaps::marked(&[false; 4]);
-        assert!(none.is_empty() && !none.within((0, 3)) && !none.alone(0, 1) && none.marks(4).is_empty());
+        assert!(none.is_empty() && !none.within((0, 3)) && none.marks(4).is_empty());
     }
 
     #[test]
