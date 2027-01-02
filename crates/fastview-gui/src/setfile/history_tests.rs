@@ -1420,20 +1420,22 @@ fn a_combined_lane_goes_with_its_formula() {
 #[test]
 fn marks_come_back_in_their_order() {
     let (mut app, dir) = opened();
+    app.duplicate_channels(0, &[Analog(1)]);
     let set = dir.path().join("other.set");
     let mut t = app.docs[0].set.tree.clone();
     app.docs[0].store_settings(&mut t, false);
     std::fs::write(&set, t.to_file_bytes()).unwrap();
     make(&mut app, "X", "Ua*2");
     app.duplicate_channels(0, &[Analog(0)]);
-    for n in ["X", "Ua (2)", "Ub", "X", "Ua (2)", "Uc"] {
+    for n in ["X", "Ua (2)", "Ub", "X", "Ub (2)", "Uc", "Ub (2)", "Ua (2)", "Ub"] {
         let chan = at(&app.docs[0], n);
         app.docs[0].marks.push(crate::marks::Mark::level(chan, 1.0, 1, 9));
     }
     let of = |app: &App| app.docs[0].marks.iter().map(|m| app.docs[0].key_name(m.chans().next().unwrap())).collect::<Vec<_>>();
     let was = of(&app);
     app.load_settings_from(0, &set);
-    assert!(of(&app).len() < was.len());
+    // (The file has the copy of Ub too: it is the same one.)
+    assert_eq!(of(&app), ["Ub", "Ub (2)", "Uc", "Ub (2)", "Ub"]);
     app.undo();
     assert_eq!(of(&app), was);
 }

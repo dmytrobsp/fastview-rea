@@ -185,9 +185,14 @@ impl Doc {
     /// [`Doc::put_back_marks`] by `to`, which says where a channel is. Those that do not come back are returned.
     pub(crate) fn put_back_where(&mut self, mut back: Vec<DroppedMark>, to: &dyn Fn(Chan) -> Option<ChanKey>) -> Vec<DroppedMark> {
         back.sort_by_key(|b| b.at);
+        // (A place counts those before it that stay away.)
+        let mut away = 0;
         back.retain(|b| {
-            let Some(m) = self.back_where(b, to).filter(|m| !self.marks.iter().any(|o| o.id.same(m.id))) else { return true };
-            self.marks.insert(b.at.min(self.marks.len()), m);
+            let Some(m) = self.back_where(b, to).filter(|m| !self.marks.iter().any(|o| o.id.same(m.id))) else {
+                away += 1;
+                return true;
+            };
+            self.marks.insert(b.at.saturating_sub(away).min(self.marks.len()), m);
             self.comment_hot = None;
             false
         });
