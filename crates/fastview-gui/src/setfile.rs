@@ -1920,18 +1920,13 @@ impl App {
     /// The title of another tab than the one of the document with `serial` whose record a save to `target` would write over
     /// (#573): one open from that file, or from the `.cfg` or `.dat` that go with it, or being opened from it.
     fn open_in_another_tab(&self, serial: u64, target: &std::path::Path) -> Option<String> {
-        let whole = |p: &std::path::Path| -> Vec<std::path::PathBuf> {
-            let two = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cfg") || e.eq_ignore_ascii_case("dat"));
-            let there = two.then(|| comtrade::sibling_paths(p).ok()).flatten().map(|(cfg, dat)| [cfg, dat]);
-            let named = two.then(|| [p.with_extension("cfg"), p.with_extension("dat")]);
-            std::iter::once(p.to_path_buf()).chain(there.into_iter().chain(named).flatten()).collect()
-        };
-        let places = |p: &std::path::Path| whole(p).iter().map(|p| crate::samefile::Place::of(p)).collect::<Vec<_>>();
-        let ours = places(target);
-        let is = |p: &std::path::Path| places(p).iter().any(|a| ours.iter().any(|b| a.is(b)));
-        let other = self.docs.iter().filter(|d| d.serial != serial).find(|d| d.rec_path.as_ref().or(d.path.as_ref()).is_some_and(|p| is(p)));
-        let opening = || self.loading.iter().find(|l| is(&l.path)).and_then(|l| l.path.file_name()).map(|n| n.to_string_lossy().into_owned());
-        other.map(|d| d.title()).or_else(opening)
+        // (All the tabs' paths are asked about together: one of them may be on a share that is gone.)
+        let docs = self.docs.iter().filter(|d| d.serial != serial).filter_map(|d| Some((d.rec_path.as_ref().or(d.path.as_ref())?.clone(), d.title())));
+        let name = |p: &std::path::Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let (paths, titles): (Vec<_>, Vec<_>) = docs.chain(self.loading.iter().map(|l| (l.path.clone(), name(&l.path)))).unzip();
+        let mut places = crate::samefile::places_of_records(&std::iter::once(target.to_path_buf()).chain(paths).collect::<Vec<_>>()).into_iter();
+        let ours = places.next()?;
+        places.zip(titles).find(|(p, _)| p.iter().any(|a| ours.iter().any(|b| a.is(b)))).map(|(_, title)| title)
     }
 
     /// The save of the document with `serial` to the file picked for it; `then` gets whether it was saved.

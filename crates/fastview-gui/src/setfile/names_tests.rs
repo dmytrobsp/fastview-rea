@@ -750,3 +750,35 @@ fn older_settings_of_a_koi8_record_are_found() {
         }
     }
 }
+
+/// #573: with other tabs open from shares that do not answer, a Save As to this PC's disk waits for them all together once, and
+/// a tab on this disk is known all the same.
+#[test]
+fn a_save_as_does_not_stand_for_a_share_that_is_gone() {
+    use crate::samefile::{tests::on_a_share, GONE};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    for n in ["a", "b", "there"] {
+        for e in ["cfg", "dat"] {
+            std::fs::copy(dir.path().join("rec").with_extension(e), dir.path().join(n).with_extension(e)).unwrap();
+        }
+        super::own_set_tests::open(&mut app, &dir.path().join(n).with_extension("cfg"));
+    }
+    for (i, host) in [(1, "gone-save-a"), (2, "gone-save-b")] {
+        GONE.lock().unwrap().push(if cfg!(windows) { format!(r"\\{host}\share") } else { format!("/{host}") });
+        let path = on_a_share(host, "rec.cfg");
+        (app.docs[i].path, app.docs[i].rec_path) = (Some(path.clone()), Some(path));
+    }
+    let (mine, there) = (app.docs[0].serial, dir.path().join("there.cfg"));
+    let ask = |to: &Path, most: f64, what: &str| {
+        let start = std::time::Instant::now();
+        let tab = app.open_in_another_tab(mine, to);
+        assert!(start.elapsed().as_secs_f64() < most, "{what}: {:?}", start.elapsed());
+        tab
+    };
+    assert_eq!(ask(&dir.path().join("new.cfg"), 6.0, "the first"), None);
+    for _ in 0..20 {
+        assert_eq!(ask(&dir.path().join("new.cfg"), 1.0, "after it"), None);
+    }
+    assert_eq!(ask(&there, 1.0, "a tab on this disk").as_deref(), Some("there.cfg"));
+}
