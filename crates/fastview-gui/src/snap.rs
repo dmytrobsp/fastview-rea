@@ -65,7 +65,7 @@ struct Column {
 }
 
 /// What one curve, or several, have for a point to go to: the nearest peak, and the highest and the lowest sample.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Found<T> {
     peak: Option<(f64, usize, T)>,
     high: Option<(f64, usize, T)>,
