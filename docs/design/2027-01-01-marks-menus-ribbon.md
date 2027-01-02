@@ -130,6 +130,8 @@ Drawing: [the time by Ctrl + the right button](2027-01-01-marks-menus-ribbon/zoo
 - **Released**, the stretch fills the whole width of the plot, in all channels; heights and visors stay as they are. Any scale can come out of it, not only today's powers of two; Ctrl + wheel goes on from there, and it is saved as the scale is today.
 - Nothing more: no way back by a click, no Esc (the maintainer). A press without a drag does nothing, and with Ctrl the right button no longer places В2 **(C)**. A closest limit, so that a few samples always stay in view **(C)**.
 - The diagrams' zoom by a right drag is not meant.
+- As built **(C)**: the closest view is four steps, five samples; a shorter stretch stands in its middle. Less than 4 pixels is a press without a drag. Ctrl + Shift + the right button still places ГВ2. A step of the history, a dialog, another record in front or the record closed ends the
+  drag without a zoom. Another window in front and a second press of the right button end it too. Ctrl + wheel, and the ribbon's two buttons, go about the first shown visor that is in view; where the shown ones are all out of it, about the middle of the view; with none shown, about its left edge. Ctrl + wheel goes back by halves to the whole record; over 25 px a sample it does not go on. `View/XScale` holds the scale with all its digits; 0.11 reads them, but not a scale over 1 (more than 25 px a sample), and opens such a record at its opening scale.
 
 ## 9. Everything in view on the planes (#699)
 
