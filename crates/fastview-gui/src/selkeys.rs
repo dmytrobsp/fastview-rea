@@ -1,6 +1,6 @@
 //! Ctrl+A and Ctrl+Shift+A (#534): every visible channel of the kind selected now (analog, the formula channels with
 //! them, or discrete), and the visible channels of the same quantity and the same sort, waves or values, as the
-//! selected ones. A combined lane is selected whole.
+//! selected ones. A combined lane is selected whole. Delete (#644): the selected mark, else the selected channels.
 
 use crate::app::{App, ChanKey, CopyFocus, Doc, ValueMode};
 use crate::limits::Quantity;
@@ -126,10 +126,10 @@ impl Doc {
 }
 
 impl App {
-    /// Ctrl+A and Ctrl+Shift+A, while the oscillogram's view has the keyboard: in a text field, a list, a menu or a
-    /// diagram they keep their meaning there. (A dialog and the print preview are the caller's to leave out.)
-    pub fn select_keys(&mut self, ctx: &egui::Context) {
-        let free = self.chrome.copy_focus == CopyFocus::View
+    /// Whether the oscillogram's view has the keyboard: not a text field, a list, a menu or a diagram. (A dialog and the
+    /// print preview are the caller's to leave out.)
+    fn view_has_keys(&self, ctx: &egui::Context) -> bool {
+        self.chrome.copy_focus == CopyFocus::View
             && self.mdi.view_in_front
             && !ctx.wants_keyboard_input()
             && !self.ribbon_menu_open(ctx)
@@ -137,8 +137,29 @@ impl App {
             && self.chrome.status_menu.is_none()
             && self.dock.pane_menu.is_none()
             && self.diag.menu.is_none()
-            && self.drags.rename_edit.is_none();
-        if !free {
+            && self.drags.rename_edit.is_none()
+            && self.drags.level_edit.is_none()
+    }
+
+    /// Delete, while the oscillogram's view has the keyboard: the selected mark goes, else the selected channels, with the
+    /// question about those that depend on them, as by the menu. Not in the middle of a drag, nor again while the key is held.
+    pub fn delete_key(&mut self, ctx: &egui::Context) {
+        let pressed = |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Delete, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none());
+        if !ctx.input(|i| i.events.iter().any(pressed) && !i.pointer.any_down()) || !self.view_has_keys(ctx) || self.drags.under_way() {
+            return;
+        }
+        let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
+        let d = &self.docs[ai];
+        match d.comment_hot.filter(|&i| i < d.comments.len()) {
+            Some(i) => self.run_menu_cmd(ai, crate::lanes::MenuCmd::DeleteComment(i)),
+            None => self.run_menu_cmd(ai, crate::lanes::MenuCmd::Delete),
+        }
+    }
+
+    /// Ctrl+A and Ctrl+Shift+A, while the oscillogram's view has the keyboard: in a text field, a list, a menu or a
+    /// diagram they keep their meaning there.
+    pub fn select_keys(&mut self, ctx: &egui::Context) {
+        if !self.view_has_keys(ctx) {
             return;
         }
         // By the modifiers the key came with, as the other shortcuts.

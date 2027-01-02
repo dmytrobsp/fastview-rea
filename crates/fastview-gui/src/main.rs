@@ -1185,6 +1185,7 @@ impl App {
                 // Print preview swaps the main accelerators for its own.
                 self.handle_keys(ctx);
                 self.select_keys(ctx);
+                self.delete_key(ctx);
             }
         }
 

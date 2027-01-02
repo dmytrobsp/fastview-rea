@@ -38,7 +38,8 @@ pub(crate) use menu::{count_label, name_part_key};
 pub(crate) use menu::lane_menu_id;
 pub(crate) use input::rename_area;
 #[cfg(test)]
-pub(crate) use menu::{AxisCmd, MenuCmd};
+pub(crate) use menu::AxisCmd;
+pub(crate) use menu::MenuCmd;
 pub use paint::OscView;
 pub use ruler::paint_hvizirs;
 pub use snapping::Snapped;
