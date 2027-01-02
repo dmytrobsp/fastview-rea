@@ -1073,7 +1073,11 @@ impl App {
                 let Ok(a2) = &p.pasted.channel else { return };
                 let t0 = d.osc.time.first().copied().unwrap_or(0.0);
                 // Each channel's times are those its samples were taken at, its skew with them.
-                let skew1 = if let ChanKey::Analog(i) = c1 { d.osc.counted_skew(i) } else { 0.0 };
+                let skew1 = match c1 {
+                    ChanKey::Analog(i) => d.osc.counted_skew(i),
+                    ChanKey::Computed(j) => d.wave_skew(j),
+                    ChanKey::Digital(_) | ChanKey::Axis(_) => 0.0,
+                };
                 let t1: Vec<f64> = d.osc.time.iter().map(|t| t - t0 + skew1).collect();
                 let t2: Vec<f64> = p.pasted.times.iter().map(|t| t + p.pasted.skew()).collect();
                 // Samples per period and the cursor in the pasted channel:

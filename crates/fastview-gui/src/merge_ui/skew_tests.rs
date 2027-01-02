@@ -82,17 +82,20 @@ fn the_merge_bar_counts_the_skew() {
         let base = Skewed { skews: one, jump: 400, ..PLAIN };
         let from = Skewed { skews: two, from: 0.003, jump: 388, ..PLAIN };
         let mut app = pasted(base, from, &[0]);
-        for (method, cursor) in [(2, 300), (1, 400)] {
+        // A formula channel that is the wave is as much later as its channel.
+        app.append_computed(&[("W".into(), "Ua*1".into())]).unwrap();
+        let w = app.docs[0].computed.iter().position(|c| c.name == "W").unwrap();
+        for (method, cursor, ch1) in [(2, 300, ChanKey::Analog(0)), (1, 400, ChanKey::Analog(0)), (2, 300, ChanKey::Computed(w)), (1, 400, ChanKey::Computed(w))] {
             app.docs[0].set_merge_offset(0.0);
             app.docs[0].main_cursor = cursor;
             let bar = app.merge.get_or_insert_with(MergeBar::default);
-            (bar.method, bar.ch1, bar.ch2) = (method, Some(ChanKey::Analog(0)), Some(0));
+            (bar.method, bar.ch1, bar.ch2) = (method, Some(ch1), Some(0));
             app.synchronise();
-            assert_eq!(app.merge.as_ref().unwrap().status, crate::i18n::tr(SyncMsg::Done.key()), "{one:?}, {two:?}, method {method}");
+            assert_eq!(app.merge.as_ref().unwrap().status, crate::i18n::tr(SyncMsg::Done.key()), "{one:?}, {two:?}, {ch1:?}, method {method}");
             let offset = app.docs[0].merge_offset;
             // (The jump falls on a sample of each channel, so at two moments, as far apart as the skews.)
             let want = if method == 1 { 0.003 + (one[0] - two[0]) * 1e-6 } else { 0.003 };
-            assert!((offset - want).abs() < 1e-6, "{one:?}, {two:?}, method {method}: {offset} s");
+            assert!((offset - want).abs() < 1e-6, "{one:?}, {two:?}, {ch1:?}, method {method}: {offset} s");
         }
     }
 }

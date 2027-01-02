@@ -140,6 +140,12 @@ impl Doc {
         (0..self.computed.len()).map(kind).collect()
     }
 
+    /// How much later than the record's times the samples of computed channel `j` were taken, s, when it is a wave over channels of one
+    /// skew; else 0.
+    pub(crate) fn wave_skew(&self, j: usize) -> f64 {
+        if let Some(Kind::Wave(us)) = self.kinds().get(j) { us * 1e-6 } else { 0.0 }
+    }
+
     /// The complex values that the formula channels would have if no channel had a skew; none of another channel, nor from the first
     /// formula on that fails.
     fn phasors_without_skew(&self) -> Vec<Option<Vec<Complex64>>> {
