@@ -196,7 +196,7 @@ The controller: every other proposal of the reading below is taken as it stands.
 16. **Alt = free.** A mark's end is a sample number, so free of peaks and edges, never between samples; the design's "stand on samples … Alt = free" should say so. On some Linux desktops Alt + drag moves the window: note it in KNOWN-LIMITS.
 17. **Ctrl+Tab** is refused by a comment (app.rs:3139-3142), and a test fixes the key table at seven keys (app.rs:4206): change both.
 18. **«Повернути до початкового стану»** already does height and limits in one step (chansel.rs:400-404): only the name and the removal of the two limits' items are work.
-19. **Submenus.** Only lanes.rs has any: the diagrams, «Назва», the axis' zero; `popmenu` has none. So "every context menu" is: channel, time scale, added axis. The «Файл» menu is not one. Good news for U2.
+19. **Submenus.** Only lanes.rs has any: the diagrams, «Назва», the axis' zero; `popmenu` has none. So "every context menu" is: channel, time scale, added axis. The «Файл» menu is not one. Good news for U2. Since 2027-01-02 every menu of the program takes the new look (#722, the maintainer).
 20. **Wording.** The window's list of controls lacks what the drawing has for a level line: «Пунктир», «На всю довжину каналу», «Прозорість» (45 % in the drawing, "half" in the text: take 50). The drawing's added axis has «Одиниці ›» as a submenu, today five rows (lanes.rs:3635): take the drawing. The ends on a discrete channel stand on its change (snap-discrete.svg, #643), not in the text of §1.
 
 ### Gaps
