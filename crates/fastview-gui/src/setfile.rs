@@ -392,7 +392,8 @@ fn new_stem(dir: Option<&std::path::Path>, stem: &str) -> String {
         _ => stem,
     };
     let base = base.strip_suffix(END).unwrap_or(base);
-    let taken = |s: &str| ["cfg", "cff", "dat", "hdr", "inf", "set", "cfg.set", "cff.set"].iter().any(|e| dir.unwrap_or(std::path::Path::new("")).join(format!("{s}.{e}")).exists());
+    // (A folder that does not answer is not asked.)
+    let taken = |s: &str| dir.is_some_and(|dir| ["cfg", "cff", "dat", "hdr", "inf", "set", "cfg.set", "cff.set"].iter().any(|e| dir.join(format!("{s}.{e}")).exists()));
     let mut name = format!("{base}{END}");
     let mut n = 2;
     while taken(&name) {
@@ -414,6 +415,13 @@ fn set_file(record: &std::path::Path, t: &SetTree) -> (std::path::PathBuf, Vec<u
     let mut t = t.clone();
     recset::note_record(&mut t, record);
     (recset::SetFiles::of(record).to_write(), t.to_file_bytes())
+}
+
+/// Whether the record file `p` has its settings in `set`, which are those of a save to `target`. Another folder than that one's is
+/// not looked into: it may be on a share that is gone (#705).
+fn reads_settings(p: &std::path::Path, target: &std::path::Path, set: &std::path::Path) -> bool {
+    let here = p.file_name().is_some_and(|n| crate::app::same_file(p, &target.with_file_name(n)));
+    here && crate::app::same_file(&recset::SetFiles::of(p).to_read(), set)
 }
 
 /// Whether two `.hdr` files have one comment: but for a line end after the last line, which is no part of it (#689).
@@ -1781,11 +1789,17 @@ impl App {
         let lower = |s: String| if cfg!(windows) { s.to_lowercase() } else { s };
         let mut stem = lower(d.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| d.name.clone(), |s| s.to_string_lossy().into_owned()));
         let mut name = stem.clone();
+        // The folder may be on a share that is gone: then it is not asked any more, nor proposed (#705).
+        let folder = d.path.as_ref().and_then(|p| p.parent()).filter(|p| !p.as_os_str().is_empty());
+        let free = folder.and_then(|f| {
+            let stem = stem.clone();
+            crate::samefile::soon(&f.join("x"), move |p| new_stem(p.parent(), &stem))
+        });
         if d.is_new_record() || how.file != d.osc.file_type() || d.path.as_ref().and_then(|p| save_kind(p)).is_some_and(|k| k[1..] != *filters[0].1) {
-            stem = new_stem(d.path.as_ref().and_then(|p| p.parent()), &stem);
+            stem = free.clone().unwrap_or_else(|| new_stem(None, &stem));
             name = format!("{stem}.{}", filters[0].1);
         }
-        let mut dir = d.path.as_ref().and_then(|p| p.parent()).filter(|p| !p.as_os_str().is_empty()).map(|p| lower(p.to_string_lossy().into_owned()));
+        let mut dir = folder.filter(|_| free.is_some()).map(|p| lower(p.to_string_lossy().into_owned()));
         if let Some((folder, file)) = typed.as_deref().and_then(|p| Some((p.parent()?, p.file_name()?))) {
             (dir, name) = (Some(folder.to_string_lossy().into_owned()), file.to_string_lossy().into_owned());
             stem = std::path::Path::new(&name).file_stem().unwrap_or_default().to_string_lossy().into_owned();
@@ -2385,7 +2399,7 @@ impl Doc {
             }
         }
         let set = recset::SetFiles::of(target).to_write();
-        let own = [&self.path, &self.rec_path].into_iter().flatten().any(|p| crate::app::same_file(&recset::SetFiles::of(p).to_read(), &set));
+        let own = [&self.path, &self.rec_path].into_iter().flatten().any(|p| reads_settings(p, target, &set));
         if set.exists() && (!own || self.is_new_record()) {
             out.push(set);
         }
@@ -2431,7 +2445,7 @@ impl Doc {
     /// there keeps them, [`recset::SetFiles`]).
     fn originals_set(&self, target: &std::path::Path) -> Option<std::path::PathBuf> {
         let set = recset::SetFiles::of(target).to_write();
-        let beside = |p: &std::path::PathBuf| !crate::app::same_file(p, target) && crate::app::same_file(&recset::SetFiles::of(p).to_read(), &set);
+        let beside = |p: &std::path::PathBuf| !crate::app::same_file(p, target) && reads_settings(p, target, &set);
         (set.exists() && self.is_new_record() && self.rec_path.as_ref().is_some_and(beside)).then_some(set)
     }
 

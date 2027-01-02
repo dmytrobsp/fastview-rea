@@ -197,6 +197,8 @@ impl Doc {
     /// The bytes of the document's record file, or of its two ones, when they are there and hold its record still.
     fn files_there(&self) -> Option<Vec<(&'static str, Vec<u8>)>> {
         let file = self.rec_path.as_ref().filter(|p| save_kind(p).is_some())?;
+        // (One on a share that is gone is not there.)
+        crate::samefile::soon(file, |f| f.exists()).filter(|there| *there)?;
         let (files, rec) = if self.is_cff() {
             let b = std::fs::read(file).ok()?;
             let (rec, _) = comtrade::parse_cff(&b, self.read_enc).ok()?;

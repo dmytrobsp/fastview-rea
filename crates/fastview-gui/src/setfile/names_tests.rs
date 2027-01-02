@@ -840,6 +840,49 @@ fn a_save_as_does_not_stand_for_a_share_that_is_gone() {
     assert_eq!(ask(&there, 1.0, "a tab on this disk").as_deref(), Some("there.cfg"));
 }
 
+/// #705: so does a Save As of a record whose own share is gone: its folder is not proposed, and it is saved to this PC's disk.
+#[test]
+fn a_save_as_from_a_share_that_is_gone_does_not_stand() {
+    use crate::samefile::{tests::on_a_share, GONE};
+    use crate::sysdlg::testing;
+    let dir = tempfile::tempdir().unwrap();
+    for (i, formula) in [false, true].into_iter().enumerate() {
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        if formula {
+            app.append_computed(&[("K".into(), "Ua*2".into())]).unwrap();
+        }
+        let host = format!("gone-own-{i}");
+        GONE.lock().unwrap().push(if cfg!(windows) { format!(r"\\{host}\share") } else { format!("/{host}") });
+        let path = on_a_share(&host, "rec.cfg");
+        (app.docs[0].path, app.docs[0].rec_path) = (Some(path.clone()), Some(path));
+        // (Its settings on this disk are another record's: they are asked about.)
+        let out = dir.path().join(format!("out{i}.cfg"));
+        std::fs::write(out.with_extension("set"), "of another").unwrap();
+        let (_guard, answer) = testing::gate();
+        answer.send(Some((out.clone(), None))).unwrap();
+        let start = std::time::Instant::now();
+        let saved = std::rc::Rc::new(std::cell::Cell::new(None));
+        let then = saved.clone();
+        let how = super::SaveHow { file: app.docs[0].osc.file_type(), complex: Default::default() };
+        app.ask_file(0, how, false, Box::new(move |_, _, ok| then.set(Some(ok))));
+        let name = if formula { "rec_new.cfg" } else { "rec" };
+        assert_eq!(testing::PROPOSED.take(), Some((None, name.into(), "cfg".into())));
+        testing::next().send(Some((out.clone(), None))).unwrap();
+        let ctx = egui::Context::default();
+        for _ in crate::testkit::patience() {
+            app.poll_sysdlg(&ctx);
+            if saved.get().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(saved.get(), Some(true), "{:?}", app.dlg.alert());
+        assert!(start.elapsed().as_secs_f64() < 10.0, "{:?}", start.elapsed());
+        assert!(testing::ANSWER.lock().unwrap().is_none(), "asked about the settings there");
+        assert_eq!(again(&out).docs[0].osc.analog.len(), app.docs[0].osc.analog.len());
+    }
+}
+
 /// The Save As window says which channels get another name in the file for reading alike in the page shown.
 #[test]
 fn the_save_window_says_which_names_read_alike() {

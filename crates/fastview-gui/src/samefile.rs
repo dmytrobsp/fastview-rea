@@ -79,9 +79,23 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     both[0].is(&both[1])
 }
 
+/// What `ask` says of `path`, which may be on a share that is gone; `None` when that has not answered in time.
+pub fn soon<T: Send + 'static>(path: &Path, ask: impl Fn(&Path) -> T + Clone + Send + 'static) -> Option<T> {
+    all_soon(&[path.to_path_buf()], WAIT, move |p| Some(ask(p)), |_| None).pop().flatten()
+}
+
 fn small(path: &Path) -> String {
-    let text = path.to_string_lossy().into_owned();
+    let text = plain(&path.to_string_lossy());
     if cfg!(windows) { text.to_lowercase() } else { text }
+}
+
+/// `path` without the prefix of the system's own spelling (`\\?\`, of a share `\\?\UNC\`).
+fn plain(path: &str) -> String {
+    if !cfg!(windows) {
+        return path.to_string();
+    }
+    let share = path.get(..8).filter(|p| p.eq_ignore_ascii_case(r"\\?\UNC\")).map(|p| format!(r"\\{}", &path[p.len()..]));
+    share.unwrap_or_else(|| path.strip_prefix(r"\\?\").unwrap_or(path).to_string())
 }
 
 /// The volume of `folder` and its number there; `None` when it is not there, and where a network disk has no such numbers.
@@ -123,7 +137,7 @@ fn share_of(path: &Path) -> Option<String> {
         use std::path::Prefix;
         let whole = std::path::absolute(path).ok()?;
         let Some(Component::Prefix(p)) = whole.components().next() else { return None };
-        let text = p.as_os_str().to_string_lossy().to_lowercase();
+        let text = plain(&p.as_os_str().to_string_lossy()).to_lowercase();
         match p.kind() {
             Prefix::UNC(..) | Prefix::VerbatimUNC(..) => Some(text),
             Prefix::Disk(d) | Prefix::VerbatimDisk(d) => {
@@ -231,6 +245,17 @@ pub(crate) mod tests {
         let now = Place { found: None, folder: None, ..before.clone() };
         let other = Place { typed: "//pc/share/rec.cfg".into(), ..now.clone() };
         assert!(before.is(&now) && now.is(&before) && before.is(&other) && !now.is(&other));
+    }
+
+    /// The system's own spelling of a path is the usual one with a prefix, of a share with another.
+    #[cfg(windows)]
+    #[test]
+    fn the_systems_prefix_is_no_part_of_a_path() {
+        for (long, plain) in [(r"\\?\UNC\Pc\share\rec.cfg", r"\\pc\share\rec.cfg"), (r"\\?\C:\in\rec.cfg", r"c:\in\rec.cfg")] {
+            assert_eq!(small(Path::new(long)), plain);
+            assert!(Place::typed(Path::new(long)).is(&Place::typed(Path::new(plain))), "{long}");
+            assert_eq!(share_of(Path::new(long)), share_of(Path::new(plain)));
+        }
     }
 
     /// A disk that gives every folder the number 0 tells none apart by it.
