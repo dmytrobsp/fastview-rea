@@ -94,7 +94,7 @@ impl<'a> LaneInput<'a> {
     /// lane (its time drag); in the edge's own columns a visor on the first sample (drawn on the edge); in the header a
     /// toggle; and Shift+press anywhere (a horizontal visor / a range selection). A visor scrolled off to the left
     /// maps into the header, where it is not drawn: the header's border grip does not yield to it.
-    pub(super) fn yields(&self, p: Pos2) -> bool {
+    fn yields(&self, p: Pos2) -> bool {
         let client = self.lv.client;
         let LaneFrame { left, plot_bottom, .. } = self.lv.fr;
         let plot_side = p.x >= left && (self.v_hit(p.x).is_some() || self.h_hit(p.y).is_some() || self.lv.part_at(p).is_some() || self.pending_at(p.y));

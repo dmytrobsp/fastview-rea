@@ -585,7 +585,7 @@ pub(crate) fn name_part_key(p: crate::app::NamePart) -> &'static str {
 /// own flag), or the name's format toggles. It opens under the pointer, a click, or → / Enter on it (its first row
 /// hot, [`MenuKeys::in_sub`]) and stays while the pointer is on it or on the submenu or the keys are in it; a row
 /// picked calls `on_pick` with its index.
-pub(super) fn submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, rows: &[(String, ItemState)], on_pick: &mut dyn FnMut(usize)) {
+fn submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, rows: &[(String, ItemState)], on_pick: &mut dyn FnMut(usize)) {
     let ctx = ui.ctx().clone();
     let k0: MenuKeys = ctx.data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
     let serial = k0.serial;
