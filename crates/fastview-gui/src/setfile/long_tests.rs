@@ -150,7 +150,7 @@ fn started(app: &mut App, to: &Path, how: SaveHow, point: Option<Point>) -> (Sen
 /// A record with what a save has to do with: formulas, a renamed channel, a paste that waits when `paste`, a history.
 fn full(dir: &Path, paste: bool) -> App {
     let mut app = long_app(dir, 2000);
-    crate::chandlg::rename_noted(&mut app.docs[0], ChanKey::Analog(3), "Струм").unwrap();
+    app.rename_channel(0, ChanKey::Analog(3), "Струм").unwrap();
     app.snapshot_undo();
     let d = &mut app.docs[0];
     (d.chans[1].invert, d.first, d.xscale, d.main_cursor) = (true, 100, Some(0.5), 321);
@@ -213,7 +213,7 @@ fn the_history_outlives_a_save_on_a_thread() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = new_app();
     open(&mut app, &long_record(dir.path(), 4, 2000));
-    crate::chandlg::rename_noted(&mut app.docs[0], ChanKey::Analog(1), "Струм").unwrap();
+    app.rename_channel(0, ChanKey::Analog(1), "Струм").unwrap();
     app.snapshot_undo();
     let rms = app.docs[0].rms.clone();
     let all = long_ones();
@@ -221,9 +221,13 @@ fn the_history_outlives_a_save_on_a_thread() {
     drop(all);
     settle(&mut app);
     let d = &app.docs[0];
-    assert_eq!((done.get(), d.undo.len(), d.title().as_str(), d.osc.analog[1].id.as_str()), (Some(true), 1, "new.cfg", "Струм"));
+    assert_eq!((done.get(), d.undo.len(), d.title().as_str(), d.osc.analog[1].id.as_str()), (Some(true), 2, "new.cfg", "Струм"));
     assert!(d.rms == rms && d.saving.is_none());
     assert_eq!(again(&dir.path().join("new.cfg")).docs[0].osc.analog[1].id, "Струм");
+    // The steps work: the rename goes back.
+    app.undo();
+    app.undo();
+    assert_ne!(app.docs[0].osc.analog[1].id, "Струм");
 }
 
 /// What is done to the document while its save runs, by whatever way, is not in the file; the save is of the document as it was

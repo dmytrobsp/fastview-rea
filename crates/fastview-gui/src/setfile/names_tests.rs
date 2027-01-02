@@ -12,9 +12,7 @@ use std::path::Path;
 
 /// Channel `k` gets the name `name` as «Канали» and the lane give it.
 fn rename(app: &mut App, k: ChanKey, name: &str) {
-    if let Some((old, new)) = crate::chandlg::rename_noted(&mut app.docs[0], k, name).unwrap() {
-        app.rename_channel(0, &old, &new);
-    }
+    app.rename_channel(0, k, name).unwrap();
 }
 
 /// The channels picked on the quick analysis's first page (Ia) and on the differential one (arm 1, Ia), by the settings.
@@ -59,8 +57,7 @@ fn the_quick_analysis_follows_a_rename() {
     assert_eq!(picks(&app), ["Ia"; 2]);
 }
 
-/// #601: a rename is no step, so an undo and a redo leave it and the pick; what a step takes away and brings back with a name
-/// of another page or one that has been given since is picked by its name of then.
+/// #601: a rename's undo and redo, and those of the steps around it, leave the pick on its channel.
 #[test]
 fn the_quick_analysis_follows_an_undo_over_a_rename() {
     let dir = tempfile::tempdir().unwrap();
@@ -71,17 +68,16 @@ fn the_quick_analysis_follows_an_undo_over_a_rename() {
     app.paste_channels_for_merge();
     assert!(!app.docs[0].pending.is_empty());
     rename(&mut app, ChanKey::Analog(1), "Струм");
-    app.undo();
-    assert!(app.docs[0].pending.is_empty());
-    assert_eq!((app.docs[0].osc.analog[1].id.as_str(), picks(&app)), ("Струм", ["Струм", "Струм"].map(String::from)), "undone");
-    app.redo();
-    assert_eq!(picks(&app), ["Струм"; 2], "redone");
-    // The channel deleted, its name given to another one, and back: it has another name.
+    for (back, pasted, name) in [(true, true, "Ia"), (true, false, "Ia"), (false, true, "Ia"), (false, true, "Струм")] {
+        if back { app.undo() } else { app.redo() }
+        assert_eq!((app.docs[0].pending.is_empty(), app.docs[0].osc.analog[1].id.as_str(), picks(&app)), (!pasted, name, [name; 2].map(String::from)), "back {back}");
+    }
+    // The channel deleted, its name given to another one, and both undone.
     app.delete_channels(0, &[ChanKey::Analog(1)], false);
     rename(&mut app, ChanKey::Analog(0), "Струм");
     app.undo();
-    let names: Vec<String> = [0, 1].map(|i| app.docs[0].osc.analog[i].id.clone()).to_vec();
-    assert!(names[0] == "Струм" && names[1] != "Струм", "{names:?}");
+    app.undo();
+    assert_eq!(([0, 1].map(|i| app.docs[0].osc.analog[i].id.clone()), picks(&app)), (["Ua", "Струм"].map(String::from), ["Струм"; 2].map(String::from)));
 }
 
 /// #601: after a load of settings the pages name the channels as these are called then: by the file's names where the file
@@ -301,17 +297,22 @@ fn a_renamed_channel_has_one_colour_everywhere() {
     }
 }
 
+/// A record of 866 whose third channel, «Iб», has its phase in the name alone.
+fn of_phase_b(dir: &Path) -> std::path::PathBuf {
+    let rec = record_of(dir, ["Станція", "Напруга", "Ia", "Пуск"], Encoding::Cp866);
+    let mut text = std::fs::read(&rec).unwrap();
+    let at = text.windows(6).position(|w| w == b"3,F,,,").unwrap();
+    text.splice(at + 2..at + 3, comtrade::encode_text("Iб", Encoding::Cp866));
+    std::fs::write(&rec, text).unwrap();
+    rec
+}
+
 /// #609: so it is with a name that another code page gives the channel, at the open too.
 #[test]
 fn an_automatic_colour_follows_the_name_in_the_code_page() {
     let dir = tempfile::tempdir().unwrap();
     // (Without a phase in the file, its name says it in 866: a Cyrillic «б».)
-    let rec = record_of(dir.path(), ["Станція", "Напруга", "Ia", "Пуск"], Encoding::Cp866);
-    let text = std::fs::read(&rec).unwrap();
-    let at = text.windows(6).position(|w| w == b"3,F,,,").unwrap();
-    let mut text = text;
-    text.splice(at + 2..at + 3, comtrade::encode_text("Iб", Encoding::Cp866));
-    std::fs::write(&rec, text).unwrap();
+    let rec = of_phase_b(dir.path());
     let green = egui::Color32::from_rgb(0, 114, 41);
     let mut app = again(&rec);
     assert_eq!((app.docs[0].osc.analog[2].id.as_str(), colour(&app, 2)), ("Iб", (green, false)), "opened");
@@ -386,15 +387,16 @@ fn an_undo_reads_a_renamed_channels_own_name_again() {
     assert_eq!(named(&app).as_deref(), Some("‘ваг¬ 2"));
 }
 
-/// #609: an undo of a step from before a rename, which holds the colour of then, leaves the automatic one of the name of now.
+/// #609: an undo of a step from before the names were read in another page, which holds the colour of then, leaves the
+/// automatic one of the name of now.
 #[test]
 fn an_undo_leaves_the_automatic_colour_of_the_name_of_now() {
     let dir = tempfile::tempdir().unwrap();
-    let mut app = opened(dir.path(), "BINARY", 1999);
+    let mut app = again(&of_phase_b(dir.path()));
     app.docs[0].lane_step(|d| d.set_color_of(ChanKey::Analog(2), egui::Color32::from_rgb(200, 10, 20)));
-    rename(&mut app, ChanKey::Analog(2), "Ib 2");
+    app.apply_codepage(0, Encoding::Cp1251);
     app.undo();
-    assert_eq!(colour(&app, 2), (egui::Color32::from_rgb(0, 114, 41), false));
+    assert_eq!(colour(&app, 2), (crate::app::table_color(2), false));
 }
 
 /// The bytes of the files `name`.cfg and .dat in `dir`.
@@ -601,6 +603,8 @@ fn a_copy_done_again_after_a_save_in_another_page_has_its_name() {
     let dir = tempfile::tempdir().unwrap();
     let rec = record_of(dir.path(), ["S", "Uжаба", "Ia", "D1"], Encoding::Cp866);
     let mut app = again(&rec);
+    // (No letter of 866: the file goes in 1251.)
+    rename(&mut app, ChanKey::Analog(1), "Iііі");
     app.docs[0].set.modified = true;
     app.dispatch(Command::Save);
     app.load_settings_from(0, &dir.path().join("rec.set"));
@@ -608,7 +612,6 @@ fn a_copy_done_again_after_a_save_in_another_page_has_its_name() {
     assert_eq!(names_of(&app)[3], "Uжаба (2)");
     app.undo();
     app.undo();
-    rename(&mut app, ChanKey::Analog(1), "Iііі");
     save(&mut app, &dir.path().join("out.cfg"));
     assert_eq!(app.docs[0].codepage, Encoding::Cp1251, "the file's page");
     app.redo();
@@ -689,6 +692,8 @@ fn a_paste_done_again_after_a_save_in_another_page_has_its_name() {
     let dir = tempfile::tempdir().unwrap();
     let rec = record_of(dir.path(), ["S", "Струм", "Ia", "D1"], Encoding::Cp866);
     let mut app = again(&rec);
+    // (No letter of 866: the file goes in 1251.)
+    rename(&mut app, ChanKey::Analog(1), "Iііі");
     app.docs[0].selection = [ChanKey::Analog(0)].into();
     app.copy_channels_for_merge();
     app.docs[0].selection.clear();
@@ -698,7 +703,6 @@ fn a_paste_done_again_after_a_save_in_another_page_has_its_name() {
     app.apply_codepage(0, Encoding::Cp1251);
     app.undo();
     app.apply_codepage(0, Encoding::Cp866);
-    rename(&mut app, ChanKey::Analog(1), "Iііі");
     save(&mut app, &dir.path().join("out.cfg"));
     assert_eq!(app.docs[0].codepage, Encoding::Cp1251, "the file's page");
     app.redo();
@@ -761,6 +765,29 @@ fn names_that_read_alike_keep_their_settings_apart() {
             assert_eq!((colour(&new, 0), new.docs[0].chans[0].invert, new.docs[0].chans[1].invert, new.docs[0].dig(0).invert), ((red, true), true, false, false), "{names:?}");
         }
     }
+}
+
+/// So with a rename of one of them in the history of the document: its undo and redo give the names shown, and a computed
+/// channel does not get the name the channel has in the new file (#655, #674).
+#[test]
+fn a_rename_of_a_name_that_reads_alike_is_undone_after_a_save_as() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = again(&record_of(dir.path(), ["S", "Фаз", "Фаза", "D1"], Encoding::Cp866));
+    app.apply_codepage(0, Encoding::Cp1251);
+    let shown = names_of(&app);
+    assert_eq!(shown[2], shown[3], "they read alike");
+    rename(&mut app, ChanKey::Analog(1), "Шина");
+    app.undo();
+    save(&mut app, &dir.path().join("out.cfg"));
+    let in_file = format!("{}_2", shown[3]);
+    assert_eq!((names_of(&app), app.docs[0].original_name(ChanKey::Analog(1))), (shown.clone(), Some(in_file.clone())));
+    for _ in 0..2 {
+        app.redo();
+        assert_eq!(names_of(&app)[3], "Шина");
+        app.undo();
+        assert_eq!((names_of(&app), app.docs[0].original_name(ChanKey::Analog(1))), (shown.clone(), Some(in_file.clone())));
+    }
+    assert_eq!(app.append_computed(&[(in_file.clone(), "F*2".into())]).unwrap(), [format!("{in_file}_2")]);
 }
 
 /// #667: the settings of a KOI8-R record that an older version wrote, which read its signs as «?», are found, with the formulas

@@ -506,7 +506,7 @@ impl Doc {
         let mut in_file: Vec<String> = Vec::new();
         let made_names = formulas.iter().map(|&j| self.computed[j].name.as_str());
         let (cp, read_enc) = self.names_page([&self.osc.station, &self.osc.device].into_iter().chain(&taken).map(String::as_str).chain(made_names));
-        in_file.extend(self.names_in_file(cp).0);
+        in_file.extend(self.names_for_new_file(cp).0);
         let digital_files = in_file.split_off(na);
         let digital_ids = taken.split_off(na);
 
@@ -833,7 +833,7 @@ impl Doc {
 
     /// The names of the record's channels in a new file, in the code page `cp`; and which of them get another one there than they
     /// are shown by, for it reads like that of a channel before it in this page only.
-    fn names_in_file(&self, cp: Encoding) -> (Vec<String>, Vec<usize>) {
+    fn names_for_new_file(&self, cp: Encoding) -> (Vec<String>, Vec<usize>) {
         let na = self.osc.analog.len();
         let shown: Vec<&String> = self.osc.analog.iter().map(|c| &c.id).chain(self.osc.digital.iter().map(|c| &c.id)).collect();
         let mut twins = Vec::new();
@@ -861,7 +861,7 @@ impl Doc {
     /// The channels whose names read alike in the page shown and are told apart in a new file, with their names there.
     pub(super) fn told_apart_in_file(&self) -> Vec<(String, String)> {
         let names = [&self.osc.station, &self.osc.device].into_iter().chain(self.osc.analog.iter().map(|c| &c.id)).chain(self.osc.digital.iter().map(|c| &c.id)).chain(self.computed.iter().filter(|c| is_made(c)).map(|c| &c.name));
-        let (names, twins) = self.names_in_file(self.names_page(names.map(String::as_str)).0);
+        let (names, twins) = self.names_for_new_file(self.names_page(names.map(String::as_str)).0);
         let shown = |i: usize| self.osc.analog.get(i).map_or_else(|| self.osc.digital[i - self.osc.analog.len()].id.clone(), |c| c.id.clone());
         twins.into_iter().map(|i| (shown(i), names[i].clone())).collect()
     }
@@ -930,8 +930,12 @@ impl Doc {
     /// The names of the record's channels are the ones they are shown by, in its new file: so the settings know them by
     /// these, those in the history too.
     pub(super) fn names_are_the_files(&mut self, new: &NewRecord) {
+        self.ensure_name_raw();
+        let before = self.record_idents(false);
         let old = std::mem::replace(&mut self.set.keys, new.set_keys.clone());
-        self.name_raw.clone_from(&new.name_raw);
+        let old_raw = std::mem::replace(&mut self.name_raw, new.name_raw.clone());
+        let read_then_and_now = old_raw.into_iter().zip(self.name_raw.iter().cloned()).skip(2);
+        let chans: Vec<_> = before.into_iter().zip(read_then_and_now).zip(self.record_idents(false)).map(|(((_, was), (then, now)), (_, id))| (was, then, now, id)).collect();
         let (read, shown_in) = (self.read_enc, self.codepage);
         let page = (self.codepage != new.codepage).then_some(new.codepage);
         if page.is_some() {
@@ -964,6 +968,10 @@ impl Doc {
                 }
                 UndoStep::Delete(s) => {
                     s.follow_names(&new_member, page.map(|p| [read, shown_in, p]));
+                    continue;
+                }
+                UndoStep::View(crate::lanesize::ViewStep::Name(s)) => {
+                    s.follow_file(&chans);
                     continue;
                 }
                 UndoStep::View(_) => continue,

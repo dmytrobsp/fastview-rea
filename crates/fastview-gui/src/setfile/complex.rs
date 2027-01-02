@@ -831,7 +831,10 @@ fn distance(format: &str, c: &comtrade::AnalogChannel, w: &Worked, merged: bool)
     // beside it: the samples that say something tell.)
     let step = file_step(format, c);
     let level = middle_of(c, |k| !stands(c, w, step, k)).unwrap_or(0.0);
-    let apart = |k: usize| !stands(c, w, step, k) && !(merged && silent(c, w, k)) && !((c.samples[k] - w.values[k]).abs() - step - 1e-6 * c.samples[k].abs() <= APART * (c.samples[k].abs() + level));
+    let apart = |k: usize| {
+        let (x, v) = (c.samples[k], w.values[k]);
+        !stands(c, w, step, k) && !(merged && silent(c, w, k)) && (!v.is_finite() || (x - v).abs() > step + 1e-6 * x.abs() + APART * (x.abs() + level))
+    };
     let others = (0..c.samples.len()).filter(|&k| apart(k)).count();
     (near <= APART && d.off.max(others) <= all.len() / FAR_ONES).then_some(d)
 }

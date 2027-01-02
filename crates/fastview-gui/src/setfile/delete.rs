@@ -18,7 +18,7 @@ use std::sync::Arc;
 /// A channel told apart while the computed channels' list changes: that one changes outside the history too, the record's
 /// channels only by its steps.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Chan {
+pub(super) enum Chan {
     Record(ChanKey),
     /// [`Computed::seq`].
     Computed(u64),
@@ -369,6 +369,18 @@ impl Doc {
         }
     }
 
+    /// Row `i` of the formula editor is about to be called `name`: what is computed from it says it so.
+    pub(super) fn row_followed(&mut self, i: usize, name: &str) {
+        let names = self.formula_names();
+        let new = |f: &str| fvb_core::expr::rename_channel_refs(f, &|r| (found(&names, r) == Some(&Source::Row(i))).then(|| name.to_string()));
+        for c in self.computed.iter_mut().filter(|c| super::is_formula(c)) {
+            c.formula = new(&c.formula);
+        }
+        for (_, f) in &mut self.loose_defs {
+            *f = new(f);
+        }
+    }
+
     /// Every channel by the names formulas and pairs have for it.
     fn called(&self) -> Vec<(String, Chan)> {
         self.channel_names().into_iter().map(|(n, k)| (n, self.chan_of(k))).collect()
@@ -410,14 +422,14 @@ impl Doc {
         }
     }
 
-    fn chan_of(&self, k: ChanKey) -> Chan {
+    pub(super) fn chan_of(&self, k: ChanKey) -> Chan {
         match k {
             ChanKey::Computed(j) => Chan::Computed(self.computed[j].seq),
             k => Chan::Record(k),
         }
     }
 
-    fn key_of_chan(&self, c: Chan) -> Option<ChanKey> {
+    pub(super) fn key_of_chan(&self, c: Chan) -> Option<ChanKey> {
         match c {
             Chan::Record(k) => Some(k).filter(|&k| self.key_resolves(k)),
             Chan::Computed(seq) => self.computed.iter().position(|c| c.seq == seq).map(ChanKey::Computed),
@@ -692,8 +704,10 @@ impl Doc {
         computed
     }
 
-    /// Puts what [`Doc::take_channels`] took back where it was; the computed channels' places are given back.
-    fn put_channels_back(&mut self, mut r: Removed) -> Vec<usize> {
+    /// Puts what [`Doc::take_channels`] took back where it was; the computed channels' places are given back. `named`: the
+    /// channels that got other names by it, those and the ones they had; the first ones gave way to the channels that came
+    /// back (#674).
+    fn put_channels_back(&mut self, mut r: Removed, named: &mut [Vec<(String, String)>; 2]) -> Vec<usize> {
         let analog: Vec<usize> = r.analog.iter().map(|t| t.at).collect();
         let mut back = Vec::new();
         let (choice, chosen) = (self.correction_choice(false), self.correction_channel().map(|k| self.chan_of(k)));
@@ -717,6 +731,17 @@ impl Doc {
                 }
             }
         }
+        // The names the channels have in the file are theirs, whatever has been called so since.
+        let of = |raw: &Option<RawName>, key: Option<&String>, id: &String| {
+            let read = raw.as_ref().map_or_else(|| vec![id.clone()], |r| [vec![r.seen.clone()], self.readings(&r.bytes)].concat());
+            read.into_iter().chain(key.cloned()).collect::<Vec<_>>()
+        };
+        let of_record = r.analog.iter().map(|t| of(&t.raw, t.key.as_ref(), &t.chan.id)).chain(r.digital.iter().map(|t| of(&t.raw, t.key.as_ref(), &t.chan.id)));
+        let pasted = r.computed.iter().filter(|c| c.1.formula == PENDING).map(|(_, c)| of(&c.name_raw, None, &c.name));
+        let coming: Vec<String> = of_record.chain(pasted).flatten().collect();
+        let since = |c: &Computed| !r.names.iter().any(|(n, x)| *x == Chan::Computed(c.seq) && *n == c.name);
+        let also: Vec<String> = r.names.iter().map(|n| n.0.clone()).collect();
+        named[0] = self.make_room(&coming, &since, &also);
         // (The formula channels, which change outside the history, may have become fewer since.)
         back.append(&mut r.computed);
         let (names_back, digital): (Vec<u64>, Vec<usize>) = (back.iter().map(|c| c.1.seq).collect(), r.digital.iter().map(|t| t.at).collect());
@@ -730,14 +755,18 @@ impl Doc {
         let keys = analog.iter().map(|&i| ChanKey::Analog(i)).chain(digital.iter().map(|&i| ChanKey::Digital(i)));
         let keys: Vec<ChanKey> = keys.chain(names_back.iter().filter_map(|&seq| self.key_of_chan(Chan::Computed(seq)))).collect();
         let was: Vec<(String, Option<Chan>)> = r.names.iter().map(|(n, c)| (n.clone(), Some(*c))).collect();
+        // (Also those shown now: one may get another name below.)
+        let hidden = [self.hidden_file_names(), self.record_channels().map(|k| self.key_name(k)).collect()].concat();
         for k in keys {
             let id = Some(self.chan_of(k));
             let others: Vec<(String, Option<Chan>)> = self.called().into_iter().map(|(n, c)| (n, Some(c))).chain(self.loose_defs.iter().map(|l| (l.0.clone(), None))).collect();
             let key = if let ChanKey::Computed(j) = k { self.computed[j].key.clone() } else { None };
-            if let Some(name) = crate::app::free_name(&self.key_name(k), &id, &others, &was) {
+            let old = self.key_name(k);
+            if let Some(name) = crate::app::free_name(&old, &id, &others, &was, &hidden) {
                 self.call(k, &name);
+                named[1].push((old, name));
             }
-            if let (ChanKey::Computed(j), Some(free)) = (k, key.and_then(|key| crate::app::free_name(&key, &id, &others, &was))) {
+            if let (ChanKey::Computed(j), Some(free)) = (k, key.and_then(|key| crate::app::free_name(&key, &id, &others, &was, &hidden))) {
                 self.computed[j].key = Some(free);
             }
         }
@@ -777,7 +806,10 @@ impl Doc {
             // Combined anew since, or a formula gone: that stays.
             if keys.len() == members.len() && keys.iter().all(|&k| self.group_of(k).is_none()) {
                 self.make_group(&keys);
-                self.group_names.insert(self.next_group - 1, names);
+                // (One of them may be called otherwise now.)
+                if keys.iter().all(|&k| names.contains(&self.member_name(k))) {
+                    self.group_names.insert(self.next_group - 1, names);
+                }
             }
         }
         for (n, level) in r.levels.into_iter().enumerate() {
@@ -967,7 +999,11 @@ impl App {
         let shift: Vec<usize> = r.analog.iter().map(|t| t.at).collect();
         let lane = self.synced_lane(ai);
         let places = r.places.take();
-        let formulas = self.docs[ai].put_channels_back(r);
+        let mut named = Default::default();
+        let formulas = self.docs[ai].put_channels_back(r, &mut named);
+        let serial = self.docs[ai].serial;
+        self.rename_on_diagrams(serial, &named[0]);
+        self.tell_renamed(&named.concat());
         let d = &mut self.docs[ai];
         d.picks_called_now(|d, n| d.called_now(&names, n));
         if let Some(p) = places {

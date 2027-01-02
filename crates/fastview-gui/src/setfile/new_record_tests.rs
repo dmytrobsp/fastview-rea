@@ -227,7 +227,6 @@ fn a_renamed_channel_has_its_name_in_the_new_file() {
     show_all(&mut app, true);
     app.docs[0].set.modified = true;
     assert!(app.save_active(), "its settings have a section for each name");
-    app.snapshot_undo();
     app.docs[0].chans[2].invert = true;
     // Two names change places, and one is new.
     for (k, n) in [(ChanKey::Analog(0), "x"), (ChanKey::Analog(1), "Ua"), (ChanKey::Analog(0), "Ia"), (ChanKey::Digital(1), "Відключення")] {
@@ -242,6 +241,8 @@ fn a_renamed_channel_has_its_name_in_the_new_file() {
             crate::chandlg::rename(&mut app.docs[0], k, n).unwrap();
         }
     }
+    app.docs[0].undo.clear();
+    app.snapshot_undo();
     {
         let d = &mut app.docs[0];
         (d.chans[0].invert, d.chans[0].on_vector, d.chans[1].remove_dc) = (true, true, true);

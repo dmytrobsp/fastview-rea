@@ -661,6 +661,12 @@ status-image-preparing = Preparing the image…
 
 status-load-first = Load a record first.
 
+# After an undo or a redo: the channels that got other names, as «Ub» → «Ub_2», a comma between them.
+status-renamed = Renamed, as another channel has the name: { $names }
+
+# An undo or a redo of a rename that is not done: the name has a quote mark or an open bracket in it.
+status-name-kept = The channel keeps its name: formulas that use it could not say the other one.
+
 status-image-saved = Image saved: { $path }
 
 status-image-error = Error saving the image: { $error }
@@ -1786,6 +1792,8 @@ ffield-unk = Uнк:
 # The formula dialog: messages and the entries of a channel list that are not channels.
 formula-msg-bad-name = Invalid channel name.
 formula-msg-name-taken = A channel with this name already exists.
+formula-msg-name-in-file = Another channel of the record has this name in the file: renamed, deleted, or in another code page.
+formula-msg-name-alike = The name differs from «{ $name }» in the letter case alone, which formulas do not tell apart.
 formula-no-params = There are no parameters
 formula-not-counted = Not counted
 formula-not-used = Not used

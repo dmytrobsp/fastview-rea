@@ -103,6 +103,8 @@ pub struct SetUi {
     /// The document (its `serial`) and its change counter ([`crate::app::Tracked`]) as the watch last saw them: while
     /// both are unchanged nothing was written to the document, so the watch has nothing to compare (#323).
     pub watched: Option<(u64, u64)>,
+    /// The status line's last message about a name: the next undo or redo takes it away.
+    pub told: String,
     /// How many times the watch cloned and printed the settings (the test's counter).
     pub prints: u64,
 }
@@ -703,24 +705,23 @@ impl Doc {
     /// [`Doc::hviz_names`], taken before): a key that still names the channel stays (so a duplicate name never moves
     /// it), else the channel is found by name; one that is gone — or a key that never resolved — is "never placed".
     /// `computed_only`: record channels do not change, only their keys are left alone.
-    /// `renamed` (the old name, the channel): a name no channel has any more finds the channel that had it before by its
-    /// place, as for the comments ([`Doc::rebind_comments`]).
-    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool, renamed: &[(String, ChanKey)]) {
+    /// `moved` (where a channel was, where it is): what is known of the channels goes before their names.
+    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool, moved: &[(ChanKey, ChanKey)]) {
         for (j, n) in names.into_iter().enumerate() {
             let Some(k) = self.hviz[j].chan else { continue };
             if computed_only && !matches!(k, ChanKey::Computed(_)) {
                 continue;
             }
-            match self.rebound_renamed(k, &n, renamed) {
+            match self.rebound_moved(k, &n, moved) {
                 Some(k) => self.hviz[j].chan = Some(k),
                 None => self.hviz[j] = crate::app::HVizir::default(),
             }
         }
     }
 
-    /// [`Doc::rebound`], else the channel `renamed` gives the name `n` by its place.
-    fn rebound_renamed(&self, k: ChanKey, n: &Option<String>, renamed: &[(String, ChanKey)]) -> Option<ChanKey> {
-        self.rebound(k, n.clone()).or_else(|| renamed.iter().find(|(r, _)| Some(r) == n.as_ref()).map(|(_, k)| *k))
+    /// Where the channel at `k` is by `moved`, else by its name ([`Doc::rebound`]).
+    fn rebound_moved(&self, k: ChanKey, n: &Option<String>, moved: &[(ChanKey, ChanKey)]) -> Option<ChanKey> {
+        moved.iter().find(|m| m.0 == k).map(|m| m.1).or_else(|| self.rebound(k, n.clone()))
     }
 
     /// Where a channel key named `n` before the channel lists changed is now: the same key while it still names that
@@ -752,14 +753,14 @@ impl Doc {
     /// [`Doc::comment_names`], taken before), as [`Doc::rebind_hviz`] does; one whose channel is gone is dropped (a
     /// comment must name a channel) and returned as it was, for [`Doc::put_back_comments`] when the channel comes back
     /// (an undo / redo keeps them in the step it leaves, #414). A moment stays.
-    /// `renamed` (the old name, the channel): a name no channel has any more finds the channel that had it before by its
-    /// place, so a comment follows its channel across a rename that the restore took back or did again.
+    /// `moved` (where a channel was, where it is) goes before the names, so a comment follows its channel whatever the
+    /// restore calls it.
     /// A comment `gone` says of is dropped (and returned) whatever its names find.
-    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>, renamed: &[(String, ChanKey)], gone: impl Fn(&Comment) -> bool) -> Vec<DroppedComment> {
+    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>, moved: &[(ChanKey, ChanKey)], gone: impl Fn(&Comment) -> bool) -> Vec<DroppedComment> {
         let comments = std::mem::take(&mut self.comments);
         let mut dropped = Vec::new();
         for (at, (c, names)) in comments.into_iter().zip(names).enumerate() {
-            match self.rebound_comment(&c, &names, renamed).filter(|_| !gone(&c)) {
+            match self.rebound_comment(&c, &names, moved).filter(|_| !gone(&c)) {
                 Some(kept) => self.comments.push(kept),
                 None => dropped.push(DroppedComment { at, comment: c, names }),
             }
@@ -770,10 +771,10 @@ impl Doc {
         dropped
     }
 
-    /// The comment `c` with its channel key(s) found again by `names` ([`Doc::rebound`]), else through `renamed`;
+    /// The comment `c` with its channel key(s) found again by `names` ([`Doc::rebound`]), or through `moved`;
     /// `None` when a channel is gone.
-    fn rebound_comment(&self, c: &Comment, [a, b]: &[Option<String>; 2], renamed: &[(String, ChanKey)]) -> Option<Comment> {
-        let find = |k: ChanKey, n: &Option<String>| self.rebound_renamed(k, n, renamed);
+    fn rebound_comment(&self, c: &Comment, [a, b]: &[Option<String>; 2], moved: &[(ChanKey, ChanKey)]) -> Option<Comment> {
+        let find = |k: ChanKey, n: &Option<String>| self.rebound_moved(k, n, moved);
         let mut c = c.clone();
         match &mut c.kind {
             CommentKind::Level { chan, .. } => *chan = find(*chan, a)?,
@@ -834,7 +835,15 @@ impl Doc {
             .collect();
         // A horizontal visor follows its channel by name too; one on a channel that went is "never placed".
         let hnames = self.hviz_names();
+        let seqs: Vec<u64> = self.computed.iter().map(|c| c.seq).collect();
         remove(self);
+        // The selection is on the same channels (#669).
+        let to = |k: ChanKey| match k {
+            ChanKey::Computed(j) => self.computed.iter().position(|c| Some(&c.seq) == seqs.get(j)).map(ChanKey::Computed),
+            k => Some(k),
+        };
+        let selected = (self.selection.iter().filter_map(|&k| to(k)).collect(), self.sel_anchor.and_then(to));
+        (self.selection, self.sel_anchor) = selected;
         if !force && (self.computed.len(), self.osc.digital.len()) == before {
             return None;
         }
@@ -1296,7 +1305,6 @@ impl Doc {
         let mut swept = Vec::new();
         if d.computed.iter().any(is_formula) {
             swept = d.removing_channels_inner(|d| d.computed.retain(|c| !is_formula(c)), false).unwrap_or_default();
-            d.selection.retain(|k| !matches!(k, ChanKey::Computed(_)));
             d.channels_changed();
         }
         // The manager's lists are emptied with them: kept rows and their order go too.
@@ -1327,6 +1335,7 @@ impl Doc {
             }
         }
         d.adopt_sections();
+        d.part_shared_sections();
         let comment_recs = d.set.tree.section("Comments").filter(|_| !from_command).map(recset::read_comments);
         // The copies are channels of the record like the others.
         // (These are counted among the elements the first sweep left.)
@@ -1438,7 +1447,8 @@ impl Doc {
             // before it kept as channels and the failing one left in the list (#174 / #247: «good, good,
             // failing» shows both good channels, the box once, and all three rows in the list). A row whose name
             // the record already uses enters the list under the name the batch gives it («<name>_2»).
-            let names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), &calc);
+            let names = d.batch_names(&calc);
+            d.note_names(calc.iter().zip(&names).map(|(c, n)| (c.0.as_str(), n.as_str())));
             for (n, (_, f)) in names.into_iter().zip(&calc) {
                 d.loose_defs.push((n, f.clone()));
             }
@@ -1497,6 +1507,7 @@ impl Doc {
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
         }
         d.settle_formula_limits(&[]);
+        d.deselect_hidden();
         d.set.print = d.settings_print();
         alerts
     }
@@ -1598,18 +1609,20 @@ impl App {
         complex::keep_groups(&mut tree, &d.set.tree);
         let mut before = d.settings_snapshot();
         before.record.own = d.formula_seqs();
-        let names = d.names_without_copies();
+        let (names, on) = (d.names_without_copies(), d.comment_names());
         // The quick analysis's picks that the file does not say itself stay on their channels.
         let mut own = SetTree::default();
         own.load_path(path);
         let picks = d.page_picks(Some(&own));
         d.set.tree = tree;
         before.record.dropped = self.apply_record_settings(di, true);
+        // (Those dropped with the copies were read in the page of the load already.)
+        before.record.dropped.iter_mut().for_each(|c| c.called_as_in(&on));
         // The renames carried as an undo / redo of the load carries them: file channels only, the pairs the file's own.
         let d = &self.docs[di];
         before.record.other = d.formula_seqs();
         let (after, pairs) = (d.names_without_copies(), (d.dif_pairs.clone(), d.rx_pairs.clone()));
-        self.carry_restored_names(di, (names, Vec::new()), (after, Vec::new()));
+        self.carry_restored_names(di, names, after, &[]);
         let d = &mut self.docs[di];
         (d.dif_pairs, d.rx_pairs) = pairs;
         d.follow_page_picks(picks);
@@ -1980,6 +1993,7 @@ impl App {
             self.setfile.sync = None;
             return;
         };
+        self.tell_new_names(ai);
         match self.setfile.sync.clone() {
             Some((di, old)) if di == ai => {
                 if let Some(now) = self.store_view_options(ai, &old) {
@@ -2477,8 +2491,9 @@ impl App {
         let left = App::restore_with(d, s.record, Some(redo), s.lanes);
         let after = d.names_without_copies();
         // What names a file channel on the diagrams follows its name, as after a record step (a formula channel of the
-        // other side is another channel); the pairs are the side's own.
-        self.carry_restored_names(di, (names, Vec::new()), (after, Vec::new()));
+        // other side is another channel), and so does a computed channel that gave way to one (#675); the pairs are the side's own.
+        self.carry_restored_names(di, names, after, &left.moved.gave_way);
+        self.tell_renamed(&left.moved.names());
         let d = &mut self.docs[di];
         d.set.tree = s.tree;
         (d.panel_w, d.y_analog, d.time_unit, d.show_grid, d.xscale) = (s.panel_w, s.y_analog, s.time_unit, s.show_grid, s.xscale);
@@ -2515,6 +2530,13 @@ impl DroppedComment {
         matches!(self.comment.kind, CommentKind::Kept(_)).then_some(self.comment.id)
     }
 
+    /// It has the names it has in `all`, the ones of every element of the list it was in ([`Doc::comment_names`]).
+    fn called_as_in(&mut self, all: &[[Option<String>; 2]]) {
+        if let Some(names) = all.get(self.at) {
+            self.names.clone_from(names);
+        }
+    }
+
     /// Its channels are called as in `renamed` now, by their places when it was dropped.
     pub(crate) fn renamed(&mut self, renamed: &[(ChanKey, String)]) {
         follow_names(&self.comment.kind, &mut self.names, renamed);
@@ -2536,6 +2558,7 @@ pub(crate) fn follow_names(kind: &CommentKind, names: &mut [Option<String>; 2], 
 }
 
 mod archive;
+mod channel_names;
 mod complex;
 mod copies;
 mod delete;
@@ -2547,6 +2570,8 @@ mod save_window;
 mod saving;
 mod view_state;
 
+pub(crate) use channel_names::{refusal, same_name, Given, MSG_NAME_ALIKE, MSG_NAME_IN_FILE};
+pub use channel_names::NameStep;
 pub use complex::ComplexAs;
 pub use save_window::SaveWindow;
 pub use saving::{Control, Saving};
@@ -2607,6 +2632,8 @@ mod save_chain_tests;
 mod same_name_tests;
 #[cfg(test)]
 mod times_1991_tests;
+#[cfg(test)]
+mod undo_names_tests;
 #[cfg(test)]
 mod values_tests;
 #[cfg(test)]

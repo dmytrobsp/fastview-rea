@@ -59,7 +59,7 @@ fn chain(seed: u64) -> [usize; 3] {
     // (At two rates the second part is no wave of the network, and the phasors there are nearly nothing.)
     let even = random(4) > 0;
     let first = source_at(dir.path(), from, from.rev == 2013 && random(3) == 0, utf8, even);
-    if seed % 3 == 0 {
+    if seed.is_multiple_of(3) {
         // The second channel's samples are taken much later than the others, by 22 degrees.
         let bytes = std::fs::read(&first).unwrap();
         let of = b",12.5,-32767";
@@ -115,7 +115,7 @@ fn chain(seed: u64) -> [usize; 3] {
             6 => {
                 let n = NAMES[random(NAMES.len())];
                 let k = if random(4) == 0 { ChanKey::Digital(random(17)) } else { name(random(50)) };
-                if crate::chandlg::rename_noted(&mut app.docs[0], k, n).is_ok() {
+                if app.rename_channel(0, k, n).is_ok() {
                     log.push(format!("{k:?} is {n:?}"));
                 }
             }
