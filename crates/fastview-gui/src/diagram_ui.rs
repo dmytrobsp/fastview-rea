@@ -662,19 +662,23 @@ fn gaps_by_name<'a>(d: &'a Doc, name: &str) -> &'a Gaps {
 
 /// The magnitude from which on the points of an R / X pair stand for no value (#699): in a file without a mark for missing
 /// samples, before the revision 1999, an impedance that has none has both its parts at the limit of the file, and one beyond
-/// that has the limit for its magnitude (docs/comtrade.md). None where no sample is so, or all are.
+/// that has the limit for its magnitude (docs/comtrade.md). None where no sample is so.
 fn pair_limit(d: &Doc, p: &ChanPair) -> Option<f64> {
     /// A file's step is a smaller part of the limit than this.
     const STEP: f64 = 1e-4;
-    let ohms = |name: &str| d.osc.analog.iter().any(|c| c.id == name && dg::is_ohm(c.unit.trim()));
-    if d.osc.rev_year >= 1999 || !ohms(&p.a) || !ohms(&p.b) {
+    if d.osc.rev_year >= 1999 {
         return None;
     }
+    // The factor each is shown with.
+    let ohms = |name: &str| d.osc.analog.iter().position(|c| c.id == name && dg::is_ohm(c.unit.trim())).map(|i| d.shown_k(i));
+    let (ka, kb) = (ohms(&p.a)?, ohms(&p.b)?);
     let ((r, _), (x, _)) = (inst_by_name(d, &p.a)?, inst_by_name(d, &p.b)?);
     let points = || (0..d.osc.sample_count()).map(|k| (r(k), x(k))).filter(|(r, x)| r.is_finite() && x.is_finite());
     let most = points().fold(0.0f64, |m, (r, x)| m.max(r.abs()).max(x.abs()));
     let limit = most * (1.0 - STEP);
-    (most > 0.0 && points().any(|(r, x)| r.min(x) >= limit) && points().any(|(r, x)| r.hypot(x) < limit)).then_some(limit)
+    // (The program gives no file a lower one.)
+    let least = fvb_core::comtrade::OHM_LIMIT_FLOOR * ka.abs().min(kb.abs()) * (1.0 - STEP);
+    (most >= least && points().any(|(r, x)| r.min(x) >= limit)).then_some(limit)
 }
 
 /// The colour of a channel, by name.
@@ -963,6 +967,8 @@ pub(crate) struct CharDraw {
 pub(crate) struct PlaneContent {
     draws: Vec<CharDraw>,
     pub loci: Vec<Locus>,
+    /// Of each locus the magnitude from which on its points stand for no value ([`pair_limit`]), else infinity.
+    limits: Vec<f64>,
     pub ext: PlaneExtents,
     /// The reset characteristics are painted too.
     show_reset: bool,
@@ -973,9 +979,15 @@ pub(crate) struct PlaneContent {
 impl PlaneContent {
     /// Whether there is anything to bring into sight at the scales `ppu`: what [`App::drawn_reach`] finds, told sooner.
     pub fn has_drawn(&self, ppu: [Option<f64>; 2], diff: bool) -> bool {
-        let finite = |v: &[f64; 2]| v[0].is_finite() && v[1].is_finite();
-        let has = |l: &Locus| ppu[usize::from(l.power && !diff)].is_some() && (l.pts.iter().any(finite) || l.markers && (finite(&l.c1) || finite(&l.c2)));
-        ppu[0].is_some() && self.draws.iter().any(|d| !d.op.is_empty() || self.show_reset && !d.rs.is_empty()) || self.loci.iter().any(has)
+        ppu[0].is_some() && self.draws.iter().any(|d| !d.op.is_empty() || self.show_reset && !d.rs.is_empty()) || self.values().any(|(l, _)| ppu[usize::from(l.power && !diff)].is_some())
+    }
+
+    /// The points of the loci that have a value, those of the visors' marks too.
+    fn values(&self) -> impl Iterator<Item = (&Locus, [f64; 2])> {
+        self.loci.iter().zip(&self.limits).flat_map(|(l, limit)| {
+            let marks = [l.c1, l.c2].into_iter().filter(|_| l.markers);
+            l.pts.iter().copied().chain(marks).filter(|v| v[0].is_finite() && v[1].is_finite() && v[0].hypot(v[1]) < *limit).map(move |v| (l, v))
+        })
     }
 }
 
@@ -1898,6 +1910,11 @@ impl App {
         let sh = self.shown(pane);
         let names = names && sh.as_ref().is_some_and(|s| s.placed);
         let loci = sh.map(|sh| plane_loci(sh, diff, between)).unwrap_or_default();
+        let limit = |l: &Locus| {
+            let sh = self.shown(pane).filter(|_| !diff && !l.markers)?;
+            pair_limit(sh.d, sh.rx_pairs().iter().find(|p| p.on && p.menu_label() == l.label)?)
+        };
+        let limits = loci.iter().map(|l| limit(l).unwrap_or(f64::INFINITY)).collect();
         let scales = if diff { [true, false] } else { dg::circle_scales(loci.iter().map(|l| l.power)) };
         let (draws, mut max) = if scales[0] { self.plane_chars(pane) } else { Default::default() };
         let char_max = max[0].max(max[1]);
@@ -1912,7 +1929,7 @@ impl App {
                 *m = l.pts.iter().flatten().filter(|v| v.is_finite()).fold(*m, |m, v| m.max(v.abs()));
             }
         }
-        PlaneContent { draws, loci, ext: PlaneExtents { scales, max, char_max }, show_reset, names }
+        PlaneContent { draws, loci, limits, ext: PlaneExtents { scales, max, char_max }, show_reset, names }
     }
 
     /// Brings all that plane `pane` has drawn into sight (#699): a command of the moment, the view does not follow what
@@ -1941,15 +1958,8 @@ impl App {
                 }
             }
         }
-        let sh = self.shown(pane);
-        let limit = |l: &Locus| sh.as_ref().filter(|_| !diff && !l.markers).and_then(|sh| sh.rx_pairs().iter().find(|p| p.on && p.menu_label() == l.label).and_then(|p| pair_limit(sh.d, p)));
-        for l in &content.loci {
-            let limit = limit(l).unwrap_or(f64::INFINITY);
-            let marks = [l.c1, l.c2];
-            let points = l.pts.iter().chain(marks.iter().filter(|_| l.markers));
-            for v in points.filter(|v| v[0].is_finite() && v[1].is_finite() && v[0].hypot(v[1]) < limit) {
-                add(usize::from(l.power && !diff), [v[0], v[1], v[0], v[1]]);
-            }
+        for (l, [x, y]) in content.values() {
+            add(usize::from(l.power && !diff), [x, y, x, y]);
         }
         of
     }
@@ -2166,12 +2176,15 @@ impl App {
             view.keep_quadrant(rect.width() as i32, rect.height() as i32);
             return view;
         }
-        // A copied picture of a zoomed plane has the window's units per cell and so shows all the window does and more
-        // round it; where its grid is the smaller one, as many more units a cell as that takes.
+        // A copied picture of a zoomed plane, and a print too of a view with a scale of its own, has the window's units per cell
+        // and so shows all the window does and more round it; where its grid is the smaller one, as many more units a cell as
+        // that takes.
         let live = self.insts[pane].geom.and_then(|g| g.map);
-        if let (true, Some(m)) = (print_s().is_none() && (view.z > 1.0 || view.fit.is_some()), live) {
-            let sc = view.scale(rect.width() as i32, rect.height() as i32, max, 1.0);
-            let of = |window: f32, half: i32| f64::from(window / (2.0 * sc.cell_pt)) / f64::from(half.max(1));
+        if let (true, Some(m)) = (view.fit.is_some() || print_s().is_none() && view.z > 1.0, live) {
+            let sc = view.scale(rect.width() as i32, rect.height() as i32, max, print_s().unwrap_or(1.0));
+            // The window's cell on the screen: a print is laid out at another display scale.
+            let cell = (0..2).find_map(|k| Some(m.ppu[k]? * m.upc[k])).unwrap_or(f64::from(sc.cell_pt));
+            let of = |window: f32, half: i32| f64::from(window) / (2.0 * cell) / f64::from(half.max(1));
             return view.at_scale(m.upc, of(m.frame.width(), sc.half_cells.0).max(of(m.frame.height(), sc.half_cells.1)).max(1.0));
         }
         let k = dg::zoom_scale(max);

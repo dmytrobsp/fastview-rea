@@ -125,8 +125,9 @@ rules reach them as well: the names (when on) and the circle's scale by channels
   zoomed, as today. Zone fills at an opacity of 0.10.
 - **«Показати все»** (0.12.0, [#699](https://github.com/dmytrobsp/fastview-rea/issues/699)), the first button of the footer: all
   that is drawn comes into the plane, the loci and the characteristics that show, in the middle, with a margin of 6 %. A cell keeps a
-  round value, so in this view, and in what «−», «+» and the wheel make of it, a cell is up to 1.4 times larger or smaller than
-  the usual one (with ohms and watts together up to twice). A characteristic without an end counts up to its own points. In a
+  round value, so here it is up to 1.4 times larger or smaller than the usual one (with ohms and watts together up to twice).
+  «−», «+» and the wheel go on so; with both scales the ohms' value alone stays round then. A page smaller than the window
+  shows all that the window does, in a larger value for its cell, which need not be round. A characteristic without an end counts up to its own points. In a
   narrow pane the seven buttons give up to a fifth of their width to the value of a cell.
 - **The circle's scale.** A shown channel in ohms, or an R / X pair, asks for ohms; a shown channel in VA for watts and vars.
   Both: ohms below the horizontal and left of the vertical axis, watts above and vars right of it, and both values of a

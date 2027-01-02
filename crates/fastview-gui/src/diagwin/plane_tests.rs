@@ -994,7 +994,7 @@ fn a_chosen_pair_of_visors_has_its_colours_and_its_name() {
 }
 
 /// `FV_PLANE_DUMP=<folder>`: the copied pictures and the printed pages of a zoomed circle and of an untouched differential
-/// diagram whose windows have been seen, beside the window: `copied-…`, `printed-…`.
+/// diagram whose windows have been seen, and of a circle in a large window after «Показати все», beside the window: `copied-…`, `printed-…`.
 #[test]
 fn plane_page_dump() {
     let Ok(dir) = std::env::var("FV_PLANE_DUMP") else { return };
@@ -1002,13 +1002,14 @@ fn plane_page_dump() {
         let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
         std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), crate::util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
     };
-    for (p, name) in [(CIRCLE, "circle-zoomed"), (DIFF, "diff")] {
-        let mut r = docked(p, chans(3, 0, 3), vec2(540.0, 690.0));
+    for (p, name) in [(CIRCLE, "circle-zoomed"), (DIFF, "diff"), (CIRCLE, "circle-large")] {
+        let large = name == "circle-large";
+        let mut r = if large { rig(with_block(plane_app(chans(3, 0, 0)), p), p, vec2(1920.0, 1040.0), true) } else { docked(p, chans(3, 0, 3), vec2(540.0, 690.0)) };
         r.app.diag.chars_shown = true;
         r.app.print.fonts = crate::app_fonts();
         r.idle(2);
-        for _ in 0..if p == CIRCLE { 3 } else { 0 } {
-            r.app.diag_cmd(p, DiagCmd::Zoom(true));
+        for _ in 0..if large { 1 } else if p == CIRCLE { 3 } else { 0 } {
+            r.app.diag_cmd(p, if large { DiagCmd::ShowDrawn } else { DiagCmd::Zoom(true) });
             r.idle(1);
         }
         let fonts = crate::app_fonts();
@@ -1511,8 +1512,7 @@ fn without_anything_drawn_the_button_is_off() {
         assert_eq!(r.view(), before, "{p:?}");
         let off = |r: &Rig| !r.ctx.read_response(egui::Id::new(("fv_plane_foot", r.app.insts[p].uid)).with("dtool-show-drawn")).unwrap().sense.click;
         assert!(off(&r), "{p:?}");
-        // Its tooltip says what it is for. (At the foot of a window it lies over the lower part of the button.)
-        let at = at - vec2(0.0, 11.0);
+        // Its tooltip says what it is for.
         r.frame(vec![Event::PointerMoved(at - vec2(0.0, 200.0))]);
         r.frame(vec![Event::PointerMoved(at)]);
         r.t += 1.0;
@@ -1528,34 +1528,43 @@ fn without_anything_drawn_the_button_is_off() {
     }
 }
 
+/// A record of 400 samples of revision `rev` with an R / X pair on the circle diagram: its parts `at` a sample, none where it is
+/// marked as missing.
+fn pair_app(rev: i32, at: &dyn Fn(usize) -> [Option<f64>; 2]) -> App {
+    let n = 400;
+    let old = rev == 1991;
+    let mut cfg = format!("Synthetic,1{}\r\n2,2A,0D\r\n", if old { String::new() } else { format!(",{rev}") });
+    for (i, name) in ["Z R", "Z X"].into_iter().enumerate() {
+        cfg += &format!("{},{name},,,Ohm,0.1,0,0,-99998,99998{}\r\n", i + 1, if old { "" } else { ",1,1,S" });
+    }
+    cfg += &format!("50\r\n1\r\n1000,{n}\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nASCII\r\n{}", if old { "" } else { "1\r\n" });
+    let mut dat = String::new();
+    for k in 0..n {
+        dat += &format!("{},{}", k + 1, k * 1000);
+        for v in at(k) {
+            dat += &v.map_or(",99999".into(), |v| format!(",{}", (v * 10.0).round()));
+        }
+        dat += "\r\n";
+    }
+    let mut app = App::new();
+    app.add_doc(Doc::new(fvb_core::comtrade::parse(&cfg, dat.as_bytes()).expect("the synthetic record"), "pair".into()));
+    assert_eq!(app.docs[0].osc.rev_year < 1999, old);
+    app.docs[0].rx_pairs.push(ChanPair::new("Z R", "Z X"));
+    app.insts[CIRCLE].opts.circle_between_cursors = false;
+    app
+}
+
 /// A point without a value does not count, and of an R / X pair in a file that cannot mark one neither do those at the limit
 /// that stands for it; in a file that can mark it such a number is a value.
 #[test]
 fn points_without_a_value_do_not_count() {
     let mut reach = Vec::new();
     for (rev, limit) in [(1999, None), (1991, Some(6000.0)), (1999, Some(6000.0))] {
-        let n = 400;
-        let mut cfg = format!("Synthetic,1{}\r\n2,2A,0D\r\n", if rev == 1991 { String::new() } else { format!(",{rev}") });
-        for (i, name) in ["Z R", "Z X"].into_iter().enumerate() {
-            cfg += &format!("{},{name},,,Ohm,0.1,0,0,-99998,99998{}\r\n", i + 1, if rev == 1991 { "" } else { ",1,1,S" });
-        }
-        cfg += &format!("50\r\n1\r\n1000,{n}\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nASCII\r\n{}", if rev == 1991 { "" } else { "1\r\n" });
-        let mut dat = String::new();
-        for k in 0..n {
-            dat += &format!("{},{}", k + 1, k * 1000);
+        let mut app = pair_app(rev, &|k| {
             let (x, turn) = ((k as f64 / 40.0).sin(), (k as f64).to_radians());
-            for (v, part) in [(20.0 + x, turn.cos()), (10.0 + 2.0 * x, turn.sin())] {
-                // No value, a value beyond the limit, a value.
-                let v = if k % 7 == 0 { limit } else { limit.filter(|_| k % 11 == 0).map(|l| l * part).or(Some(v)) };
-                dat += &v.map_or(",99999".into(), |v| format!(",{}", (v * 10.0f64).round()));
-            }
-            dat += "\r\n";
-        }
-        let mut app = App::new();
-        app.add_doc(Doc::new(fvb_core::comtrade::parse(&cfg, dat.as_bytes()).expect("the synthetic record"), "pair".into()));
-        assert_eq!(app.docs[0].osc.rev_year < 1999, rev == 1991);
-        app.docs[0].rx_pairs.push(ChanPair::new("Z R", "Z X"));
-        app.insts[CIRCLE].opts.circle_between_cursors = false;
+            // No value, a value beyond the limit, a value.
+            [(20.0 + x, turn.cos()), (10.0 + 2.0 * x, turn.sin())].map(|(v, part)| if k % 7 == 0 { limit } else { limit.filter(|_| k % 11 == 0).map(|l: f64| l * part).or(Some(v)) })
+        });
         let content = app.plane_reading(CIRCLE);
         reach.push(app.drawn_reach(CIRCLE, &content)[0].expect("the pair"));
     }
@@ -1564,6 +1573,24 @@ fn points_without_a_value_do_not_count() {
         assert!(b.iter().zip([0.0, 0.0, 21.0, 12.0]).all(|(b, w)| (b - w).abs() < 0.01), "{reach:?}");
     }
     assert!(reach[2][2] >= 6000.0, "{reach:?}");
+}
+
+/// A pair whose every point shown is at the limit of its file, over a dead line, has nothing to bring into sight: without the
+/// characteristics the button is off, whether the rest of the record has values or not.
+#[test]
+fn points_at_the_limit_alone_leave_the_button_off() {
+    for (rev, dead_from, on) in [(1991, 0, false), (1991, 200, false), (1999, 0, true)] {
+        let app = pair_app(rev, &|k| if k >= dead_from { [Some(6000.0); 2] } else { [Some(20.0), Some(10.0)] });
+        let mut r = rig(app, CIRCLE, OWN, true);
+        r.app.insts[CIRCLE].opts.circle_between_cursors = true;
+        (r.app.docs[0].main_cursor, r.app.docs[0].aux_cursor) = (350, 250);
+        r.idle(2);
+        let (at, before) = (show_all_at(&mut r), r.view());
+        r.click(at);
+        assert_eq!(r.view() != before, on, "{rev}, dead from {dead_from}");
+        let sense = r.ctx.read_response(egui::Id::new(("fv_plane_foot", r.app.insts[CIRCLE].uid)).with("dtool-show-drawn")).unwrap().sense;
+        assert_eq!(sense.click, on, "{rev}, dead from {dead_from}");
+    }
 }
 
 /// Zoomed on from «Показати все» the view can still be moved as far as the whole plane could be, and no more than two
@@ -1601,6 +1628,76 @@ fn from_there_the_moves_reach_the_whole_plane() {
             r.idle(1);
         }
     }
+}
+
+/// Rested on, each button of the foot has its tooltip for as long as the pointer is there, in its middle and at its lower edge,
+/// though there is no room for it under the button: it does not lie over it.
+#[test]
+fn the_tooltips_of_the_foot_do_not_blink() {
+    let _g = crate::i18n::isolate();
+    let names = ["Показати все", "Зменшити масштаб", "Збільшити масштаб", "Зсув ліворуч", "Зсув праворуч", "Зсув угору", "Зсув униз"];
+    for dpi in [96u32, 158] {
+        crate::dpi::set(dpi);
+        for own in [true, false] {
+            let mut r = if own { window(CIRCLE, chans(3, 0, 0)) } else { without_values(docked(CIRCLE, chans(3, 0, 0), PANE), true) };
+            r.size *= crate::dpi::k();
+            r.idle(2);
+            let first = show_all_at(&mut r);
+            for (k, name) in names.into_iter().enumerate() {
+                let x = first.x + s(32.0) * k as f32 + if k > 2 { s(10.0) } else { 0.0 };
+                for y in [first.y, first.y + s(14.0) - 1.0] {
+                    r.frame(vec![Event::PointerMoved(first - vec2(0.0, 200.0))]);
+                    r.frame(vec![Event::PointerMoved(pos2(x, y))]);
+                    r.t += 1.0;
+                    r.idle(2);
+                    let seen: Vec<bool> = (0..6).map(|_| r.has(name)).collect();
+                    assert!(seen.iter().all(|s| *s), "{dpi}, own {own}, {name} at {y}: {seen:?}");
+                }
+            }
+        }
+    }
+    crate::dpi::set(96);
+}
+
+/// A page shows all that the window shows, about the same middle, though the window is larger than the paper: after «Показати
+/// все» and after a zoom rectangle, on both orientations, whatever the scale of the screen.
+#[test]
+fn a_page_smaller_than_the_window_shows_it_all() {
+    let _g = crate::i18n::isolate();
+    for dpi in [96u32, 144] {
+        for (p, n) in [(CIRCLE, chans(3, 0, 0)), (CIRCLE, chans(1, 2, 0)), (DIFF, chans(0, 0, 3))] {
+            for size in [vec2(1920.0, 1040.0), vec2(700.0, 1300.0), OWN] {
+                for by_rectangle in [false, true] {
+                    crate::dpi::set(dpi);
+                    let mut r = rig(with_block(plane_app(n), p), p, size * crate::dpi::k(), true);
+                    let at = show_all_at(&mut r);
+                    r.click(at);
+                    if by_rectangle {
+                        let c = r.app.insts[p].geom.and_then(|g| g.map).unwrap().frame.center();
+                        r.frame(vec![Event::PointerMoved(c)]);
+                        r.frame(vec![event::button(c, PointerButton::Secondary, true)]);
+                        r.frame(vec![Event::PointerMoved(c + vec2(160.0, 90.0))]);
+                        r.frame(vec![event::button(c + vec2(160.0, 90.0), PointerButton::Secondary, false)]);
+                        r.idle(1);
+                    }
+                    let (v, w) = (r.view(), seen(&r.app, p));
+                    assert!(v.fit.is_some() && v.cell.is_none() == by_rectangle);
+                    for paper in [vec2(1040.0, 640.0), vec2(680.0, 960.0)] {
+                        for scale in [1.0, 3.0, 6.0] {
+                            let (c, _) = crate::dpi::with_dpi_zoom(96, 1.0, || crate::diagram_ui::with_print_scale(Some(scale), None, || page(&mut r.app, p, paper)));
+                            let what = format!("{dpi} {p:?} {size:?}, rectangle {by_rectangle}, paper {paper:?} at {scale}: {c:?} of {w:?}");
+                            // The page's edges are written to three digits of a cell.
+                            let slack = 0.002 * (c[2] - c[0]).max(c[3] - c[1]);
+                            assert!((0..2).all(|k| c[k] <= w[k] + slack && c[k + 2] >= w[k + 2] - slack), "{what}");
+                            assert!((0..2).all(|k| ((c[k] + c[k + 2]) - (w[k] + w[k + 2])).abs() <= 2.0 * slack), "{what}: the middle");
+                            assert_eq!(r.view(), v, "{what}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    crate::dpi::set(96);
 }
 
 /// The copied picture shows all that the window shows, about the same middle, and leaves the window as it is; also where the

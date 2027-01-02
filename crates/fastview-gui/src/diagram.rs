@@ -137,7 +137,8 @@ pub struct PlaneView {
     /// `z` gives.
     pub fit: Option<Fit>,
     /// The size of its cells, of the usual one, in a view of «Показати все» and in what the zoom makes of it (#699): a scale
-    /// of its own ([`PlaneView::fit`]) with round values for its cells. None: the usual size.
+    /// of its own ([`PlaneView::fit`]) with round values for its cells (after a step of the zoom for the first scale shown alone).
+    /// None: the usual size.
     pub cell: Option<f64>,
 }
 

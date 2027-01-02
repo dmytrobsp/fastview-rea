@@ -26,7 +26,7 @@ pub use clock::{leap_second_text, time_quality_text};
 pub use convert::{is_single, FileType, OldHeader};
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
 pub use made::{field, made_channel};
-pub use ohms::{ohm_curve, ohm_limit, ohm_parts, too_coarse, OhmLimit};
+pub use ohms::{ohm_curve, ohm_limit, ohm_parts, too_coarse, OhmLimit, FLOOR as OHM_LIMIT_FLOOR};
 pub use size::{cff_record_size, large_record, record_size, ReadAt, RecordSize, LARGE_RECORD_ANALOG_VALUES};
 pub use write::{as_written, fmt_exact, write};
 use cfg::{parse_cfg, trim_names, RateSection};

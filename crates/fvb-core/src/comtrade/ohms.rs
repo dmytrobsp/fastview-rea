@@ -26,7 +26,7 @@ const LEAST: f64 = 1.2;
 /// ohms, keeps a load beside a level of nearly nothing.)
 const COARSE: (f64, f64) = (0.1, 0.05);
 /// No limit is lower, whatever the levels are: a fault of nearly nothing gives up no load and no other fault.
-const FLOOR: f64 = 100.0;
+pub const FLOOR: f64 = 100.0;
 /// A step under this part of the smallest level is no reason to give anything up.
 const EXACT: f64 = 0.01;
 
