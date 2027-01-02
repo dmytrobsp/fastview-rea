@@ -466,6 +466,38 @@ fn a_big_load_in_flight_blocks_the_frames_input() {
     assert_eq!(w.view_state(), at, "the view takes no key while the load runs");
 }
 
+/// So is the save of a long record (#596): the window goes on painting, the bar and «Скасувати» are there, nothing else is taken.
+/// Esc, and a click on the button, end it.
+#[test]
+fn a_save_in_flight_blocks_the_frames_input() {
+    for by_click in [false, true] {
+        let mut w = Win::new();
+        w.idle(3);
+        let (held, over) = w.app.test_hold_saving();
+        w.idle(3);
+        assert!(w.app.slots.modal_up, "the frame is modal");
+        let (at, n) = (w.view_state(), w.app.docs.len());
+        w.key(egui::Key::ArrowRight);
+        w.key(egui::Key::Delete);
+        assert_eq!((w.view_state(), w.app.docs.len(), w.app.docs[0].undo.len()), (at, n, 0), "no key");
+        let cancel = i18n::tr("btn-cancel");
+        let text = |s: &egui::epaint::ClippedShape| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_string(), t.visual_bounding_rect())) } else { None };
+        let shapes = w.shapes();
+        let texts: Vec<_> = shapes.iter().filter_map(text).collect();
+        assert!(texts.iter().any(|t| t.0 == i18n::tr("saving-title")));
+        let button = texts.iter().find(|t| t.0 == cancel).expect("«Скасувати»").1.center();
+        if by_click {
+            w.press(egui::PointerButton::Primary, button, button);
+        } else {
+            w.key(egui::Key::Escape);
+        }
+        w.idle(2);
+        assert_eq!(over.get(), Some(false), "by a click {by_click}");
+        assert!(w.app.setfile.saving.is_none() && !w.app.slots.modal_up && w.app.dlg.alerts.is_empty());
+        drop(held);
+    }
+}
+
 /// The language-template command in a test, as a test once ran it: the template lands in the test process's own
 /// settings folder (never the user's), and the folder is only recorded as opened (no file manager on the screen).
 /// The same for an address egui itself was asked to open in a frame.

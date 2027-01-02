@@ -22,11 +22,14 @@ pub(super) fn record(dir: &Path, stem: &str, rate: u32, n: u32, tag: &str) -> Pa
 pub(super) fn open(app: &mut App, path: &Path) {
     let n = app.docs.len() + 1;
     app.load_comtrade_path(path);
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_loading();
         if app.docs.len() == n {
             app.track_settings();
             return;
+        }
+        if app.loading.is_empty() {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -147,7 +150,7 @@ fn the_box_offers_three_ways() {
         frame(&mut app, Some(egui::Key::Enter));
         assert!(app.setfile.window.is_none() && app.sysdlg_busy(), "Enter again: the file dialog");
         answer.send(None).unwrap();
-        for _ in 0..2000 {
+        for _ in crate::testkit::patience() {
             app.poll_sysdlg(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(1));
             if !app.sysdlg_busy() {
@@ -311,7 +314,7 @@ fn half_a_record_is_not_written_over() {
         app.pass_save_window(None);
         assert!(app.sysdlg_busy(), "{gone}");
         answer.send(None).unwrap();
-        for _ in 0..2000 {
+        for _ in crate::testkit::patience() {
             app.poll_sysdlg(&egui::Context::default());
             if !app.sysdlg_busy() {
                 break;

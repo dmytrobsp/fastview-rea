@@ -1,7 +1,7 @@
 //! The window of every Save As, before the system's file dialog (#624): the standard's revision, the data-file type, the kind of
 //! file, what becomes of the vector channels, and what the present choice cannot keep.
 
-use super::complex::of_kind;
+use super::complex;
 use super::new_record::is_ohm;
 use super::{ComplexAs, SaveHow, Then};
 use crate::app::{App, Doc};
@@ -16,25 +16,13 @@ pub struct SaveWindow {
     pub how: SaveHow,
     /// One `.cff` file, not `.cfg` + `.dat`.
     pub cff: bool,
-    /// The record's own type and kind of file.
-    own: (FileType, bool),
+    /// The record's own kind of file, as `cff`.
+    own_cff: bool,
     /// The file types a file of can say the record's times.
     timed: Vec<FileType>,
-    /// The vector channels: which they are among the computed ones, their names, and of those without a formula.
-    complex: Vec<usize>,
-    /// The waves that have a formula for their angle, as their channels have several skews.
-    mixed: Vec<usize>,
-    names: [String; 2],
     /// FLOAT32 is chosen beforehand, for impedances do not fit into the record's own type.
     beforehand: bool,
-    /// The notes for each choice there has been, and whether they are all there are ([`SaveWindow::look`]).
-    notes: Vec<(SaveHow, Vec<String>, bool)>,
-    /// What they are made of, once for the types that do the same to the channels.
-    found: Vec<(Kind, Found)>,
-    /// A record of so many values that nothing long is worked out before «Далі…».
-    long: bool,
-    /// The document with its pasted channels put into the record, when it has some; of a long one from «Далі…» on.
-    merged: Copied,
+    pub(super) told: Told,
     /// The standard has not taken the focus yet.
     fresh: bool,
     /// «Далі…» has found something more to say, and stays to say it.
@@ -42,8 +30,30 @@ pub struct SaveWindow {
     pub then: Then,
 }
 
+/// What is known of the choices: of a long record the rest is found out on a thread ([`App::start_telling`]).
+#[derive(Debug, Clone)]
+pub struct Told {
+    /// The record's own type.
+    own: FileType,
+    /// The vector channels: which they are among the computed ones, the names of those asked about ([`Doc::angle_used`]), and of
+    /// those without a formula.
+    complex: Vec<usize>,
+    asked: Vec<usize>,
+    /// The waves that have a formula for their angle, as their channels have several skews.
+    mixed: Vec<usize>,
+    names: [String; 2],
+    /// The notes for each choice there has been, and whether they are all there are ([`Told::look`]).
+    notes: Vec<(SaveHow, Vec<String>, bool)>,
+    /// What they are made of, once for the types that do the same to the channels.
+    found: Vec<(Kind, Found)>,
+    /// A record of so many values that nothing long is worked out before «Далі…».
+    long: bool,
+    /// The document with its pasted channels put into the record, when it has some; of a long one from «Далі…» on.
+    merged: Copied,
+}
+
 /// A copy of a document, or none.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Copied(Option<Box<Doc>>);
 
 impl std::fmt::Debug for Copied {
@@ -87,7 +97,7 @@ struct Kind {
     complex: ComplexAs,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Found {
     /// The impedances with a limit ([`Doc::ohm_limits`]).
     limits: Vec<(String, OhmLimit)>,
@@ -97,7 +107,7 @@ struct Found {
     lost: Option<String>,
 }
 
-/// A record with more analog values than this is a long one.
+/// A record with more values than this, of all its channels, is a long one.
 const LONG: usize = 1_000_000;
 
 #[cfg(test)]
@@ -120,23 +130,25 @@ impl SaveWindow {
     pub fn of(d: &mut Doc, page: Encoding, then: Then) -> SaveWindow {
         let own = d.osc.file_type();
         let cff = d.path.as_ref().and_then(|p| super::save_kind(p)) == Some(".cff");
-        let long = d.osc.time.len().saturating_mul(d.osc.analog.len() + d.computed.len()) > long_one();
+        let long = d.is_long();
         let waits = !d.pending.is_empty();
         let mut merged = if waits && !long { d.merged() } else { None };
         // The times are those after the merge.
         let mut light = if waits && long { d.merged_header() } else { None };
         let timed = types_kept(light.as_mut().unwrap_or(&mut merged.as_deref_mut().unwrap_or(d).osc));
-        let kinds = merged.as_deref().unwrap_or(d).kinds();
-        let (complex, mixed) = (of_kind(&kinds, super::complex::Kind::Complex), of_kind(&kinds, super::complex::Kind::Mixed));
-        let names = merged.as_deref().unwrap_or(d).complex_names(&complex);
+        let mut told = Told { own, complex: Vec::new(), asked: Vec::new(), mixed: Vec::new(), names: Default::default(), notes: Vec::new(), found: Vec::new(), long, merged: Copied(None) };
+        told.take_vectors(merged.as_deref().unwrap_or(d));
         let how = SaveHow { file: own, complex: ComplexAs::One };
         let cff = cff && own.rev >= LAST;
-        let mut w = SaveWindow { how, cff, own: (own, cff), timed, complex, mixed, names, beforehand: false, notes: Vec::new(), found: Vec::new(), long, merged: Copied(merged), fresh: true, news: None, then };
-        w.look(d, page, false);
+        told.merged = Copied(merged);
+        let mut w = SaveWindow { how, cff, own_cff: cff, timed, beforehand: false, told, fresh: true, news: None, then };
+        w.look(d, page);
         let whole = FileType { rev: LAST, data: DataFormat::Float32 };
-        if own != whole && w.offers(whole) && w.found.iter().any(|(_, f)| f.limits.iter().any(|(_, l)| l.cut)) {
+        // (A paste into a long record is not merged yet: it is judged as it came.)
+        let waiting = w.told.merged.0.is_none() && d.pending.iter().filter_map(|p| p.pasted.channel.as_ref().ok()).any(|c| d.gives_up(c));
+        if own != whole && w.offers(whole) && (waiting || w.told.found.iter().any(|(_, f)| f.limits.iter().any(|(_, l)| l.cut))) {
             (w.how.file, w.beforehand) = (whole, true);
-            w.look(d, page, false);
+            w.look(d, page);
         }
         w
     }
@@ -159,43 +171,86 @@ impl SaveWindow {
         }
     }
 
-    pub fn has_vectors(&self) -> bool {
-        !self.names[0].is_empty()
+    /// The names of the channels that the choice between one channel and two is about.
+    #[cfg(test)]
+    pub fn asked(&self) -> &str {
+        &self.told.names[0]
     }
 
-    /// The notes of the present choice, found when it is made first. Without `all` what takes long on a long record is left out:
-    /// the merge of a paste that waits, and a save tried to know which angles are lost.
-    fn look(&mut self, d: &mut Doc, page: Encoding, all: bool) {
-        if self.notes.iter().any(|n| n.0 == self.how && (n.2 || !all)) {
-            return;
-        }
-        if all && self.merged.0.is_none() && !d.pending.is_empty() {
-            self.merged = Copied(d.merged());
-            if let Some(m) = &self.merged.0 {
-                let kinds = m.kinds();
-                (self.complex, self.mixed, self.found) = (of_kind(&kinds, super::complex::Kind::Complex), of_kind(&kinds, super::complex::Kind::Mixed), Vec::new());
-            }
-        }
-        // (In the record's own type a paste says something only when it is an impedance.)
-        let ohms = d.pending.iter().any(|p| p.pasted.channel.as_ref().is_ok_and(|c| is_ohm(c.file_unit())));
-        let waits = self.merged.0.is_none() && !d.pending.is_empty() && (ohms || self.how.file != self.own.0);
-        let mut merged = self.merged.0.take();
-        let (lines, known) = self.losses(merged.as_deref_mut().unwrap_or(d), page, all || !self.long);
-        self.merged = Copied(merged);
-        self.notes.retain(|n| n.0 != self.how);
-        // (A merge that is refused is refused at the save as well.)
-        self.notes.push((self.how, lines, known && (all || !waits)));
+    pub fn has_vectors(&self) -> bool {
+        !self.told.names[0].is_empty()
+    }
+
+    /// The notes of the present choice, as far as they come at once.
+    pub(super) fn look(&mut self, d: &mut Doc, page: Encoding) {
+        self.told.look(self.how, d, page, false);
     }
 
     /// Whether all there is to say of the present choice is known.
     fn is_known(&self) -> bool {
-        self.notes.iter().any(|n| n.0 == self.how && n.2)
+        self.told.notes.iter().any(|n| n.0 == self.how && n.2)
     }
 
-    /// What a file of the present choice does not keep of `d`, a line each, and whether that is all; `tried`: it may take as
+    /// There is something new to read: an answer counts after a while only.
+    pub(super) fn say_news(&mut self) {
+        self.news = Some(News::default());
+    }
+
+    /// What is said of the present choice.
+    pub fn notes(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let newer = self.how.file.rev >= LAST && (self.cff || matches!(self.how.file.data, DataFormat::Int32 | DataFormat::Float32));
+        if self.beforehand && self.how.file.data == DataFormat::Float32 {
+            out.push(tr_args("save-note-beforehand", &[("format", self.told.own.data.name().into())]));
+        }
+        out.extend(self.told.notes.iter().filter(|n| n.0 == self.how).flat_map(|n| n.1.clone()));
+        if newer && (self.how.file, self.cff) != (self.told.own, self.own_cff) {
+            out.push(tr("save-note-newer"));
+        }
+        if self.how.complex == ComplexAs::One && !self.told.names[1].is_empty() {
+            out.push(tr_args("save-note-lost", &[("names", self.told.names[1].as_str().into())]));
+        }
+        out
+    }
+}
+
+impl Told {
+    /// The vector channels are those of `d`.
+    fn take_vectors(&mut self, d: &Doc) {
+        let kinds = d.kinds();
+        (self.complex, self.mixed) = (complex::of_kind(&kinds, complex::Kind::Complex), complex::of_kind(&kinds, complex::Kind::Mixed));
+        self.asked = d.angle_used(&self.complex);
+        self.names = d.complex_names(&self.asked, &self.complex);
+    }
+
+    /// The notes of the choice `how`, found when it is made first. Without `all` what takes long on a long record is left out:
+    /// the merge of a paste that waits, and a save tried to know which angles are lost.
+    pub(super) fn look(&mut self, how: SaveHow, d: &mut Doc, page: Encoding, all: bool) {
+        if self.notes.iter().any(|n| n.0 == how && (n.2 || !all)) {
+            return;
+        }
+        if all && self.merged.0.is_none() && !d.pending.is_empty() {
+            let merged = d.merged();
+            if let Some(m) = &merged {
+                self.take_vectors(m);
+                self.found = Vec::new();
+            }
+            self.merged = Copied(merged);
+        }
+        // (In the record's own type a paste says something only when it is an impedance.)
+        let ohms = d.pending.iter().any(|p| p.pasted.channel.as_ref().is_ok_and(|c| is_ohm(c.file_unit())));
+        let waits = self.merged.0.is_none() && !d.pending.is_empty() && (ohms || how.file != self.own);
+        let mut merged = self.merged.0.take();
+        let (lines, known) = self.losses(how, merged.as_deref_mut().unwrap_or(d), page, all || !self.long);
+        self.merged = Copied(merged);
+        self.notes.retain(|n| n.0 != how);
+        // (A merge that is refused is refused at the save as well.)
+        self.notes.push((how, lines, known && (all || !waits)));
+    }
+
+    /// What a file of the choice `how` does not keep of `d`, a line each, and whether that is all; `tried`: it may take as
     /// long as a save.
-    fn losses(&mut self, d: &mut Doc, page: Encoding, tried: bool) -> (Vec<String>, bool) {
-        let how = self.how;
+    fn losses(&mut self, how: SaveHow, d: &mut Doc, page: Encoding, tried: bool) -> (Vec<String>, bool) {
         let mut out = Vec::new();
         let zoned = [&d.osc.stamps.time_code, &d.osc.stamps.local_code].into_iter().any(|c| comtrade::zone_offset(c).is_some());
         let old = d.set_file_type(how.file, page);
@@ -212,7 +267,22 @@ impl SaveWindow {
         if !apart.is_empty() {
             out.push(tr_args("save-note-alike", &[("names", super::complex::some_of(apart.into_iter().map(|(shown, name)| format!("{shown} → {name}"))).into())]));
         }
-        let (Some(old), Some(from)) = (old, from) else { return (out, true) };
+        // After a merge a curve may be another one than its formula gives, in any type.
+        let merged = d.rec_diff.any();
+        // The channels that go as one and get their angle by a formula.
+        let one: Vec<usize> = self.complex.iter().copied().filter(|j| how.complex == ComplexAs::One || !self.asked.contains(j)).chain(self.mixed.iter().copied()).collect();
+        let (Some(old), Some(from)) = (old, from) else {
+            if found.lost.is_none() && (!merged || one.is_empty() && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
+                found.lost = Some(String::new());
+            }
+            if found.lost.is_none() && tried {
+                found.lost = Some(d.angles_lost(how.complex, None));
+            }
+            if let Some(lost) = found.lost.as_ref().filter(|l| !l.is_empty()) {
+                out.push(tr_args("save-note-angle-merged", &[("names", lost.as_str().into())]));
+            }
+            return (out, found.lost.is_some());
+        };
         if !found.rounded.is_empty() {
             let part = format!("{:.0e}", d.osc.rounding() * 100.0).parse::<f64>().unwrap_or_default().to_string();
             out.push(tr_args(if single { "save-note-digits" } else { "save-note-rounded" }, &[("count", found.rounded.len().into()), ("part", part.into())]));
@@ -222,18 +292,19 @@ impl SaveWindow {
         if !counts.is_empty() {
             out.push(tr_args("save-note-counts", &[("names", counts.into())]));
         }
-        // An angle is lost only where what it is worked out from gets another scale; the whole save is tried for that. (What
-        // FLOAT32 rounds is far under what an angle bears.)
-        let one = how.complex == ComplexAs::One;
+        // An angle is lost only where what it is worked out from gets another scale, or is rounded; the whole save is tried for
+        // that. (What FLOAT32 rounds is little, but not beside the noise that a steady channel's phasor is.)
         let anew = |i: usize| found.rounded.contains(&i) || found.limits.iter().any(|l| l.0 == d.osc.analog[i].id);
-        if found.lost.is_none() && (single || !d.angles_are_over(&[if one { &self.complex[..] } else { &[] }, &self.mixed].concat(), &anew)) {
+        // (A curve that lacks samples has the value before them where a file cannot mark them, and its formula gives another.)
+        let gaps = how.file.rev < 1999 && d.osc.analog.iter().any(|c| c.missing.contains(&true));
+        if found.lost.is_none() && (!merged && !gaps && d.groups_are_exact() && !d.angles_are_over(&one, &anew) || one.is_empty() && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
             found.lost = Some(String::new());
         }
         if found.lost.is_none() && tried {
-            found.lost = Some(d.angles_lost(how.complex, from));
+            found.lost = Some(d.angles_lost(how.complex, Some(from)));
         }
         if let Some(lost) = found.lost.as_ref().filter(|l| !l.is_empty()) {
-            out.push(tr_args("save-note-no-angle", &[("names", lost.as_str().into())]));
+            out.push(tr_args(if merged { "save-note-angle-merged" } else { "save-note-no-angle" }, &[("names", lost.as_str().into())]));
         }
         if how.file.rev < 1999 {
             if d.osc.analog.iter().any(|c| c.missing.contains(&true) && !is_ohm(c.file_unit())) {
@@ -249,23 +320,6 @@ impl SaveWindow {
         let known = found.lost.is_some();
         d.put_file_type(old);
         (out, known)
-    }
-
-    /// What is said of the present choice.
-    pub fn notes(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        let newer = self.how.file.rev >= LAST && (self.cff || matches!(self.how.file.data, DataFormat::Int32 | DataFormat::Float32));
-        if self.beforehand && self.how.file.data == DataFormat::Float32 {
-            out.push(tr_args("save-note-beforehand", &[("format", self.own.0.data.name().into())]));
-        }
-        out.extend(self.notes.iter().filter(|n| n.0 == self.how).flat_map(|n| n.1.clone()));
-        if newer && (self.how.file, self.cff) != self.own {
-            out.push(tr("save-note-newer"));
-        }
-        if self.how.complex == ComplexAs::One && !self.names[1].is_empty() {
-            out.push(tr_args("save-note-lost", &[("names", self.names[1].as_str().into())]));
-        }
-        out
     }
 }
 
@@ -288,14 +342,14 @@ fn types_kept(osc: &mut Oscillogram) -> Vec<FileType> {
 impl Doc {
     /// A copy of the document as a Save As has it, its pasted channels put into the record; `None` when that is refused.
     fn merged(&self) -> Option<Box<Doc>> {
-        let mut d = Box::new(Doc::shell(self.osc.header(), self.name.clone()));
-        App::snapshot_of_doc(self).put(&mut d);
-        d.set = self.set.clone();
-        (d.path, d.merge_offset) = (self.path.clone(), self.merge_offset);
-        (d.codepage, d.read_enc, d.cp_raw) = (self.codepage, self.read_enc, self.cp_raw);
-        (d.rx_pairs, d.dif_pairs) = (self.rx_pairs.clone(), self.dif_pairs.clone());
+        let mut d = self.copy_for_save(&self.saving.clone().unwrap_or_default());
         d.merge_pending().ok()?;
         Some(d)
+    }
+
+    /// A record of so many values that a save of it takes long.
+    pub(super) fn is_long(&self) -> bool {
+        self.osc.time.len().saturating_mul(self.osc.analog.len() + self.computed.len() + self.osc.digital.len()) > long_one()
     }
 
     /// The header and the times of the record with the pasted channels put into it, without the samples of its own.
@@ -310,7 +364,11 @@ impl Doc {
     fn rounded(&mut self, from: FileType) -> Vec<usize> {
         let decimals: Vec<bool> = self.osc.analog.iter().map(|c| c.decimals).collect();
         let single = self.osc.file_type().data == DataFormat::Float32;
-        let rounded = (0..self.osc.analog.len()).filter(|&i| if single { !comtrade::is_single(&self.osc.analog[i]) } else { !self.osc.keeps_numbers(i, from.data) }).collect();
+        // (An impedance gets a scale that has room for what stands for its missing samples, [`Doc::put_into_type`].)
+        let marks = self.osc.file_type().rev >= 1999;
+        let gone = |d: &Doc, i: usize| d.osc.analog[i].missing.contains(&true);
+        let stands = |d: &Doc, i: usize| !marks && is_ohm(d.osc.analog[i].file_unit()) && (gone(d, i) || d.other_part(i).is_some_and(|(j, _)| gone(d, j)));
+        let rounded = (0..self.osc.analog.len()).filter(|&i| stands(self, i) || if single { !comtrade::is_single(&self.osc.analog[i]) } else { !self.osc.keeps_numbers(i, from.data) }).collect();
         self.osc.analog.iter_mut().zip(decimals).for_each(|(c, d)| c.decimals = d);
         rounded
     }
@@ -326,24 +384,35 @@ impl App {
     /// Opens the window for document `ai`; `then` gets whether it was saved.
     pub(super) fn open_save_window(&mut self, ai: usize, then: Then) {
         let page = self.encoding;
+        self.note_vectors(ai);
         self.setfile.window = Some(SaveWindow::of(&mut self.docs[ai], page, then));
         self.setfile.prompt = Some(super::SavePrompt { doc: ai, exit: false, about: super::About::File });
     }
 
-    /// The window's answer: the file dialog, or no save. What was left to be found out on a long record is found out now, and
-    /// when there is something more to say the window stays to say it.
+    /// The window's answer: the file dialog, or no save. What was left to be found out on a long record is found out now, on
+    /// a thread, and when there is something more to say the window stays to say it ([`App::poll_saving`]).
     pub fn answer_save_window(&mut self, ctx: &egui::Context, go_on: bool) {
-        let page = self.encoding;
-        if let (Some(p), Some(w)) = (self.setfile.prompt, self.setfile.window.as_mut().filter(|w| go_on && !w.is_known())) {
-            let said = w.notes();
-            if let Some(d) = self.docs.get_mut(p.doc) {
-                w.look(d, page, true);
+        if let (Some(p), Some(_)) = (self.setfile.prompt, self.setfile.window.as_ref().filter(|w| go_on && !w.is_known())) {
+            if p.doc < self.docs.len() && self.docs[p.doc].is_long() {
+                return self.start_telling(p.doc);
             }
-            if w.notes() != said {
-                w.news = Some(News::default());
-                return;
+            if let (Some(w), Some(d)) = (&mut self.setfile.window, self.docs.get_mut(p.doc)) {
+                let said = w.notes();
+                w.told.look(w.how, d, self.encoding, true);
+                if w.stays_to_tell(said) {
+                    return;
+                }
             }
         }
+        self.leave_save_window(ctx, go_on);
+    }
+
+    /// The window is passed: the file dialog.
+    pub(super) fn pass_window(&mut self, ctx: &egui::Context) {
+        self.leave_save_window(ctx, true);
+    }
+
+    fn leave_save_window(&mut self, ctx: &egui::Context, go_on: bool) {
         let (Some(p), Some(w)) = (self.setfile.prompt.take(), self.setfile.window.take()) else { return };
         let Some(then) = w.then.0 else { return };
         if go_on && p.doc < self.docs.len() {
@@ -369,7 +438,7 @@ impl App {
         let page = self.encoding;
         if let (Some(p), Some(w)) = (self.setfile.prompt, &mut self.setfile.window) {
             if let Some(d) = self.docs.get_mut(p.doc) {
-                w.look(d, page, false);
+                w.look(d, page);
             }
         }
     }
@@ -406,7 +475,7 @@ fn window_body(ui: &mut egui::Ui, w: &mut SaveWindow) -> Option<bool> {
     let wrap = |ui: &egui::Ui, text: String, ink: egui::Color32| ui.fonts(|f| f.layout(text, font.clone(), ink, crate::dpi::dlg_x(WIDTH - 2.0 * LEFT)));
     let vector = w.has_vectors().then(|| {
         let key = if w.how.complex == ComplexAs::One { "save-one-channel-is" } else { "save-two-channels-are" };
-        wrap(ui, tr_args(key, &[("names", w.names[0].as_str().into())]), crate::theme::TEXT)
+        wrap(ui, tr_args(key, &[("names", w.told.names[0].as_str().into())]), crate::theme::TEXT)
     });
     let notes: Vec<_> = w.notes().into_iter().map(|n| wrap(ui, n, crate::theme::TEXT)).collect();
     // The heights, in points.

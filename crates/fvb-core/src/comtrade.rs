@@ -5,6 +5,7 @@
 //! case, plus the single-file `.cff` container of revision 2013. Which of the standard's reading rules a revision
 //! follows is [`Rules`]: one switch per rule.
 
+use crate::series::Series;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -20,7 +21,7 @@ mod size;
 mod startback;
 mod write;
 
-pub use cff::{cff_with_comment, parse_cff, parse_cff_progress, write_cff, CffRevisionError, CffSections};
+pub use cff::{cff_with_comment, parse_cff, parse_cff_progress, write_cff, write_cff_to, CffRevisionError, CffSections};
 pub use cfg::{read_int, DataFormat};
 pub use clock::{leap_second_text, time_quality_text};
 pub use convert::{is_single, FileType, OldHeader};
@@ -28,7 +29,7 @@ pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encod
 pub use made::{field, made_channel};
 pub use ohms::{ohm_curve, ohm_limit, ohm_parts, too_coarse, OhmLimit};
 pub use size::{cff_record_size, large_record, record_size, ReadAt, RecordSize, LARGE_RECORD_ANALOG_VALUES};
-pub use write::{as_written, fmt_exact, write};
+pub use write::{as_written, beyond_zero, fmt_exact, write, write_cfg, write_dat, Rows};
 use cfg::{parse_cfg, trim_names, RateSection};
 use dat::parse_dat;
 use encoding::{decode_text_enc, UTF8_BOM};
@@ -130,11 +131,11 @@ pub struct AnalogChannel {
     pub secondary_tok: String,
     /// `true` if the stored channel is already a primary value (`PS` = 'P').
     pub is_primary: bool,
-    pub samples: Vec<f64>,
+    pub samples: Series<f64>,
     /// The channel's own frequency per sample: empty for a
     /// file's channel; a pasted one's `net_frequency`, a merged one's
     /// resampled.
-    pub own_freq: Vec<f64>,
+    pub own_freq: Series<f64>,
     /// Which build of [`Self::own_freq`] this is: a fresh number from [`next_freq_gen`] wherever the vector is
     /// assigned. The per-frame change watch of the settings stands it in for the vector's text (#322).
     pub own_freq_gen: u64,
@@ -147,7 +148,7 @@ pub struct AnalogChannel {
     /// the sums to go on over numbers, what is shown has none
     /// ([`crate::gaps`], #587), and a save writes the marker back. Empty when
     /// no sample is missing. A merge takes the marks to its times.
-    pub missing: Vec<bool>,
+    pub missing: Series<bool>,
     /// The channel's ASCII samples are not all whole numbers: a save as ASCII writes them with their decimals (#571).
     pub decimals: bool,
     /// Where the channel's phasor comes from.
@@ -195,11 +196,11 @@ impl AnalogChannel {
             primary_tok: self.primary_tok.clone(),
             secondary_tok: self.secondary_tok.clone(),
             is_primary: self.is_primary,
-            samples: Vec::new(),
+            samples: Default::default(),
             own_freq: self.own_freq.clone(),
             own_freq_gen: self.own_freq_gen,
             own_rate: self.own_rate,
-            missing: Vec::new(),
+            missing: Default::default(),
             decimals: self.decimals,
             angle: self.angle.clone(),
         }
@@ -267,7 +268,7 @@ pub struct DigitalChannel {
     pub phase: String,
     /// The normal state as read, written back as is.
     pub normal: i32,
-    pub samples: Vec<bool>,
+    pub samples: Series<bool>,
     /// The channel's own sample rate, as an analog channel's:
     /// 0 for a file's channel, R after «Об’єднати».
     pub own_rate: f64,
@@ -287,7 +288,7 @@ pub struct Oscillogram {
     pub line_freq: f64,
     /// Per-sample time in seconds (from the sample-rate sections, scaled by the
     /// configured time multiplier).
-    pub time: Vec<f64>,
+    pub time: Series<f64>,
     pub analog: Vec<AnalogChannel>,
     pub digital: Vec<DigitalChannel>,
     /// Nominal samples-per-second of the first rate section (for DFT windowing).
@@ -315,7 +316,7 @@ pub struct Oscillogram {
     /// The per-sample nominal frequency (built by
     /// [`nominal_track`]): what `frequency:` and the clipboard's
     /// `net_frequency` read.
-    pub freq_track: Vec<f64>,
+    pub freq_track: Series<f64>,
     /// The trigger's sample: pre-trigger blocks × samples per
     /// block for `.osc` (not read any more, #59), 0 for COMTRADE and after a `.cfg` /
     /// `.cff` Save-As.
@@ -355,9 +356,9 @@ pub struct Oscillogram {
 pub struct ExtraFreq {
     pub name: String,
     /// Its stored samples (read at the corrected channel's index).
-    pub samples: Vec<f64>,
+    pub samples: Series<f64>,
     /// Which of them have no value ([`AnalogChannel::missing`]).
-    pub missing: Vec<bool>,
+    pub missing: Series<bool>,
     /// Its place among the file's analog channels: in front of analog
     /// channel `pos` (the analog count = after them).
     pub pos: usize,
@@ -437,9 +438,9 @@ impl Oscillogram {
             rev_text: self.rev_text.clone(),
             format: self.format.clone(),
             line_freq: self.line_freq,
-            time: Vec::new(),
+            time: Default::default(),
             analog: self.analog.iter().map(AnalogChannel::header).collect(),
-            digital: self.digital.iter().map(|c| DigitalChannel { index: c.index, id: c.id.clone(), phase: c.phase.clone(), normal: c.normal, samples: Vec::new(), own_rate: c.own_rate }).collect(),
+            digital: self.digital.iter().map(|c| DigitalChannel { index: c.index, id: c.id.clone(), phase: c.phase.clone(), normal: c.normal, samples: Default::default(), own_rate: c.own_rate }).collect(),
             sample_rate: self.sample_rate,
             harmonic1_gain: self.harmonic1_gain,
             stamps: self.stamps.clone(),
@@ -448,7 +449,7 @@ impl Oscillogram {
             read_rate: self.read_rate,
             file_rate: self.file_rate,
             time_mult: self.time_mult,
-            freq_track: Vec::new(),
+            freq_track: Default::default(),
             trigger_sample: self.trigger_sample,
             freq_sel: self.freq_sel,
             extra_freq: Vec::new(),
@@ -678,8 +679,9 @@ fn parse_cfg_bytes(cfg: &[u8], enc: Encoding) -> Result<(Oscillogram, DataFormat
         Some(t) => (t, true),
         None => (decode_text_enc(cfg, enc), false),
     };
-    let (mut rec, fmt) = parse_cfg(&text)?;
-    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
+    let read = if utf8 { Encoding::Utf8 } else { enc };
+    let (mut rec, fmt) = parse_cfg(&text, read)?;
+    trim_names(&mut rec, read);
     if utf8 {
         rec.text_enc = Some(Encoding::Utf8);
         rec.text_bom = cfg.starts_with(UTF8_BOM);
@@ -702,7 +704,7 @@ pub fn parse(cfg_text: &str, dat: &[u8]) -> Result<Oscillogram, ComtradeError> {
 }
 
 fn parse_progress(cfg_text: &str, dat: &[u8], prog: Option<&Progress>) -> Result<Oscillogram, ComtradeError> {
-    let (mut rec, fmt) = parse_cfg(cfg_text)?;
+    let (mut rec, fmt) = parse_cfg(cfg_text, Encoding::Utf8)?;
     trim_names(&mut rec, Encoding::Utf8);
     parse_dat(&mut rec, fmt, dat, prog)?;
     Ok(rec)
@@ -782,7 +784,7 @@ impl Oscillogram {
     /// (after a load, a rate change in «Параметри
     /// осцилограми», «Об’єднати»).
     pub fn rebuild_freq_track(&mut self) {
-        self.freq_track = nominal_track(&self.rate_segs, self.time.len(), self.rate_r, self.line_freq, &self.freq_track);
+        self.freq_track = nominal_track(&self.rate_segs, self.time.len(), self.rate_r, self.line_freq, &self.freq_track).into();
     }
 }
 

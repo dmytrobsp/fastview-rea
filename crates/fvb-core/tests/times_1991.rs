@@ -125,7 +125,7 @@ fn a_1991_binary_record_is_written_with_its_times() {
         assert!(rec.times_kept(), "{what}");
         assert_eq!(again(&rec).time, rec.time, "{what}");
         let mut later = rec.clone();
-        (later.rev_year, later.rev_text, later.time) = (1999, "1999".into(), comtrade::rate_times(&rec.rate_segs, n));
+        (later.rev_year, later.rev_text, later.time) = (1999, "1999".into(), comtrade::rate_times(&rec.rate_segs, n).into());
         later.time_mult = 1.0;
         later.set_file_type(comtrade::FileType { rev: 1991, data: comtrade::DataFormat::Int16 });
         assert!(later.times_kept(), "{what}: from 1999");
@@ -148,7 +148,7 @@ fn a_merged_1991_binary_record_is_read_at_its_times() {
         let mult = [None, Some(1.0), Some(2.0)][random.below(3) as usize];
         let base = record(hz, &sections, mult, n);
         let from = record(hz, &[((200 + random.below(5000)) as f64, 300)], None, 300);
-        let pasted = Pasted { channel: Ok(from.analog[0].clone()), times: from.time.clone(), rate: from.rate_r, file_rate: 0.0 };
+        let pasted = Pasted { channel: Ok(from.analog[0].clone()), times: from.time.to_vec(), rate: from.rate_r, file_rate: 0.0 };
         let offset = (random.below(600_000) as f64 - 300_000.0) / 1e6;
         let what = format!("case {case}: {sections:?} at {hz} Hz, {mult:?}, {n} samples, {} Hz at {offset} s", from.rate_segs[0].0);
         let m = merge(&base, &[&pasted], offset, 0).unwrap();

@@ -143,7 +143,7 @@ fn of_an_older_release(case: (f64, f64, f64)) -> usize {
                 saved_in(&[FileType::DATA[(own + 1 + nth % 3) % 4]], &to, dir.path(), &was, &tag);
                 // The values are not those of now.
                 if older {
-                    let now: Vec<f64> = { let mut a = again(&dir.path().join("rec.cfg")); saved(&mut a, &dir.path().join("now.cfg"), counts); a.docs[0].osc.analog[3].samples.clone() };
+                    let now: Vec<f64> = { let mut a = again(&dir.path().join("rec.cfg")); saved(&mut a, &dir.path().join("now.cfg"), counts); a.docs[0].osc.analog[3].samples.to_vec() };
                     without += usize::from(now != file.docs[0].osc.analog[3].samples);
                 }
             }

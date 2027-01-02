@@ -87,11 +87,11 @@ fn a_run_on_one_pixel_is_a_dot() {
     let (mut osc, mut flat) = (gap_app(50, &|_, _| false).docs.remove(0).osc.clone(), gap_app(50, &|_, _| false).docs.remove(0).osc.clone());
     for o in [&mut osc, &mut flat] {
         o.time = (0..N).map(|k| k as f64 / 1000.0).collect();
-        o.freq_track = vec![50.0; N];
+        o.freq_track = vec![50.0; N].into();
         o.rate_segs = vec![(1000.0, N)];
         o.digital.clear();
         for c in &mut o.analog {
-            c.samples = vec![2.0; N];
+            c.samples = vec![2.0; N].into();
         }
     }
     flat.analog[1].missing = (0..N).map(|k| !there(k)).collect();

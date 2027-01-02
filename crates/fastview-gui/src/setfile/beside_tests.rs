@@ -49,6 +49,32 @@ fn a_new_cfg_does_not_show_a_leftover_comment() {
     assert_eq!(std::fs::read(&hdr).unwrap(), b"", "emptied after the question");
 }
 
+/// #689: the line end after a comment is no part of it: a `.hdr` that has one more is not named as replaced.
+#[test]
+fn a_last_line_end_makes_no_other_comment() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "FLOAT32", 2013);
+    app.docs[0].type_record_comment("перший\r\nдругий");
+    let (cfg, cff, hdr) = (dir.path().join("out.cfg"), dir.path().join("out.cff"), dir.path().join("out.hdr"));
+    save(&mut app, &cff);
+    save(&mut app, &cfg);
+    let text = std::fs::read(&hdr).unwrap();
+    let of_cff = again(&cff);
+    for (end, other) in [("", false), ("\r\n", false), ("\n", false), ("\r\n\r\n", true), (".", true)] {
+        std::fs::write(&hdr, [&text[..], end.as_bytes()].concat()).unwrap();
+        let named = if other { vec!["out.hdr"] } else { Vec::new() };
+        let asked = || asked(&of_cff, &cfg, &cfg).into_iter().filter(|n| n.ends_with(".hdr")).collect::<Vec<_>>();
+        assert_eq!(asked(), named, "{end:?}, another record there");
+        let (own, there) = (std::fs::read(&cfg).unwrap(), dir.path().join("out.dat"));
+        let dat = std::fs::read(&there).unwrap();
+        std::fs::remove_file(&cfg).unwrap();
+        std::fs::remove_file(&there).unwrap();
+        assert_eq!(asked(), named, "{end:?}, a leftover one");
+        std::fs::write(&cfg, own).unwrap();
+        std::fs::write(&there, dat).unwrap();
+    }
+}
+
 /// With nothing to replace there is no question, and no empty `.hdr` appears.
 #[test]
 fn no_comment_file_is_made_where_none_was() {

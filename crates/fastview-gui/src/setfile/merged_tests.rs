@@ -38,11 +38,14 @@ fn new_app() -> App {
 fn open(app: &mut App, path: &Path) {
     app.load_comtrade_path(path);
     let n = app.docs.len() + 1;
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_loading();
         if app.docs.len() == n {
             app.track_settings();
             return;
+        }
+        if app.loading.is_empty() {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -79,7 +82,7 @@ fn record_bytes(dir: &Path, stem: &str, kind: &str) -> Vec<Option<Vec<u8>>> {
 }
 
 /// The names and the samples of the channels in the file `path`, read afresh.
-fn channels(path: &Path) -> Vec<(String, Vec<f64>)> {
+fn channels(path: &Path) -> Vec<(String, fvb_core::Series<f64>)> {
     let osc = match path.extension().unwrap().to_str().unwrap() {
         "cff" => comtrade::parse_cff(&std::fs::read(path).unwrap(), Encoding::Cp1251).unwrap().0,
         _ => comtrade::load(path).unwrap(),
@@ -107,7 +110,7 @@ fn answer(app: &mut App, ctx: &egui::Context, tx: &Sender<Picked>, with: Picked)
 }
 
 fn settle(app: &mut App, ctx: &egui::Context) {
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_sysdlg(ctx);
         if !app.sysdlg_busy() {
             return;
@@ -407,7 +410,7 @@ fn a_file_the_dialog_did_not_ask_about_is_asked_about() {
             let next = testing::next();
             tx.send(with).unwrap();
             drop(tx);
-            for _ in 0..2000 {
+            for _ in crate::testkit::patience() {
                 app.poll_sysdlg(&ctx);
                 if testing::ANSWER.lock().unwrap().is_none() || !app.sysdlg_busy() {
                     return next;

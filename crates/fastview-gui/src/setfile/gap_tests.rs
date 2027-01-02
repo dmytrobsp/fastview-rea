@@ -86,7 +86,7 @@ fn a_1991_file_has_the_values_over_the_samples_held() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = gap_app(N, &missing);
     with_formulas(&mut app);
-    let raw: Vec<Vec<f64>> = app.docs[0].computed.iter().map(|c| c.raw.clone()).collect();
+    let raw: Vec<Vec<f64>> = app.docs[0].computed.iter().map(|c| c.raw.to_vec()).collect();
     let to = dir.path().join("new.cfg");
     app.save_doc_with(0, &to, SaveHow { file: FileType { rev: 1991, data: DataFormat::Int32 }, complex: ComplexAs::One }).unwrap();
     let file = again(&to);

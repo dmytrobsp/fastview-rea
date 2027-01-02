@@ -164,7 +164,7 @@ fn a_merge_keeps_what_is_counted_with() {
         let base = record(by, rate, hz, hz, 0.4);
         let from = record(By::Line, rate, hz, hz, 1.1);
         let paste = |base: &Oscillogram| {
-            let p = Pasted { channel: Ok(from.analog[0].clone()), times: from.time.clone(), rate: from.rate_r, file_rate: 0.0 };
+            let p = Pasted { channel: Ok(from.analog[0].clone()), times: from.time.to_vec(), rate: from.rate_r, file_rate: 0.0 };
             merge(base, &[&p], 0.0, 0).unwrap().osc
         };
         let mut m = paste(&base);
@@ -183,7 +183,7 @@ fn a_merge_keeps_what_is_counted_with() {
 fn a_merge_at_a_higher_rate_has_its_own() {
     use fvb_core::merge::{merge, Pasted};
     let (base, from) = (record(By::Line, 1000.0, 60.0, 60.0, 0.4), record(By::Line, 4000.0, 60.0, 60.0, 0.4));
-    let p = Pasted { channel: Ok(from.analog[0].clone()), times: from.time.clone(), rate: from.rate_r, file_rate: 4000.0 };
+    let p = Pasted { channel: Ok(from.analog[0].clone()), times: from.time.to_vec(), rate: from.rate_r, file_rate: 4000.0 };
     let m = merge(&base, &[&p], 0.0, 0).unwrap().osc;
     let rate = m.rate_segs[0].0;
     assert_eq!((m.rate_r, counted(&m), freqcorr::of(&m).unwrap().at_rate(m.analog[0].own_rate).fs), (rate, rate, rate));

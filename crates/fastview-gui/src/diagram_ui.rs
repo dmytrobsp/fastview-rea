@@ -3482,7 +3482,7 @@ mod tests {
             let d = self.app.active_doc_mut().unwrap();
             let n = d.osc.sample_count();
             let wave: Vec<f64> = (0..n).map(|k| 1e6 * (k as f64 * 0.3).sin()).collect();
-            let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave, Color32::RED);
+            let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave.into(), Color32::RED);
             (z.unit, z.on_circle) = ("Ohm".into(), true);
             d.computed.push(z);
             self.frame(vec![]);
@@ -3742,7 +3742,7 @@ mod tests {
         let n = d.osc.sample_count();
         // Large enough that the characteristics fit the zoomed Ω scale.
         let wave: Vec<f64> = (0..n).map(|k| 1e6 * (k as f64 * 0.3).sin()).collect();
-        let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave, Color32::RED);
+        let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave.into(), Color32::RED);
         (z.unit, z.on_circle) = ("Ohm".into(), true);
         d.computed.push(z);
         h.frame(vec![]);
@@ -3760,7 +3760,7 @@ mod tests {
         let d = h.app.active_doc_mut().unwrap();
         let n = d.osc.sample_count();
         let wave: Vec<f64> = (0..n).map(|k| 1e3 * (k as f64 * 0.3).sin()).collect();
-        let mut p = crate::app::Computed::new("P".into(), "Zf: ()".into(), wave, Color32::RED);
+        let mut p = crate::app::Computed::new("P".into(), "Zf: ()".into(), wave.into(), Color32::RED);
         (p.unit, p.on_circle) = ("W".into(), true);
         d.computed.push(p);
         h.frame(vec![]);
@@ -4445,7 +4445,7 @@ mod tests {
         assert!(!listed(Window::Freq, &ch(true)), "pending a merge");
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
-        d.computed.push(crate::app::Computed::new("F".into(), "Ua".into(), vec![0.0; d.osc.sample_count()], Color32::RED));
+        d.computed.push(crate::app::Computed::new("F".into(), "Ua".into(), vec![0.0; d.osc.sample_count()].into(), Color32::RED));
         let idx = d.chans.len();
         let chans = doc_chans(d);
         set_chan_flag(d, Window::Freq, &chans[idx], true);
@@ -4673,7 +4673,7 @@ mod tests {
         let d = app.active_doc_mut().unwrap();
         let n = d.osc.samples_per_cycle().max(2);
         let len = d.osc.analog[0].samples.len();
-        d.osc.analog[0].samples = vec![220.5; len];
+        d.osc.analog[0].samples = vec![220.5; len].into();
         d.recompute(false);
         let d = app.active_doc().unwrap();
         let (pos, periods, k_max) = (len - 1, 1usize, 5usize);

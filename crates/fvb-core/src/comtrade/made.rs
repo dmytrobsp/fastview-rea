@@ -36,11 +36,11 @@ pub fn made_channel(osc: &Oscillogram, name: &str, unit: &str, values: &[f64]) -
         primary_tok: String::new(),
         secondary_tok: String::new(),
         is_primary: false,
-        samples: Vec::with_capacity(values.len()),
-        own_freq: Vec::new(),
+        samples: Default::default(),
+        own_freq: Default::default(),
         own_freq_gen: 0,
         own_rate: 0.0,
-        missing: Vec::new(),
+        missing: Default::default(),
         decimals: false,
         angle: Default::default(),
     };
@@ -48,16 +48,13 @@ pub fn made_channel(osc: &Oscillogram, name: &str, unit: &str, values: &[f64]) -
     let stored = |v: &f64| Some(v * k).filter(|v| v.is_finite()).or((!missing).then_some(0.0));
     let (lo, hi) = values.iter().filter_map(stored).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
     (ch.a, ch.b) = if lo > hi { (1.0, 0.0) } else { scale(lo, hi, written_format(osc)) };
-    for (i, v) in values.iter().map(|v| v * k).enumerate() {
-        if v.is_finite() {
-            ch.samples.push(v);
-        } else if missing {
-            ch.missing.resize(values.len(), false);
-            ch.missing[i] = true;
-            ch.samples.push(ch.samples.last().copied().unwrap_or(ch.offset()));
-        } else {
-            ch.samples.push(0.0);
-        }
+    let mut samples: Vec<f64> = Vec::with_capacity(values.len());
+    for v in values.iter().map(|v| v * k) {
+        samples.push(if v.is_finite() { v } else if missing { samples.last().copied().unwrap_or(ch.offset()) } else { 0.0 });
+    }
+    ch.samples = samples.into();
+    if missing && values.iter().any(|v| !(v * k).is_finite()) {
+        ch.missing = values.iter().map(|v| !(v * k).is_finite()).collect();
     }
     (ch, k)
 }
@@ -68,7 +65,8 @@ pub(super) const ROOM: f64 = 0.9;
 
 /// The scale and the offset for values from `lo` to `hi` in a data file of `kind`.
 fn scale(lo: f64, hi: f64, kind: DataFormat) -> (f64, f64) {
-    if lo == hi {
+    // (One value but for the rounding of what it was worked out from: steps of that would be less than the numbers can tell.)
+    if lo == hi || hi - lo <= 1e-12 * lo.abs().max(hi.abs()) {
         return (1.0, lo);
     }
     let most = match kind {

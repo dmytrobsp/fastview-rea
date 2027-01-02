@@ -25,7 +25,7 @@ fn pasted_at(dir: &Path, rate: u32, earlier: f64) -> App {
 }
 
 fn settle(app: &mut App, ctx: &egui::Context) {
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_sysdlg(ctx);
         if !app.sysdlg_busy() {
             return;
@@ -145,7 +145,7 @@ fn a_failed_save_leaves_the_paste() {
     let state = |app: &App| {
         let d = &app.docs[0];
         let lanes: Vec<String> = crate::lanes::lane_layout(d).iter().map(|r| d.key_name(r.key)).collect();
-        let values: Vec<Vec<f64>> = d.computed.iter().map(|c| [c.raw.clone(), c.pending_own.clone()].concat()).collect();
+        let values: Vec<Vec<f64>> = d.computed.iter().map(|c| [&c.raw[..], &c.pending_own[..]].concat()).collect();
         let places = (d.main_cursor, d.first, d.xscale, d.comments.iter().map(|c| c.kind.clone()).collect::<Vec<_>>(), d.hviz, d.visor_last, d.merge_offset);
         let marks = (d.pending.len(), d.undo.len(), d.redo.len(), d.set.modified, d.title(), app.merge.is_some());
         let record = (d.osc.time.clone(), d.osc.analog.iter().map(|c| c.samples.clone()).collect::<Vec<_>>(), d.osc.stamps.clone(), d.chan_names());

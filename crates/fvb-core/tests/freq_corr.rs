@@ -130,7 +130,7 @@ fn the_values_of_0_11_are_there_still() {
     (rec.line_freq, rec.as_0_11) = (60.0, true);
     let fs = rec.int_rate_hz();
     for f in [49.7, 59.95, 0.0] {
-        rec.analog[1].samples = vec![f; len];
+        rec.analog[1].samples = vec![f; len].into();
         let (x, c) = (&rec.analog[3].samples, freqcorr::of(&rec).unwrap());
         for idx in [200, 250, 399] {
             for n in [0.0, 1.0, 2.0, 5.0] {
@@ -162,8 +162,8 @@ fn the_formulas_mean_is_the_mean() {
     use fvb_core::expr::Channels;
     let mut rec = with_unit("Hz");
     let len = rec.time.len();
-    rec.analog[1].samples = vec![49.7; len];
-    rec.analog[0].samples = vec![-12.5; len];
+    rec.analog[1].samples = vec![49.7; len].into();
+    rec.analog[0].samples = vec![-12.5; len].into();
     assert!(freqcorr::of(&rec).is_some());
     for sel in [1, 0] {
         rec.freq_sel = sel;
@@ -259,7 +259,7 @@ fn candidates_selection_and_gate() {
 #[test]
 fn candidates_in_vector_order() {
     let mut rec = with_unit("Гц");
-    let ex = |name: &str, pos: usize, id: usize| comtrade::ExtraFreq { name: name.into(), samples: vec![50.0; 10], missing: Vec::new(), pos, id };
+    let ex = |name: &str, pos: usize, id: usize| comtrade::ExtraFreq { name: name.into(), samples: vec![50.0; 10].into(), missing: Vec::new().into(), pos, id };
     rec.extra_freq = vec![ex("F", rec.analog.len(), 7), ex("P", 0, 3)];
     let ub = rec.analog[1].id.clone();
     assert_eq!(freqcorr::candidate_names(&rec), ["P".to_string(), ub, "F".into()]);

@@ -121,7 +121,7 @@ fn a_message_during_an_open_is_shown_at_once() {
     w.app.load_comtrade_path(std::path::Path::new("no-such-record.cfg"));
     assert_eq!(w.app.status, "Помилка експорту");
     drop(held);
-    for _ in 0..1000 {
+    for _ in crate::testkit::patience() {
         if w.app.loading.is_empty() {
             break;
         }
@@ -140,7 +140,7 @@ fn after_an_error_the_status_bar_is_ready_again() {
     assert_eq!(message(&mut w), "Експортовано");
     w.app.load_comtrade_path(std::path::Path::new("no-such-record.cfg"));
     assert!(w.app.status.is_empty() && !w.app.loading.is_empty(), "the older message goes");
-    for _ in 0..1000 {
+    for _ in crate::testkit::patience() {
         if w.app.loading.is_empty() {
             break;
         }

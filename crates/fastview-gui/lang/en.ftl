@@ -1393,6 +1393,11 @@ btn-one-channel = One channel
 btn-two-channels = Two channels
 btn-next = Next…
 
+# While a long record is saved (saving-title) or a choice of the window is looked into (save-checking-title): the titles of the small window with the bar and btn-cancel. error-save-stopped: the save broke off by a fault of the program.
+saving-title = Saving the oscillogram
+save-checking-title = Checking before the save
+error-save-stopped = The save broke off by a fault of the program
+
 # The tips of a choice that is off.
 save-tip-2013 = Only in the 2013 standard
 save-tip-times = Such a file cannot give the times of this record's samples
@@ -1426,7 +1431,8 @@ save-note-beforehand = FLOAT32 is chosen because { $format } has no room for the
 save-note-rounded = Channels rounded: { $count }. The error is up to { $part } % of the channel's range.
 save-note-digits = Channels rounded: { $count }. FLOAT32 has 7 significant digits.
 save-note-counts = Channels shown in ADC counts ({ $names }) will have other counts: they get a new scale in the file.
-save-note-no-angle = The angle of { $names } is not kept: the currents and voltages they are computed from are rounded too much in this format.
+save-note-no-angle = The angle of { $names } is not kept: the currents and voltages they are computed from change too much in this format (rounding, or what stands for missing data).
+save-note-angle-merged = The angle of { $names } is not kept: after the merge their curve is not the one their formula gives.
 save-note-missing = The 1991 standard does not mark missing data: the value before it stands there.
 save-note-ratios = The 1991 standard has no transformer ratios: they are not in the file.
 save-note-zone = Only the 2013 standard has the time zone: it is not in the file.

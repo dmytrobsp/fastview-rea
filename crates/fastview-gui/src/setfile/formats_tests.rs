@@ -39,6 +39,11 @@ fn number(t: FileType, i: usize, k: usize) -> Option<f64> {
 /// A record of type `t` as a file of its own bytes: four analog channels on odd scales, seventeen discrete ones, two rate
 /// sections, names in Ukrainian (in UTF-8 when `utf8`).
 pub(super) fn source(dir: &Path, t: FileType, cff: bool, utf8: bool) -> PathBuf {
+    source_at(dir, t, cff, utf8, false)
+}
+
+/// [`source`]; `even`: at one rate, and all numbers of a size.
+pub(super) fn source_at(dir: &Path, t: FileType, cff: bool, utf8: bool, even: bool) -> PathBuf {
     let marks = t.rev >= 1999;
     let first = match t.rev {
         1991 => "Підстанція,Реєстратор".to_string(),
@@ -53,7 +58,8 @@ pub(super) fn source(dir: &Path, t: FileType, cff: bool, utf8: bool) -> PathBuf 
         cfg += &if marks { format!("{k},Вимикач {k},,,{}\r\n", k % 2) } else { format!("{k},Вимикач {k},{}\r\n", k % 2) };
     }
     let date = if marks { "25/03/2024" } else { "03/25/24" };
-    cfg += &format!("50\r\n2\r\n1000,150\r\n2000,{N}\r\n{date},10:20:30.123456\r\n{date},10:20:30.198456\r\n{}\r\n", t.data.name());
+    let rates = if even { format!("1\r\n1000,{N}") } else { format!("2\r\n1000,150\r\n2000,{N}") };
+    cfg += &format!("50\r\n{rates}\r\n{date},10:20:30.123456\r\n{date},10:20:30.198456\r\n{}\r\n", t.data.name());
     if marks {
         cfg += "1\r\n";
     }
@@ -61,11 +67,13 @@ pub(super) fn source(dir: &Path, t: FileType, cff: bool, utf8: bool) -> PathBuf 
         cfg += "+2,+2\r\nB,3\r\n";
     }
     let mut dat = Vec::new();
+    // (A single number far beyond the others would be all that a scale is made for.)
+    let number = |i: usize, k: usize| number(t, i, if even && t.data == DataFormat::Float32 && (i, k) == (2, 100) { 99 } else { k });
     for k in 0..N {
-        let us = if k < 150 { k * 1000 } else { 149_000 + (k - 149) * 500 };
+        let us = if k < 150 || even { k * 1000 } else { 149_000 + (k - 149) * 500 };
         let bits: Vec<bool> = (0..17).map(|j| (k / (7 + j)) % 2 == 1).collect();
         if t.data == DataFormat::Ascii {
-            let values: Vec<String> = (0..4).map(|i| number(t, i, k).map_or("99999".into(), |x| x.to_string())).collect();
+            let values: Vec<String> = (0..4).map(|i| number(i, k).map_or("99999".into(), |x| x.to_string())).collect();
             let bits: Vec<&str> = bits.iter().map(|b| if *b { "1" } else { "0" }).collect();
             dat.extend(format!("{},{us},{},{}\r\n", k + 1, values.join(","), bits.join(",")).into_bytes());
             continue;
@@ -73,7 +81,7 @@ pub(super) fn source(dir: &Path, t: FileType, cff: bool, utf8: bool) -> PathBuf 
         dat.extend((k as u32 + 1).to_le_bytes());
         dat.extend((us as u32).to_le_bytes());
         for i in 0..4 {
-            let x = number(t, i, k);
+            let x = number(i, k);
             match t.data {
                 DataFormat::Int16 => dat.extend(x.map_or(i16::MIN, |x| x as i16).to_le_bytes()),
                 DataFormat::Int32 => dat.extend(x.map_or(i32::MIN, |x| x as i32).to_le_bytes()),
@@ -710,7 +718,7 @@ fn another_formula_is_refused_beside_a_short_fault() {
 
 /// Writes the settings `t` beside `path` with the formulas of its groups as `formula` has them, over other channels of the file
 /// (`names`, the old and the new one); how much is changed.
-fn rewrite(path: &Path, t: &fvb_core::recset::SetTree, formula: &dyn Fn(&str) -> String, names: &[(&str, &str)]) -> usize {
+pub(super) fn rewrite(path: &Path, t: &fvb_core::recset::SetTree, formula: &dyn Fn(&str) -> String, names: &[(&str, &str)]) -> usize {
     let mut t = t.clone();
     let mut changed = 0;
     let groups = t.sections.get_mut("Oscillogram").unwrap().children.get_mut("ComplexChannels").unwrap();
@@ -800,6 +808,7 @@ fn a_long_record_is_told_of_at_the_end() {
                     let first = app.setfile.window.as_ref().unwrap().notes();
                     testing::PROPOSED.take();
                     app.answer_save_window(&eframe::egui::Context::default(), true);
+                    super::long_tests::settle(&mut app);
                     if let Some(w) = &app.setfile.window {
                         assert!(w.notes() != first && testing::PROPOSED.take().is_none(), "{tag}: it stays to say more");
                         assert_eq!(w.notes(), said, "{tag}");

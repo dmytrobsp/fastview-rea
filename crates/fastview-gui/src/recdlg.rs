@@ -257,16 +257,23 @@ pub fn codepage_items_for(read: Encoding, current: Encoding) -> Vec<(Encoding, &
 /// character with none), 866 is OEM, those
 /// bytes read as 866 —, and the record's own encoding the names as read,
 /// nothing best-fitted.
+///
+/// Read in 1251 / 866, a blank of the page shown at an end is none of the name: the byte 0xA0 in 1251, which is «а» in 866 (#652),
+/// and 0xFF in 866, which is «я» in 1251.
 pub fn decode_name(bytes: &[u8], read: Encoding, cp: Encoding) -> String {
+    let name = decode_name_whole(bytes, read, cp);
+    let pages = [Encoding::Cp1251, Encoding::Cp866];
+    if pages.contains(&read) && pages.contains(&cp) && (name.starts_with('\u{a0}') || name.ends_with('\u{a0}')) {
+        return name.trim_matches(|c: char| c == '\u{a0}' || c.is_ascii_whitespace()).to_string();
+    }
+    name
+}
+
+/// [`decode_name`] with the blanks at the ends.
+pub fn decode_name_whole(bytes: &[u8], read: Encoding, cp: Encoding) -> String {
     let fit = |s: String| s.chars().map(comtrade::best_fit_1251).collect::<String>();
     if matches!(read, Encoding::Cp1251 | Encoding::Cp866) {
-        let name = fit(comtrade::decode_bytes(bytes, cp));
-        // In 1251 the byte 0xA0 at an end is a blank; in 866 it is «а» (#652).
-        let blank = |c: char| c == '\u{a0}' || c.is_ascii_whitespace();
-        if cp == Encoding::Cp1251 && (name.starts_with('\u{a0}') || name.ends_with('\u{a0}')) {
-            return name.trim_matches(blank).to_string();
-        }
-        return name;
+        return fit(comtrade::decode_bytes(bytes, cp));
     }
     let as_read = comtrade::decode_bytes(bytes, read);
     let ansi = || comtrade::recode(&fit(as_read.clone()), Encoding::Cp1251, Encoding::Cp1251);
@@ -714,7 +721,7 @@ impl Doc {
                     }
                 }
             } else if fvb_core::freqcorr::is_freq_unit(&c.unit) {
-                extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: c.samples.clone(), missing: c.gaps.values.marks(c.samples.len()), pos: n_analog, id: j });
+                extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: c.samples.clone(), missing: c.gaps.values.marks(c.samples.len()).into(), pos: n_analog, id: j });
             }
         }
         self.osc.extra_freq = extra;
@@ -2005,7 +2012,7 @@ mod tests {
         assert_eq!(d.computed[lanes[0]].name, d.computed[lanes[1]].name, "alike in 866");
         let own = |d: &Doc, j: usize| match &d.pending_of(j).unwrap().pasted.channel {
             Ok(a) => a.samples.clone(),
-            Err(_) => Vec::new(),
+            Err(_) => Default::default(),
         };
         assert_eq!((own(d, lanes[0]), own(d, lanes[1])), (b.clone(), c.clone()));
         // An offset change redraws each lane from its own channel.
@@ -2376,7 +2383,7 @@ mod tests {
         d.set_codepage(Encoding::Cp866);
         let (na, nd) = (d.osc.analog.len(), d.osc.digital.len());
         let samples = vec![false; d.osc.sample_count()];
-        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: "Ток".into(), phase: String::new(), normal: 0, samples, own_rate: 0.0 });
+        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: "Ток".into(), phase: String::new(), normal: 0, samples: samples.into(), own_rate: 0.0 });
         d.digital_visible.resize(nd + 1, true);
         d.move_appended(na, na, nd, nd);
         assert_eq!(d.original_name(ChanKey::Digital(nd)), None, "the file's name");

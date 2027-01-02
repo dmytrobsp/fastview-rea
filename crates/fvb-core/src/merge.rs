@@ -891,11 +891,11 @@ fn in_order<T: Copy>(v: &[T], order: &[usize]) -> Vec<T> {
 }
 
 fn analog_in_order(a: &AnalogChannel, order: &[usize]) -> AnalogChannel {
-    AnalogChannel { samples: in_order(&a.samples, order), own_freq: in_order(&a.own_freq, order), missing: in_order(&a.missing, order), ..emptied(a) }
+    AnalogChannel { samples: in_order(&a.samples, order).into(), own_freq: in_order(&a.own_freq, order).into(), missing: in_order(&a.missing, order).into(), ..emptied(a) }
 }
 
 fn digital_in_order(d: &DigitalChannel, order: &[usize]) -> DigitalChannel {
-    DigitalChannel { samples: in_order(&d.samples, order), own_rate: d.own_rate, index: d.index, id: d.id.clone(), phase: d.phase.clone(), normal: d.normal }
+    DigitalChannel { samples: in_order(&d.samples, order).into(), own_rate: d.own_rate, index: d.index, id: d.id.clone(), phase: d.phase.clone(), normal: d.normal }
 }
 
 /// Where a grid time falls on a channel.
@@ -998,7 +998,7 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
             }
         }
         let missing = if missing.contains(&true) { missing } else { Vec::new() };
-        AnalogChannel { samples, own_freq, own_freq_gen: crate::comtrade::next_freq_gen(), missing, own_rate, ..emptied(a) }
+        AnalogChannel { samples: samples.into(), own_freq: own_freq.into(), own_freq_gen: crate::comtrade::next_freq_gen(), missing: missing.into(), own_rate, ..emptied(a) }
     };
     let digital = |l: &Lane, d: &DigitalChannel| -> DigitalChannel {
         let samples = l
@@ -1083,9 +1083,9 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
 /// The channel without its samples.
 fn emptied(a: &AnalogChannel) -> AnalogChannel {
     AnalogChannel {
-        samples: Vec::new(),
-        own_freq: Vec::new(),
-        missing: Vec::new(),
+        samples: Default::default(),
+        own_freq: Default::default(),
+        missing: Default::default(),
         id: a.id.clone(),
         phase: a.phase.clone(),
         ccbm: a.ccbm.clone(),
@@ -1168,24 +1168,24 @@ fn extend_own(out: &mut Oscillogram, g: &Grid, puts: &[Put], grid: &[f64], own_r
     for a in &mut out.analog {
         let x = std::mem::take(&mut a.samples);
         let mut it = after();
-        a.samples = spread(&x, puts, |i| it.next().flatten().map_or(0.0, |j| fit_at(&lane, &x, grid[i], j)));
+        a.samples = spread(&x, puts, |i| it.next().flatten().map_or(0.0, |j| fit_at(&lane, &x, grid[i], j))).into();
         if !a.missing.is_empty() {
             let mut gone = std::mem::take(&mut a.missing);
             gone.resize(x.len(), false);
             let mut it = after();
-            a.missing = spread(&gone, puts, |i| it.next().flatten().is_some_and(|j| pick_at(&lane, &gone, grid[i], j)));
+            a.missing = spread(&gone, puts, |i| it.next().flatten().is_some_and(|j| pick_at(&lane, &gone, grid[i], j))).into();
         }
         if !a.own_freq.is_empty() {
             let f = std::mem::take(&mut a.own_freq);
             let mut it = after();
-            a.own_freq = spread(&f, puts, |_| it.next().flatten().and_then(|j| f.get(j).copied()).unwrap_or(f_net));
+            a.own_freq = spread(&f, puts, |_| it.next().flatten().and_then(|j| f.get(j).copied()).unwrap_or(f_net)).into();
             a.own_freq_gen = crate::comtrade::next_freq_gen();
         }
     }
     for d in &mut out.digital {
         let x = std::mem::take(&mut d.samples);
         let mut it = around(true);
-        d.samples = spread(&x, puts, |i| it.next().flatten().is_some_and(|j| digital_at(&lane, &x, grid, i, j)));
+        d.samples = spread(&x, puts, |i| it.next().flatten().is_some_and(|j| digital_at(&lane, &x, grid, i, j))).into();
     }
     // A rate line ends that much later; the first begins earlier, the last goes on to the end.
     let total = grid.len();
@@ -1198,7 +1198,7 @@ fn extend_own(out: &mut Oscillogram, g: &Grid, puts: &[Put], grid: &[f64], own_r
     let track = std::mem::take(&mut out.freq_track);
     if let Some(&end) = track.last() {
         let mut it = puts.iter().flat_map(|p| std::iter::repeat_n(p.after, p.count as usize));
-        out.freq_track = spread(&track, puts, |_| it.next().and_then(|k| track.get(k).copied()).unwrap_or(end));
+        out.freq_track = spread(&track, puts, |_| it.next().and_then(|k| track.get(k).copied()).unwrap_or(end)).into();
     }
 }
 
@@ -1760,7 +1760,7 @@ mod tests {
         hours.time.extend((1..14_400).map(|k| 0.1 + f64::from(k)));
         let n = hours.time.len();
         hours.analog[0].samples = (0..n).map(|k| (k % 400) as f64).collect();
-        hours.digital[0].samples = vec![false; n];
+        hours.digital[0].samples = vec![false; n].into();
         let m = merge(&hours, &both(&hours, &hours.time).each_ref(), 0.0, 0).unwrap();
         assert_eq!((m.osc.time.len(), &m.osc.analog[1].samples), (n, &hours.analog[0].samples));
     }
@@ -1923,7 +1923,7 @@ mod tests {
         let (base, _) = size_pair(1000.0, 0.099);
         let from = stamped(2, &(0..100).map(|k| if k == 1 { 900 } else { EVEN(k) }).collect::<Vec<_>>());
         assert_eq!(from.rate_r, 1100.0);
-        let p = Pasted { channel: Ok(from.analog[0].clone()), times: from.time.clone(), rate: from.rate_r, file_rate: 0.0 };
+        let p = Pasted { channel: Ok(from.analog[0].clone()), times: from.time.to_vec(), rate: from.rate_r, file_rate: 0.0 };
         let m = done(&base, &[p], 0.0);
         assert_eq!((m.put, m.osc.time), (Some(vec![]), base.time));
     }
@@ -2034,7 +2034,7 @@ mod tests {
         assert_eq!([0, 99].map(|k| m.place(&base.time, k)), [50, 149]);
         // The pasted channel's own frequency: its own vector, the network's outside its record.
         if let Ok(a) = &mut pasted[0].channel {
-            a.own_freq = vec![50.5; 100];
+            a.own_freq = vec![50.5; 100].into();
         }
         let m = done(&base, &pasted, 0.05);
         assert_eq!((m.osc.analog[1].own_freq[0], m.osc.analog[1].own_freq[100]), (50.0, 50.5));
@@ -2049,7 +2049,7 @@ mod tests {
         assert!(set(&done(&gone, &quick, -0.05).osc.analog[0].missing).contains(&114));
         // A discrete channel is off outside its record, whatever its samples are.
         let dig = Pasted {
-            channel: Err(DigitalChannel { index: 1, id: "D".into(), phase: String::new(), normal: 0, samples: vec![true; 100], own_rate: 0.0 }),
+            channel: Err(DigitalChannel { index: 1, id: "D".into(), phase: String::new(), normal: 0, samples: vec![true; 100].into(), own_rate: 0.0 }),
             ..pasted[0].clone()
         };
         let d = done(&base, &[dig], 0.05).osc;
@@ -2069,7 +2069,7 @@ mod tests {
         let (mut base, pasted) = size_pair(1000.0, 0.099);
         let kept = |base: &Oscillogram, p: &Pasted| merge(base, &[p], 0.0, 0).unwrap().osc.time.starts_with(&base.time);
         assert!(kept(&base, &pasted[0]));
-        let at = |rate: f64, step: f64, n: usize| Pasted { times: (0..n).map(|k| k as f64 * step).collect(), rate, file_rate: 0.0, channel: pasted[0].channel.clone().map(|a| AnalogChannel { samples: vec![1.0; n], ..a }) };
+        let at = |rate: f64, step: f64, n: usize| Pasted { times: (0..n).map(|k| k as f64 * step).collect(), rate, file_rate: 0.0, channel: pasted[0].channel.clone().map(|a| AnalogChannel { samples: vec![1.0; n].into(), ..a }) };
         assert!(kept(&base, &at(1004.0, 1.0 / 1004.0, 100)), "a drifting clock");
         assert!(!kept(&base, &at(1050.0, 1.0 / 1050.0, 100)));
         assert!(kept(&base, &at(0.0, 0.01, 10)), "a slow record has no rate");
@@ -2085,8 +2085,8 @@ mod tests {
             t
         };
         let mut two = base.clone();
-        two.time = sections(0);
-        two.analog[0].samples = vec![1.0; 500];
+        two.time = sections(0).into();
+        two.analog[0].samples = vec![1.0; 500].into();
         (two.rate_segs, two.rate_r) = (vec![(1000.0, 101), (4000.0, 301), (1000.0, 500)], 2400.0);
         let p = |shift: usize| Pasted { times: sections(shift), ..at(2400.0, 0.001, 500) };
         assert!(kept(&two, &p(0)));

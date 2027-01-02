@@ -484,6 +484,63 @@ fn a_file_open_in_another_tab_is_known_by_any_spelling() {
     }
 }
 
+/// A record that is open goes to its tab when it is opened by the other file of it (#688), and one that is being opened is not
+/// opened twice; the `.cff` of that name is another record.
+#[test]
+fn a_record_opened_by_its_other_file_goes_to_its_tab() {
+    for (first, second) in [("dat", "cfg"), ("cfg", "dat")] {
+        let dir = tempfile::tempdir().unwrap();
+        drop(opened(dir.path(), "BINARY", 2013));
+        let path = |e: &str| dir.path().join("rec").with_extension(e);
+        let mut app = super::own_set_tests::new_app();
+        app.load_comtrade_path(&path(first));
+        app.load_comtrade_path(&path(second));
+        assert_eq!(app.loading.len(), 1, "{first}, {second}: being opened");
+        for _ in crate::testkit::patience() {
+            app.poll_loading();
+            if app.loading.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        save(&mut again(&path("cfg")), &path("cff"));
+        super::own_set_tests::open(&mut app, &path("cff"));
+        assert_eq!((app.docs.len(), app.active), (2, Some(1)));
+        app.load_comtrade_path(&dir.path().join(format!("../{}/rec.{second}", dir.path().file_name().unwrap().to_string_lossy())));
+        assert_eq!((app.docs.len(), app.loading.len(), app.active), (2, 0, Some(0)), "{first}, {second}: its tab");
+    }
+}
+
+/// An automatic colour is the one that the record opened again has, also of a channel merged among the formulas, in a record
+/// saved and gone on with (#684).
+#[test]
+fn an_automatic_colour_stays_after_a_merge_and_a_save() {
+    for first_formula in [false, true] {
+        for data in ["BINARY", "FLOAT32"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), data, 2013);
+            if first_formula {
+                app.append_computed(&[("K".into(), "F*2".into())]).unwrap();
+            }
+            app.docs[0].selection = [ChanKey::Analog(2)].into();
+            app.copy_channels_for_merge();
+            app.docs[0].selection.clear();
+            app.paste_channels_for_merge();
+            app.merge_records();
+            let to = dir.path().join("new.cfg");
+            save(&mut app, &to);
+            app.append_computed(&[("N".into(), "F*3".into()), ("M".into(), "F*4".into())]).unwrap();
+            assert!(app.save_active());
+            let seen = |app: &App| {
+                let d = &app.docs[0];
+                let own = d.osc.analog.iter().zip(&d.chans).map(|(c, v)| (c.id.clone(), v.color, v.custom_color));
+                own.chain(d.computed.iter().map(|c| (c.name.clone(), c.color, c.custom_color))).collect::<Vec<_>>()
+            };
+            assert_eq!(seen(&app), seen(&again(&to)), "{data}, a formula before the merge {first_formula}");
+        }
+    }
+}
+
 /// A copy keeps its name and its settings over a load of the settings it was saved in.
 #[test]
 fn a_copy_keeps_its_settings_over_a_load() {
@@ -808,6 +865,49 @@ fn a_save_as_does_not_stand_for_a_share_that_is_gone() {
         assert_eq!(ask(&dir.path().join("new.cfg"), 1.0, "after it"), None);
     }
     assert_eq!(ask(&there, 1.0, "a tab on this disk").as_deref(), Some("there.cfg"));
+}
+
+/// #705: so does a Save As of a record whose own share is gone: its folder is not proposed, and it is saved to this PC's disk.
+#[test]
+fn a_save_as_from_a_share_that_is_gone_does_not_stand() {
+    use crate::samefile::{tests::on_a_share, GONE};
+    use crate::sysdlg::testing;
+    let dir = tempfile::tempdir().unwrap();
+    for (i, formula) in [false, true].into_iter().enumerate() {
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        if formula {
+            app.append_computed(&[("K".into(), "Ua*2".into())]).unwrap();
+        }
+        let host = format!("gone-own-{i}");
+        GONE.lock().unwrap().push(if cfg!(windows) { format!(r"\\{host}\share") } else { format!("/{host}") });
+        let path = on_a_share(&host, "rec.cfg");
+        (app.docs[0].path, app.docs[0].rec_path) = (Some(path.clone()), Some(path));
+        // (Its settings on this disk are another record's: they are asked about.)
+        let out = dir.path().join(format!("out{i}.cfg"));
+        std::fs::write(out.with_extension("set"), "of another").unwrap();
+        let (_guard, answer) = testing::gate();
+        answer.send(Some((out.clone(), None))).unwrap();
+        let start = std::time::Instant::now();
+        let saved = std::rc::Rc::new(std::cell::Cell::new(None));
+        let then = saved.clone();
+        let how = super::SaveHow { file: app.docs[0].osc.file_type(), complex: Default::default() };
+        app.ask_file(0, how, false, Box::new(move |_, _, ok| then.set(Some(ok))));
+        let name = if formula { "rec_new.cfg" } else { "rec" };
+        assert_eq!(testing::PROPOSED.take(), Some((None, name.into(), "cfg".into())));
+        testing::next().send(Some((out.clone(), None))).unwrap();
+        let ctx = egui::Context::default();
+        for _ in crate::testkit::patience() {
+            app.poll_sysdlg(&ctx);
+            if saved.get().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(saved.get(), Some(true), "{:?}", app.dlg.alert());
+        assert!(start.elapsed().as_secs_f64() < 10.0, "{:?}", start.elapsed());
+        assert!(testing::ANSWER.lock().unwrap().is_none(), "asked about the settings there");
+        assert_eq!(again(&out).docs[0].osc.analog.len(), app.docs[0].osc.analog.len());
+    }
 }
 
 /// The Save As window says which channels get another name in the file for reading alike in the page shown.

@@ -4,6 +4,7 @@
 //! overlay.
 
 use crate::comtrade::Oscillogram;
+use crate::series::Series;
 use crate::signal::*;
 use num_complex::Complex64;
 
@@ -37,9 +38,10 @@ fn is_voltage(unit: &str) -> bool {
 }
 
 /// Derived per-channel phasor series plus three-phase groups.
+#[derive(Clone)]
 pub struct Analysis {
     /// Phasor series aligned to the oscillogram samples, one per analog channel.
-    pub phasors: Vec<Phasors>,
+    pub phasors: Vec<Series<Complex64>>,
     /// Channel indices assigned to voltage phases (A,B,C). Initially auto-detected
     /// from channel names; the user can reassign them (the channel-role
     /// mapping, e.g. the channel-role dialog).
@@ -75,14 +77,14 @@ impl Analysis {
     /// [`Analysis::compute_over`] telling `done` each channel whose phasors are in (an open's progress).
     pub fn compute_counted(osc: &Oscillogram, series: &[&[f64]], corr: Option<crate::freqcorr::FreqCorr<'_>>, done: &mut dyn FnMut(usize)) -> Analysis {
         let n = osc.samples_per_cycle().max(2);
-        let phasors: Vec<Phasors> = series
+        let phasors: Vec<Series<Complex64>> = series
             .iter()
             .enumerate()
             .map(|(i, x)| {
                 let p = match osc.analog.get(i).and_then(|c| c.known_phasors()) {
-                    Some(p) => p.to_vec(),
+                    Some(p) => p.to_vec().into(),
                     // At its own period (else the record's).
-                    None => crate::freqcorr::channel_phasors(osc, corr, i, x),
+                    None => crate::freqcorr::channel_phasors(osc, corr, i, x).into(),
                 };
                 done(i);
                 p

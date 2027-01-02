@@ -3,7 +3,7 @@
 use super::cfg::{format_name, parse_cfg, trim_names, DataFormat};
 use super::dat::parse_dat;
 use super::encoding::{cfg_utf8, decode_text_enc, encode_text, read_in, Encoding, UTF8_BOM};
-use super::write::{needs_bom, utf8_file, write_rows, written_format};
+use super::write::{cfg_bytes, dat_len, needs_bom, utf8_file, write_dat, written_format, Rows};
 use super::{check_samples, ComtradeError, Oscillogram, Progress};
 
 /// The non-CFG/DAT text sections of a `.cff` (re-emitted when saving).
@@ -99,8 +99,9 @@ pub fn parse_cff_progress(bytes: &[u8], enc: Encoding, prog: Option<&Progress>) 
         set: cff_section(&text, "SET"),
     };
     let (dat, word) = cff_dat(bytes).ok_or(ComtradeError::Format)?;
-    let (mut rec, mut fmt) = parse_cfg(&cfg)?;
-    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
+    let read = if utf8 { Encoding::Utf8 } else { enc };
+    let (mut rec, mut fmt) = parse_cfg(&cfg, read)?;
+    trim_names(&mut rec, read);
     if fmt == DataFormat::Ascii && word.eq_ignore_ascii_case("BINARY") {
         fmt = DataFormat::Int32;
     }
@@ -178,13 +179,27 @@ impl CffRevisionError {
 /// BINARY: n ---` (`BINARY32`, `FLOAT32`) and its n bytes. Text in the encoding it was read in (all UTF-8, BOM as read, for a
 /// record read as UTF-8 whose names still are: see [`write`](fn@super::write)).
 pub fn write_cff(osc: &Oscillogram, sections: &CffSections, names: Encoding) -> Result<Vec<u8>, CffRevisionError> {
+    let mut out = cff_text(osc, sections, names)?;
+    // (Nothing fails in memory.)
+    let _ = write_dat(osc, &mut out, &mut |_| Ok(()));
+    Ok(out)
+}
+
+/// [`write_cff`] into `out`, piece by piece as [`write_dat`] does.
+pub fn write_cff_to(osc: &Oscillogram, sections: &CffSections, names: Encoding, out: &mut dyn std::io::Write, rows: Rows) -> std::io::Result<()> {
+    out.write_all(&cff_text(osc, sections, names).map_err(std::io::Error::other)?)?;
+    write_dat(osc, out, rows)
+}
+
+/// What a `.cff` has before its data, with the header of these.
+fn cff_text(osc: &Oscillogram, sections: &CffSections, names: Encoding) -> Result<Vec<u8>, CffRevisionError> {
     if osc.rev_year < 2013 {
         return Err(CffRevisionError);
     }
     // The `.cfg` writer's bytes (cp1251, CR LF, the revision and format
     // line as read) and the data in the record's type.
     let kind = written_format(osc);
-    let (cfg, dat) = write_rows(osc, names, kind);
+    let cfg = cfg_bytes(osc, names, kind);
     let utf8 = utf8_file(osc, names);
     let rest = if utf8 { Encoding::Utf8 } else { osc.rest_enc };
     let hdr = comment_enc(rest);
@@ -195,15 +210,14 @@ pub fn write_cff(osc: &Oscillogram, sections: &CffSections, names: Encoding) -> 
             out.extend(encode_text(&format!("--- file type: {section} ---\r\n{}", ended(b)), if section == "HDR" { hdr } else { rest }));
         }
     }
-    let header = match kind {
-        DataFormat::Ascii => "--- file type: DAT ASCII ---\r\n".to_string(),
-        _ => format!("--- file type: DAT {}: {} ---\r\n", format_name(kind), dat.len()),
+    let header = match dat_len(osc) {
+        None => "--- file type: DAT ASCII ---\r\n".to_string(),
+        Some(n) => format!("--- file type: DAT {}: {n} ---\r\n", format_name(kind)),
     };
     out.extend(header.into_bytes());
     if utf8 && needs_bom(osc, &out, true) {
         out.splice(0..0, UTF8_BOM.iter().copied());
     }
-    out.extend(dat);
     Ok(out)
 }
 

@@ -362,7 +362,7 @@ impl Doc {
         // A value for every sample, also of a formula that is not evaluated.
         let n = self.osc.sample_count();
         for c in self.computed.iter_mut().filter(|c| c.formula != PENDING && c.raw.len() != n) {
-            c.set_values(vec![f64::NAN; n], None);
+            c.set_values(vec![f64::NAN; n].into(), None);
         }
         let place = |k: ChanKey| match k {
             ChanKey::Computed(j) => side.get(j).and_then(|c| self.computed.iter().position(|x| x.seq == c.seq)).map(ChanKey::Computed),

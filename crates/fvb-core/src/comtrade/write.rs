@@ -3,6 +3,10 @@
 use super::cfg::{c_atof, data_format, DataFormat};
 use super::encoding::{cfg_utf8, encode_text, Encoding, UTF8_BOM};
 use super::{have_rates, rate_times, round_fv, AnalogChannel, Oscillogram, Rules};
+use std::io::Write;
+
+/// What the writing of a long data file tells how far it is, the rows written so far; an error from it stops the writing.
+pub type Rows<'a> = &'a mut dyn FnMut(usize) -> std::io::Result<()>;
 
 /// The `.cfg` / `.dat` bytes the save writes: a
 /// narrow text stream with default formatting (doubles as `%g`), CR LF line
@@ -27,9 +31,17 @@ use super::{have_rates, rate_times, round_fv, AnalogChannel, Oscillogram, Rules}
 /// out in UTF-8 is written all in UTF-8, with the BOM it came with, so it
 /// reads back as it was.
 pub fn write(osc: &Oscillogram, names: Encoding) -> (Vec<u8>, Vec<u8>) {
-    let (cfg, dat) = write_rows(osc, names, written_format(osc));
+    let mut dat = Vec::new();
+    // (Nothing fails in memory.)
+    let _ = write_dat(osc, &mut dat, &mut |_| Ok(()));
+    (write_cfg(osc, names), dat)
+}
+
+/// The `.cfg` of [`write`](fn@write).
+pub fn write_cfg(osc: &Oscillogram, names: Encoding) -> Vec<u8> {
+    let cfg = cfg_bytes(osc, names, written_format(osc));
     let bom = if utf8_file(osc, names) && needs_bom(osc, &cfg, false) { UTF8_BOM } else { b"" };
-    ([bom, cfg.as_slice()].concat(), dat)
+    [bom, cfg.as_slice()].concat()
 }
 
 /// An all-UTF-8 file gets the BOM when it came with one, or when without
@@ -125,8 +137,15 @@ pub fn as_written(osc: &Oscillogram, ch: &AnalogChannel) -> Vec<f64> {
     ch.samples.iter().enumerate().map(one).collect()
 }
 
+/// The value that a file of `osc` has for 0 in the channel `ch` when no number of its scale says it: that of the nearest one, which
+/// may be the type's first or last. NaN where one does.
+pub fn beyond_zero(osc: &Oscillogram, ch: &AnalogChannel) -> f64 {
+    let y = ch.value(coded(ch, 0.0, written_format(osc), Rules::of(osc.rev_year).missing));
+    if y == 0.0 { f64::NAN } else { y }
+}
+
 /// How a file of `osc` with the data's `kind` says its times: whether the rate sections do, and the multiplier its stamps are
-/// divided by (see [`write_rows`]).
+/// divided by (see [`stamper`]).
 pub(super) fn time_lines(osc: &Oscillogram, kind: DataFormat) -> (bool, f64) {
     let (rules, rev, n) = (Rules::of(osc.rev_year), !osc.rev_text.is_empty(), osc.sample_count());
     let by_sections = !rules.time
@@ -146,8 +165,22 @@ pub(super) fn time_lines(osc: &Oscillogram, kind: DataFormat) -> (bool, f64) {
     (by_sections, mult)
 }
 
-/// The writer with the data's kind chosen.
-pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -> (Vec<u8>, Vec<u8>) {
+/// The time stamp of sample `k` in the file, and how many of them make a second there.
+fn stamper(osc: &Oscillogram, kind: DataFormat) -> impl Fn(usize) -> f64 + '_ {
+    // A sample's time stamp: its time in the file's unit (µs, or ns at a
+    // nanosecond 2013 record), divided by the time multiplier — ASCII and
+    // binary alike, so it reads back as the same time. A file without a
+    // revision has no multiplier line: 1; a multiplier of 0 is written as 1
+    // (stamps × 0 would put every sample at 0). From 1999 stamps past 32 bits
+    // (binary) or 10 characters (ASCII) raise the multiplier by a whole factor,
+    // so the last one fits. Revision 1991 has no multiplier: its ASCII stamps go out in full,
+    // its binary ones as their low 32 bits ([`super::dat::unwrap_stamps`]).
+    let ((_, mult), per_s) = (time_lines(osc, kind), osc.stamp_per_second());
+    move |k| round_fv(round_fv(osc.time.get(k).copied().unwrap_or(0.0) * per_s) / mult)
+}
+
+/// The `.cfg` with the data's kind chosen, without a BOM.
+pub(super) fn cfg_bytes(osc: &Oscillogram, names: Encoding, kind: DataFormat) -> Vec<u8> {
     let rules = Rules::of(osc.rev_year);
     // Names are wrapped in \u{1} … \u{2} and encoded on their own below.
     let nm = |s: &str| format!("\u{1}{s}\u{2}");
@@ -209,16 +242,6 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
     } else {
         cfg.push_str(&format!("0\r\n0,{n}\r\n"));
     }
-    // A sample's time stamp: its time in the file's unit (µs, or ns at a
-    // nanosecond 2013 record), divided by the time multiplier — ASCII and
-    // binary alike, so it reads back as the same time. A file without a
-    // revision has no multiplier line: 1; a multiplier of 0 is written as 1
-    // (stamps × 0 would put every sample at 0). From 1999 stamps past 32 bits
-    // (binary) or 10 characters (ASCII) raise the multiplier by a whole factor,
-    // so the last one fits. Revision 1991 has no multiplier: its ASCII stamps go out in full,
-    // its binary ones as their low 32 bits ([`super::dat::unwrap_stamps`]).
-    let per_s = osc.stamp_per_second();
-    let stamp = |k: usize| round_fv(round_fv(osc.time.get(k).copied().unwrap_or(0.0) * per_s) / mult);
     let st = &osc.stamps;
     cfg.push_str(&format!("{},{}\r\n{},{}\r\n", st.start_date, st.start_time, st.trigger_date, st.trigger_time));
     cfg.push_str(&format!("{}\r\n", osc.format));
@@ -230,12 +253,41 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
     if rev && rules.tail_lines {
         cfg.push_str(&format!("{},{}\r\n{},{}\r\n", st.time_code, st.local_code, st.tmq_code, st.leapsec));
     }
+    let rest = if utf8_file(osc, names) { Encoding::Utf8 } else { osc.rest_enc };
+    let mut bytes = Vec::new();
+    for (k, part) in cfg.split(['\u{1}', '\u{2}']).enumerate() {
+        bytes.extend(encode_text(part, if k % 2 == 1 { names } else { rest }));
+    }
+    bytes
+}
+
+/// How many bytes [`write_dat`] gives; `None` for ASCII data, which are as long as their numbers.
+pub(super) fn dat_len(osc: &Oscillogram) -> Option<usize> {
+    let size = match written_format(osc) {
+        DataFormat::Ascii => return None,
+        DataFormat::Int16 => 2,
+        DataFormat::Int32 | DataFormat::Float32 => 4,
+    };
+    Some(osc.sample_count() * (8 + size * osc.analog.len() + 2 * osc.digital.len().div_ceil(16)))
+}
+
+/// Rows written between two calls of [`Rows`].
+const SOME: usize = 4096;
+
+/// The data file of [`write`](fn@write) into `out`, piece by piece: it takes no memory for the whole of it (#596).
+pub fn write_dat(osc: &Oscillogram, out: &mut dyn Write, rows: Rows) -> std::io::Result<()> {
+    let (kind, rules, n, nd) = (written_format(osc), Rules::of(osc.rev_year), osc.sample_count(), osc.digital.len());
+    let stamp = stamper(osc, kind);
     // A sample read as missing goes back as the revision's marker.
     let gone = |ch: &AnalogChannel, k: usize| rules.missing && ch.missing.get(k) == Some(&true);
-    let mut dat = Vec::new();
     if kind == DataFormat::Ascii {
         let mut text = String::new();
         for k in 0..n {
+            if k % SOME == 0 {
+                out.write_all(text.as_bytes())?;
+                text.clear();
+                rows(k)?;
+            }
             text.push_str(&format!("{},{}", k + 1, stamp(k)));
             for ch in &osc.analog {
                 if gone(ch, k) {
@@ -256,7 +308,7 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
             }
             text.push_str("\r\n");
         }
-        dat = text.into_bytes();
+        out.write_all(text.as_bytes())?;
     } else {
         // The sample number, the time stamp (µs / multiplier), the values in
         // the record's type (BINARY int16, BINARY32 int32, FLOAT32 float, at
@@ -264,7 +316,13 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
         // Where the revision has missing-data markers, a value never lands on
         // one (it saturates one step short) and the stamp is unsigned, short of
         // 0xFFFFFFFF.
+        let mut dat = Vec::new();
         for k in 0..n {
+            if k % SOME == 0 {
+                out.write_all(&dat)?;
+                dat.clear();
+                rows(k)?;
+            }
             dat.extend_from_slice(&(k as i32 + 1).to_le_bytes());
             let stamp = stamp(k);
             if rules.time {
@@ -298,11 +356,7 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
                 dat.extend_from_slice(&word.to_le_bytes());
             }
         }
+        out.write_all(&dat)?;
     }
-    let rest = if utf8_file(osc, names) { Encoding::Utf8 } else { osc.rest_enc };
-    let mut bytes = Vec::new();
-    for (k, part) in cfg.split(['\u{1}', '\u{2}']).enumerate() {
-        bytes.extend(encode_text(part, if k % 2 == 1 { names } else { rest }));
-    }
-    (bytes, dat)
+    rows(n)
 }

@@ -135,3 +135,28 @@ fn a_new_name_that_would_read_as_utf8_is_read_back() {
         assert!(again.docs[0].chans[at].invert && again.docs[0].osc.analog[at].id == "Лі", "{change}");
     }
 }
+
+/// The byte 0xFF at a name's end is a blank where 866 is shown, and comes off as 0xA0 does in 1251; shown in 1251 it is «я», and
+/// the name has every one of them, in a program set to either page and through a save.
+#[test]
+fn a_blank_of_866_at_a_names_end_is_a_letter_of_1251() {
+    for program in [Encoding::Cp1251, Encoding::Cp866] {
+        let dir = tempfile::tempdir().unwrap();
+        // (By their bytes in 1251.)
+        let rec = super::beside_tests::record_of(dir.path(), ["Sя", "Uяя", "Iя", "Dяя"], Encoding::Cp1251);
+        let mut app = reads(&rec, program);
+        let names = |app: &App| {
+            let o = &app.docs[0].osc;
+            [o.station.clone(), o.analog[0].id.clone(), o.analog[1].id.clone(), o.digital[0].id.clone()]
+        };
+        app.apply_codepage(0, Encoding::Cp866);
+        assert_eq!(names(&app), ["S", "U", "I", "D"], "{program:?}");
+        app.apply_codepage(0, Encoding::Cp1251);
+        assert_eq!(names(&app), ["Sя", "Uяя", "Iя", "Dяя"], "{program:?}");
+        let to = dir.path().join("new.cfg");
+        app.save_doc_to(0, &to).unwrap();
+        for app in [&app, &reads(&to, program)] {
+            assert_eq!(names(app), ["Sя", "Uяя", "Iя", "Dяя"], "{program:?} after the save");
+        }
+    }
+}

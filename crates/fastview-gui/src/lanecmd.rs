@@ -594,7 +594,7 @@ mod tests {
     fn minus_a_does_not_touch_pending_pasted_lanes() {
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
-        let mut c = crate::app::Computed::new("p".into(), crate::merge_ui::PENDING.into(), vec![0.0; 4], Color32::RED);
+        let mut c = crate::app::Computed::new("p".into(), crate::merge_ui::PENDING.into(), vec![0.0; 4].into(), Color32::RED);
         c.visible = true;
         d.computed.push(c);
         let j = d.computed.len() - 1;
@@ -668,7 +668,7 @@ mod tests {
     fn flatten(app: &mut App, i: usize) {
         let d = app.active_doc_mut().unwrap();
         let n = d.osc.analog[i].samples.len();
-        d.osc.analog[i].samples = vec![1.25; n];
+        d.osc.analog[i].samples = vec![1.25; n].into();
         d.recompute(false);
     }
 
@@ -718,8 +718,8 @@ mod tests {
             let d = app.active_doc_mut().unwrap();
             let n = d.osc.time.len();
             let wave: Vec<f64> = (0..n).map(|i| (i % 7) as f64).collect();
-            d.computed.push(crate::app::Computed::new("P".into(), "1".into(), wave, Color32::RED));
-            d.computed.push(crate::app::Computed::new("Q".into(), "1".into(), vec![0.0; n], Color32::BLUE));
+            d.computed.push(crate::app::Computed::new("P".into(), "1".into(), wave.into(), Color32::RED));
+            d.computed.push(crate::app::Computed::new("Q".into(), "1".into(), vec![0.0; n].into(), Color32::BLUE));
             d.channels_changed();
         }
         app.dispatch(cmd.clone());

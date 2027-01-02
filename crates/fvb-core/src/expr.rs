@@ -1104,6 +1104,41 @@ pub fn says_value(src: &str) -> bool {
     Expr::parse_channels(src, &AnyName).is_ok_and(|e| e.root.as_ref().is_ok_and(|n| says(n) == Says::Value))
 }
 
+/// Whether the channel formula `src` multiplies or divides channels by one another: a power, an impedance, any other product or
+/// quotient, and whatever holds one. Its complex value is one that no channel's wave has.
+pub fn multiplies_channels(src: &str) -> bool {
+    Expr::parse_channels(src, &AnyName).is_ok_and(|e| e.root.as_ref().is_ok_and(|n| multiplies(n)))
+}
+
+fn multiplies(n: &Node) -> bool {
+    match n {
+        Node::Num(_) | Node::Pi | Node::Null | Node::Var(_) | Node::Chan(_) | Node::ChanLate(_) => false,
+        Node::Neg(a) => multiplies(a),
+        Node::List(items) => items.iter().any(multiplies),
+        Node::Bin(op, a, b) => {
+            let product = match op {
+                0x03 | 0x04 => over_channel(a) && over_channel(b),
+                0x05 => over_channel(a),
+                _ => false,
+            };
+            product || multiplies(a) || multiplies(b)
+        }
+        Node::Call(_, _, _, args) => stands(n) || args.iter().any(multiplies),
+    }
+}
+
+/// Whether a channel is in `n`.
+fn over_channel(n: &Node) -> bool {
+    match n {
+        Node::Num(_) | Node::Pi | Node::Null | Node::Var(_) => false,
+        Node::Chan(_) | Node::ChanLate(_) => true,
+        Node::Neg(a) => over_channel(a),
+        Node::List(items) => items.iter().any(over_channel),
+        Node::Bin(_, a, b) => over_channel(a) || over_channel(b),
+        Node::Call(_, _, _, args) => args.iter().any(over_channel),
+    }
+}
+
 /// Every identifier is a channel: only the formula's shape is read.
 struct AnyName;
 
@@ -1620,7 +1655,17 @@ mod complex_div_tests {
 
 #[cfg(test)]
 mod says_value_tests {
-    use super::says_value;
+    use super::{multiplies_channels, says_value};
+
+    #[test]
+    fn products_and_quotients_of_channels_are_told() {
+        for f in ["Ua*Ia", "Ua/Ia", "(Ua+1)/(2*Ia)", "Mod:(Ua/Ia)[Ohm]", "1+Mod:(-(Ua*Ia))", "Ua^2", "Mod:(Pf: (Ia, Ua))", "Zl: (Ua, Ia, Ib, 0.1)*2", "sqrt:(Ua*Ia)"] {
+            assert!(multiplies_channels(f), "{f}");
+        }
+        for f in ["Ua", "Ua+1", "Ua*2-Ia/3", "2^3*Ua", "Mod:(Ua+Ia)", "I1: (Ia, Ib, Ic)", "5/2", "", "((("] {
+            assert!(!multiplies_channels(f), "{f}");
+        }
+    }
 
     #[test]
     fn a_formula_that_gives_a_value_says_so() {

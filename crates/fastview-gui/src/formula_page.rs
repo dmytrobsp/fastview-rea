@@ -251,7 +251,7 @@ impl App {
                             // channel before it.
                             let place = d.kind0_order().len();
                             let color = crate::app::channel_color(&c.name, "", place);
-                            let mut cc = crate::app::Computed::new(c.name.clone(), c.formula.clone(), Vec::new(), color);
+                            let mut cc = crate::app::Computed::new(c.name.clone(), c.formula.clone(), Default::default(), color);
                             cc.unit.clone_from(&c.unit);
                             cc.take_values(c);
                             cc.order = d.new_lane_number();
