@@ -176,6 +176,7 @@ fn chain(seed: u64) -> [usize; 3] {
                 let waits = !d.pending.is_empty() || d.rec_diff.retimed;
                 let keys: Vec<ChanKey> = (0..na).map(ChanKey::Analog).chain((0..nc).map(ChanKey::Computed)).chain((0..17).map(ChanKey::Digital).filter(|k| matches!(k, ChanKey::Digital(i) if *i < d.osc.digital.len()))).collect();
                 let was: Vec<(String, Option<Vec<Complex64>>)> = keys.iter().map(|&k| (d.key_name(k), angle(d, &of_own, k))).collect();
+                let units: Vec<(String, f64)> = d.computed.iter().map(|c| (c.name.clone(), fvb_core::units::normalize(c.unit.trim()).mult)).collect();
                 let target = dir.path().join(format!("s{step}.{}", if cff { "cff" } else { "cfg" }));
                 let saved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.save_doc_with(0, &target, how)));
                 match saved {
@@ -220,11 +221,8 @@ fn chain(seed: u64) -> [usize; 3] {
                             assert!(!told(false), "{tag}: {name} has its angle, and the window said it would not");
                             count[1] += 1;
                             if even && !waits && z.len() == y.len() {
-                                let k = y.iter().zip(z).filter(|(a, b)| a.is_finite() && b.is_finite() && a.norm() > 0.0 && b.norm() > 0.0).map(|(a, b)| a.norm() / b.norm()).collect::<Vec<_>>();
-                                let mut sorted = k.clone();
-                                sorted.sort_by(f64::total_cmp);
                                 // (The unit's prefix.)
-                                let unit = sorted.get(sorted.len() / 2).map_or(1.0, |m| 1000f64.powf((m.log10() / 3.0).round()));
+                                let unit = units.iter().find(|u| u.0.trim() == name).map_or(1.0, |u| u.1);
                                 let mut sizes: Vec<f64> = z.iter().map(|z| z.norm() * unit).filter(|z| *z > 0.0 && z.is_finite()).collect();
                                 sizes.sort_by(f64::total_cmp);
                                 let middle = sizes.get(sizes.len() / 2).copied().unwrap_or_default();
@@ -232,7 +230,7 @@ fn chain(seed: u64) -> [usize; 3] {
                                 let peak = d.osc.analog.iter().find(|c| c.id.trim() == name).map_or(0.0, |c| 1e-3 * c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())) + 2.0 * c.step().abs());
                                 // (Where a merge has added time there is no signal, and its formula may have given one.)
                                 let silent = |k: usize| d.osc.analog.iter().any(|c| c.id.trim() == name && c.samples[k] == 0.0);
-                                let off = |(k, (a, b)): &(usize, (&Complex64, &Complex64))| !(a.norm() == 0.0 && silent(*k)) && a.is_finite() && b.is_finite() && (*a - *b * unit).norm() > 0.1 * (*b * unit).norm() + 0.01 * middle + peak + 1e-9;
+                                let off = |(k, (a, b)): &(usize, (&Complex64, &Complex64))| !(a.norm() == 0.0 && silent(*k)) && b.norm() > 0.0 && a.is_finite() && b.is_finite() && (*a - *b * unit).norm() > 0.1 * (*b * unit).norm() + 0.01 * middle + peak + 1e-9;
                                 let far: Vec<_> = y.iter().zip(z).enumerate().filter(off).collect();
                                 assert!(far.len() <= y.len() / 10, "{tag}: {name}: {} angles of {} are others: {:?} {:?} by {unit}", far.len(), y.len(), far.first(), far.last());
                             }

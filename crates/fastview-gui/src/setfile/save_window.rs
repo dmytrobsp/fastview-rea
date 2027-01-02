@@ -277,11 +277,11 @@ impl Told {
         if !counts.is_empty() {
             out.push(tr_args("save-note-counts", &[("names", counts.into())]));
         }
-        // An angle is lost only where what it is worked out from gets another scale; the whole save is tried for that. (What
-        // FLOAT32 rounds is far under what an angle bears.)
+        // An angle is lost only where what it is worked out from gets another scale, or is rounded; the whole save is tried for
+        // that. (What FLOAT32 rounds is little, but not beside the noise that a steady channel's phasor is.)
         let one: Vec<usize> = self.complex.iter().copied().filter(|j| how.complex == ComplexAs::One || !self.asked.contains(j)).collect();
         let anew = |i: usize| found.rounded.contains(&i) || found.limits.iter().any(|l| l.0 == d.osc.analog[i].id);
-        if found.lost.is_none() && (!mixed && d.groups_are_exact() && (single || !d.angles_are_over(&one, &anew)) || one.is_empty() && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
+        if found.lost.is_none() && (!mixed && d.groups_are_exact() && !d.angles_are_over(&one, &anew) || one.is_empty() && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
             found.lost = Some(String::new());
         }
         if found.lost.is_none() && tried {

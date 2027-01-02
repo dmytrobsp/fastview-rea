@@ -120,7 +120,11 @@ impl Shown {
                     },
                     scale: kept.then(|| (c.a, c.b, c.raw_unit.clone())),
                     ohms: (ohm && (d.chans[at].foreign || converted.is_some() && !kept)).then(|| {
-                        let values: Vec<f64> = whole(c);
+                        // (What stood for no value is none for the limit either.)
+                        let values: Vec<f64> = match stood {
+                            Some(l) => c.samples.iter().map(|v| if v.abs() >= l - c.step().abs() { f64::NAN } else { *v }).collect(),
+                            None => whole(c),
+                        };
                         let pair = d.other_part(at).filter(|_| converted.is_some()).map(|(j, _)| {
                             let z = values.iter().zip(whole(&d.osc.analog[j])).map(|(a, b): (&f64, f64)| num_complex::Complex64::new(*a, b));
                             z.map(|z| if z.is_finite() { z } else { num_complex::Complex64::new(f64::NAN, f64::NAN) }).collect::<Vec<_>>()

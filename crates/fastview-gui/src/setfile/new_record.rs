@@ -28,6 +28,8 @@ struct Split {
 pub(super) struct NewRecord {
     /// The names in the file: analog, then digital.
     names: Vec<String>,
+    /// The names of the analog ones as they are shown.
+    shown: Vec<String>,
     /// The channels made of formula channels, after those of the record.
     made: Vec<AnalogChannel>,
     /// The channels made into two.
@@ -394,7 +396,7 @@ impl Doc {
     pub(super) fn angles_lost(&self, how: ComplexAs, from: Option<FileType>) -> String {
         let mut new = self.new_record(how);
         let _ = new.record(self, from);
-        complex::some_of(new.lost.iter().map(|&i| new.names[i].clone()))
+        complex::some_of(new.lost.iter().map(|&i| new.shown[i].clone()))
     }
 
     /// The impedances that a file of the record's type cuts or lets stand for samples without a value
@@ -746,6 +748,7 @@ impl Doc {
         self.forget_gone(&mut tree, &set_keys);
         NewRecord {
             names: in_file,
+            shown: taken,
             made,
             split,
             tree,
