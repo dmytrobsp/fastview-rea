@@ -85,6 +85,12 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
   those bounds (`crates/fvb-core/src/trig.rs`), so such results can differ in the last digits between platforms.
   The signal maths never reaches such angles. ([#116](https://github.com/dmytrobsp/fastview-rea/issues/116),
   [#131](https://github.com/dmytrobsp/fastview-rea/issues/131))
+- **Percent of a first harmonic that is not there.** Without the frequency correction a window is a period of the nominal
+  frequency, so where the network's is another one something of each harmonic is in the others: a channel without a first
+  harmonic shows a small one, and the others in large percentages of it. With «Частота для корекції розрахункових значень»
+  the window is the measured period; the little that is left of smooth curves is told from a first harmonic and reads «—», but a
+  curve with corners or steps (a rectified current, a pulse) can still show such percentages at some samples
+  ([#660](https://github.com/dmytrobsp/fastview-rea/issues/660)).
 
 ## Windows and panes
 
