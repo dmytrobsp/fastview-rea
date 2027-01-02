@@ -11,7 +11,7 @@ views fault records (COMTRADE), computes and analyses channels, and plots protec
 
 ## What it does
 
-**Oscillogram.** Records open in tabs, each with lanes of analog and discrete channels: per-channel scaling, every
+**Oscillogram.** Records open in tabs (Ctrl+Tab goes to the next one, a dot marks unsaved changes), each with lanes of analog and discrete channels: per-channel scaling, every
 sample drawn, value modes per channel (instantaneous, RMS, first harmonic), invert / remove DC / ADC counts, channel
 groups, display limits (the range a channel is drawn in, set for all the selected ones at once), five visors with
 their readouts in the status bar, comments (a moment, a level line, an area), rectangle zoom, and added time axes that
@@ -141,7 +141,7 @@ crates/
     diagwin/       the diagram windows: toolbar, drop-down lists, tables, the characteristics' panel, a file per diagram
     popmenu.rs     menus
     diaginst.rs paneid.rs   each diagram's own state, diagram numbers
-    views/doc_area.rs       document tab groups
+    views/doc_area.rs       document tab groups     doctabs.rs   the record tabs, Ctrl+Tab
     views/dock_ui.rs        docking of the diagram panes
     views/outside.rs        diagram windows outside the main window
     widgets/       toolkit without the application: dialog window, controls, property grid, scroll bar, tree, text

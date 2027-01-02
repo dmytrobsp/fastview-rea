@@ -52,7 +52,8 @@ fn soft(shape: &Shape, clip: Rect, ppp: f32, out: &mut Vec<String>) {
                 out.push(format!("bar {o:?}, {:?}", r.fill));
             }
         }
-        Shape::LineSegment { points: [a, b], stroke } if hair(stroke.width, ppp) && a != b && *stroke != Stroke::NONE.into() => {
+        // (A dashed line may end in a dash of no length, of which its direction cannot be told.)
+        Shape::LineSegment { points: [a, b], stroke } if hair(stroke.width, ppp) && a.distance(*b) > 0.01 && *stroke != Stroke::NONE.into() => {
             let w = stroke.width;
             let (v, from, to) = if a.y == b.y {
                 (a.y, clip.min.y, clip.max.y)
@@ -252,6 +253,23 @@ const SCENES: &[Scene] = &[
             a.add_doc(app::Doc::new(osc, "second".into()));
         },
         |w| drawn(w, "second")
+    ),
+    scene!(
+        "four records in two tab groups",
+        |a| {
+            for n in ["ПС-1 02.03.cfg", "ДЗ Л-3 пуск.cff", "Т-1 диф.cfg"] {
+                let osc = fvb_core::comtrade::parse(app::DEMO_CFG, app::DEMO_DAT).unwrap();
+                a.add_doc(app::Doc::new(osc, n.into()));
+            }
+            (a.docs[2].mdi_group, a.docs[3].mdi_group) = (1, 1);
+            a.docs[0].set.modified = true;
+            for p in [app::Pane::Circle, app::Pane::Differential, app::Pane::Vector, app::Pane::Frequency] {
+                if a.pane_checked(p) {
+                    a.dispatch(C::TogglePane(p));
+                }
+            }
+        },
+        |w| w.app.geo.mdi_strips.len() == 2 && w.app.geo.doc_tab_rects.iter().all(|r| r.width() > 0.0)
     ),
     scene!(
         "circle diagram with characteristics",

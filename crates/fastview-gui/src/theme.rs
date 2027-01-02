@@ -39,6 +39,10 @@ pub const SUNKEN: Color32 = Color32::from_rgb(0xF1, 0xF3, 0xF6);
 pub const PRESSED: Color32 = Color32::from_rgb(0xE4, 0xE8, 0xEE);
 /// Backgrounds.
 pub const WINDOW: Color32 = Color32::WHITE;
+/// The record tabs' strip, a tab of it under the pointer, the ✕ of a tab that is not in front (#647).
+pub const TAB_STRIP: Color32 = Color32::from_rgb(0xF6, 0xF7, 0xF9);
+pub const TAB_HOVER: Color32 = Color32::from_rgb(0xE9, 0xEC, 0xF1);
+pub const TAB_CROSS: Color32 = Color32::from_rgb(0xA9, 0xB0, 0xBA);
 /// Focus ring, a checked button's outline, selection.
 pub const ACCENT: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
 /// A checked button's fill, the selected header.

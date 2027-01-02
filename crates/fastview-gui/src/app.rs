@@ -139,57 +139,6 @@ pub fn about_lines() -> [String; 3] {
     [tr("about-line-1"), "COMTRADE Analysis & Synthesis Tool".into(), "for Oscillogram Records".into()]
 }
 
-/// The colours document tabs take automatically (a screen of more than 256
-/// colours), in order.
-pub const TAB_COLORS: [(u8, u8, u8); 16] = [
-    (197, 212, 242),
-    (255, 220, 120),
-    (190, 206, 161),
-    (240, 160, 161),
-    (188, 168, 225),
-    (156, 193, 182),
-    (247, 184, 134),
-    (217, 173, 194),
-    (165, 194, 215),
-    (179, 166, 190),
-    (234, 214, 163),
-    (246, 250, 125),
-    (181, 233, 157),
-    (95, 195, 207),
-    (193, 131, 131),
-    (202, 202, 213),
-];
-
-/// The two counters behind the tab colours (the last index given and a
-/// counter; both start at 0 and are shared by every tab control of the
-/// process).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TabAuto {
-    pub last: usize,
-    pub counter: usize,
-}
-
-impl TabAuto {
-    /// The colour of a tab without one at position `pos`, whose left
-    /// neighbour has colour `prev`: `pos` mod 16, unless that
-    /// is the last index given or the neighbour's colour — then the next
-    /// counter value mod 16, each time.
-    pub fn assign(&mut self, pos: usize, prev: Option<usize>) -> usize {
-        let n = TAB_COLORS.len();
-        let mut idx = pos % n;
-        if idx == self.last {
-            self.counter += 1;
-            idx = self.counter % n;
-        }
-        if prev.is_some_and(|p| TAB_COLORS[p] == TAB_COLORS[idx]) {
-            self.counter += 1;
-            idx = self.counter % n;
-        }
-        self.last = idx;
-        idx
-    }
-}
-
 /// The keyboard focus as copy's picture sees it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CopyFocus {
@@ -1100,9 +1049,6 @@ pub struct Doc {
     /// The element under the pointer, drawn selected: set by
     /// a pointer move over the plot, kept when the pointer leaves it.
     pub comment_hot: Option<usize>,
-    /// Its tab's colour, an index into [`TAB_COLORS`], given when the tab
-    /// is first laid out.
-    pub tab_color: Option<usize>,
     /// A number of its own (its MDI child window), kept while others close.
     pub serial: u64,
     /// Its MDI tab group, 0 the first (`crate::mdi`).
@@ -1331,7 +1277,6 @@ impl Doc {
             visor_last: Default::default(),
             comments: Vec::new(),
             comment_hot: None,
-            tab_color: None,
             serial: 0,
             mdi_group: 0,
             front_stamp: 0,
@@ -2398,7 +2343,7 @@ impl DocSnapshot {
             hdr_saved: _, before_paste: _,
             // The document's identity: its file as opened or saved, its tab.
             name: _, path: _, rec_path: _, opened_from: _, cff: _, read_enc: _,
-            serial: _, mdi_group: _, front_stamp: _, tab_color: _,
+            serial: _, mdi_group: _, front_stamp: _,
             // How the record is looked at and printed: which visors show, the tool in hand, the scrolling, the band,
             // what the hide buttons hid, the print ticks.
             v_shown: _, visor_last: _, v1_placed: _, comment_mode: _, hscroll_pos: _, vscroll: _, vbar_pos: _, diff_band: _,
@@ -3028,18 +2973,23 @@ impl App {
         self.view = View::Oscillogram;
     }
 
-    /// Close document `i` without asking.
+    /// Close document `i` without asking. Another one than the active one: that stays active. The active one: the tab after
+    /// it in its tab group comes, or the one before it, if it was the last; with its group empty, the front record of the
+    /// group before (of the next, if it was the first), which takes its room.
     pub fn close_doc_now(&mut self, i: usize) {
         if i < self.docs.len() {
-            let g = self.docs.remove(i).mdi_group;
+            let active = self.active_doc().map(|d| d.serial);
+            let g = self.docs[i].mdi_group;
+            let in_group = |app: &App| (0..app.docs.len()).filter(|&k| app.docs[k].mdi_group == g).collect::<Vec<_>>();
+            let place = in_group(self).iter().position(|&k| k == i).unwrap_or(0);
+            self.docs.remove(i);
             // Indices shift: re-bind the settings sync on the next frame.
             self.setfile.sync = None;
-            self.active = if self.docs.is_empty() {
-                None
-            } else {
-                // The group's next document in front, else another group's.
-                self.group_front(g).or(Some(i.min(self.docs.len() - 1)))
-            };
+            self.active = active.and_then(|s| self.doc_by_serial(s));
+            if self.active.is_none() {
+                let row = in_group(self);
+                self.active = row.get(place).or(row.last()).copied().or_else(|| self.group_front(if g > 0 { g - 1 } else { g + 1 })).or(self.docs.len().checked_sub(1));
+            }
             self.prune_groups();
         }
     }
@@ -3459,10 +3409,8 @@ impl App {
     pub fn accel_commands(&mut self, events: &[egui::Event], edit: (u8, u8), plain: bool) -> Vec<Command> {
         let mut cmds = Vec::new();
         let (mut edit_copies, mut edit_pastes) = edit;
-        // No MDI keys: Windows' MDI keys (Ctrl+F4 / Ctrl+F6 / Ctrl+Tab)
-        // act through a child window's system menu, which the tabbed
-        // documents have not — Ctrl+Tab and Ctrl+F4 do
-        // nothing with two documents open.
+        // Ctrl+Tab and Ctrl+Shift+Tab, the next and the previous record, are no commands of this table: they are taken
+        // before it ([`App::record_keys`], #647). Ctrl+F4 and Ctrl+F6 do nothing.
         // Each key by the modifiers it came with: in a slow frame Ctrl
         // may be up again by the frame's end (the software runner).
         // `Copy` / `Paste` come only from their shortcuts (Ctrl+Shift
@@ -4594,25 +4542,6 @@ mod tests {
         d.computed.clear();
         d.channels_changed();
         assert!(fvb_core::freqcorr::of(&d.osc).is_none());
-    }
-
-    /// The tab auto colours with both counters at 0: the first tab is the
-    /// yellow (index 1), the next ones step on; a tab
-    /// opened after a close takes its position's colour unless the last
-    /// one given or its neighbour has it.
-    #[test]
-    fn tab_auto_colours_step_on_and_fill_freed_positions() {
-        let mut t = TabAuto::default();
-        assert_eq!([t.assign(0, None), t.assign(1, Some(1)), t.assign(2, Some(2))], [1, 2, 3]);
-        assert_eq!(TAB_COLORS[1], (255, 220, 120));
-        // Tabs [1, 3] after closing the middle one: position 2 is free.
-        assert_eq!(t.assign(2, Some(3)), 2);
-        // Tabs [1] alone: position 1 clashes with its neighbour → counter.
-        let mut t = TabAuto { last: 2, counter: 3 };
-        assert_eq!(t.assign(1, Some(1)), 4);
-        // Wraps after sixteen.
-        let mut t = TabAuto { last: 0, counter: 15 };
-        assert_eq!(t.assign(16, None), 0);
     }
 
     #[test]

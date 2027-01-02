@@ -19,6 +19,7 @@ impl App {
     /// (#407).
     fn view_oscillogram(&mut self, ctx: &egui::Context) {
         let pal = crate::theme::palette();
+        self.geo.dotted.clear();
         // With no document the MDI client shows its own colour, nothing else.
         if self.docs.is_empty() {
             self.lane_menu = None;
@@ -35,9 +36,9 @@ impl App {
         // view takes the click as well (the visor moves).
         let press = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
         // Not on a group's ▾ button: that press activates nothing (the
-        // title stays, the button holds the focus).
-        let on_list_button = |p: egui::Pos2| self.geo.list_buttons.iter().any(|r| r.contains(p));
-        if let Some(p) = press.filter(|&p| ctx.layer_id_at(p).is_some_and(|l| l.order == egui::Order::Background) && !on_list_button(p)) {
+        // title stays, the button holds the focus). Nor on a ✕: it closes its record, the active one stays.
+        let on_button = |p: egui::Pos2| self.geo.list_buttons.iter().chain(self.geo.tab_crosses.iter().map(|c| &c.1)).any(|r| r.contains(p));
+        if let Some(p) = press.filter(|&p| ctx.layer_id_at(p).is_some_and(|l| l.order == egui::Order::Background) && !on_button(p)) {
             if let Some(h) = self.geo.mdi_rects.iter().position(|r| r.contains(p)) {
                 if self.active_doc().map(|d| d.mdi_group) != Some(h) {
                     if let Some(f) = self.group_front(h) {
@@ -55,6 +56,7 @@ impl App {
             let n = self.group_count();
             self.geo.mdi_strips = vec![egui::Rect::NOTHING; n];
             self.geo.list_buttons = vec![egui::Rect::NOTHING; n];
+            self.geo.tab_crosses.clear();
             self.mdi.doc_list_open = false;
             // The active group last: what the frame keeps of a view this
             // pass is the active document's.
@@ -62,15 +64,22 @@ impl App {
             for g in (0..n).filter(|&g| g != active_g).chain([active_g]) {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(self.geo.mdi_rects[g]).id_salt(("fv_mdi_group", g)));
                 let front = self.group_front(g);
-                let real = std::mem::replace(&mut self.active, front);
+                // By its serial: a tab moved in the strip shifts the records' numbers.
+                let real = self.active_doc().map(|d| d.serial);
+                (self.active, self.mdi.activated) = (front, false);
                 self.doc_group_ui(&mut child, g, g == active_g);
-                // Unless the group's own strip changed it.
-                if self.active == front {
-                    self.active = real;
+                // Unless the group's own strip activated a record, the front one it had too.
+                if !self.mdi.activated {
+                    self.active = real.and_then(|s| self.doc_by_serial(s));
                 }
             }
             for g in 0..n.saturating_sub(1) {
                 self.group_edge(ui, g);
+            }
+            // A ✕ pressed in a strip: with every group drawn and the active record in its place again. Not while a question or a
+            // save is there, which has no dialog over the tabs yet in the pass it begins in.
+            if let Some(i) = self.mdi.close.take().and_then(|s| self.doc_by_serial(s)).filter(|_| self.setfile.prompt.is_none()) {
+                self.dispatch(crate::app::Command::CloseDoc(i));
             }
             // A lane menu belongs to the document whose view opened it (a menu is opened only in the active view):
             // it closes once that document is closed, is no group's front document any more (its view is not
@@ -88,25 +97,19 @@ impl App {
     /// as the active one: the tab strip, the view (or the preview, in the active group), the border.
     fn doc_group_ui(&mut self, ui: &mut egui::Ui, g: usize, front_is_active: bool) {
         let pal = crate::theme::palette();
-        let edge = egui::Stroke::new(1.0f32, pal.line);
-        egui::Frame::none().fill(pal.window).stroke(edge).inner_margin(egui::Margin::same(1.0)).show(ui, |ui| {
+        egui::Frame::none().fill(pal.window).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        // 23 pt (design 1): a 3 pt gap, the 19 pt tabs, the strip's 1 pt line.
+        // The tabs' strip right at the group's top, over its whole width (#647).
         egui::TopBottomPanel::top(if g == 0 { egui::Id::new("fv_doc_tabs") } else { egui::Id::new(("fv_doc_tabs", g)) })
-            .exact_height(crate::dpi::s(23.0))
+            .exact_height(crate::dpi::s(crate::doctabs::TAB_H))
             .show_separator_line(false)
             .frame(egui::Frame::none())
-            .show_inside(ui, |ui| {
-                let r = ui.max_rect();
-                ui.painter().rect_filled(r, 0.0, pal.sunken);
-                ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, pal.line));
-                self.doc_tabs(ui, g, front_is_active);
-            });
+            .show_inside(ui, |ui| self.doc_tabs(ui, g, front_is_active));
         egui::CentralPanel::default()
             // No frame in the tab's colour (#407), no margin round the view: its client edge is one 1 px rule at the
-            // left, right and bottom; the strip's own line is the rule at the top.
-            .frame(egui::Frame::none())
+            // left, right and bottom, 1 px in from the group's; the strip's own line is the rule at the top.
+            .frame(egui::Frame::none().inner_margin(egui::Margin { top: 0.0, ..egui::Margin::same(1.0) }))
             .show_inside(ui, |ui| {
                 let edge = ui.available_rect_before_wrap();
                 egui::Frame::none().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(crate::dpi::s(2.0))).show(ui, |ui| {

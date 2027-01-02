@@ -5,8 +5,7 @@
 //! after it, vertical unless the groups already run horizontally. Over the
 //! last 40 px of a group's right (bottom) edge the drag offers that half
 //! as a new group. An emptied group's room goes to the one
-//! before it (the next, if it was first). A tab that changes
-//! group is a new tab there and takes a new colour (the next auto colour).
+//! before it (the next, if it was first).
 
 use crate::app::App;
 use eframe::egui::{Pos2, Rect};
@@ -79,7 +78,6 @@ impl App {
     pub fn move_to_group(&mut self, i: usize, g: usize) {
         let mut d = self.docs.remove(i);
         d.mdi_group = g;
-        d.tab_color = None;
         self.docs.push(d);
         self.active = Some(self.docs.len() - 1);
         // Indices shift (as a close does).
@@ -288,6 +286,64 @@ mod tests {
         app.docs.iter().map(|d| (d.serial, d.mdi_group)).collect()
     }
 
+    /// Closing a record that is not the active one leaves the active one active, wherever the closed one stands: before it
+    /// (the numbers shift) or after it, in its group or in another one. The active one closed: the tab after it.
+    #[test]
+    fn closing_another_record_keeps_the_active_one() {
+        for split in [false, true] {
+            for (closed, active) in [(1, 2), (1, 3), (2, 3), (3, 1), (2, 1), (3, 2)] {
+                let mut app = three();
+                if split {
+                    app.drop_doc_tab(at(&app, 3), pos2(700.0, 700.0));
+                }
+                app.active = Some(at(&app, active));
+                app.touch_front();
+                app.close_doc_now(at(&app, closed));
+                assert_eq!(app.active_doc().map(|d| d.serial), Some(active), "split {split}: {closed} closed");
+            }
+        }
+        let mut app = three();
+        for s in [3, 1, 2] {
+            app.active = Some(at(&app, s));
+            app.touch_front();
+        }
+        app.close_doc_now(at(&app, 2));
+        assert_eq!(app.active_doc().map(|d| d.serial), Some(3), "the tab after it");
+    }
+
+    /// The active record closed: the tab after it in its group comes, the one before it after the last; with its group empty,
+    /// the front record of the group before (of the next, if it was the first), which takes its room. By the tabs, however the
+    /// groups' records are mixed in the list.
+    #[test]
+    fn closing_the_active_record_brings_its_neighbour_in_the_group() {
+        // The groups 1 2 5 | 3 4 6 | 7, in the list mixed; another one of the group was in front later than the one that comes.
+        let mixed = [(3, 1), (1, 0), (7, 2), (4, 1), (2, 0), (6, 1), (5, 0)];
+        let with = |list: &[(u64, usize)], order: &[u64]| {
+            let mut app = App::new();
+            for _ in list {
+                app.dispatch(Command::Demo);
+            }
+            for (d, &(s, g)) in app.docs.iter_mut().zip(list) {
+                (d.serial, d.mdi_group, d.front_stamp) = (s, g, 0);
+            }
+            for &s in order {
+                app.active = Some(at(&app, s));
+                app.touch_front();
+            }
+            app
+        };
+        for (closed, comes, before) in [(1, 2, [2, 5]), (2, 5, [5, 1]), (5, 2, [2, 1]), (3, 4, [4, 6]), (4, 6, [6, 3]), (6, 4, [4, 3]), (7, 4, [6, 4])] {
+            let mut app = with(&mixed, &[before[0], before[1], closed]);
+            app.close_doc_now(at(&app, closed));
+            assert_eq!(app.active_doc().map(|d| d.serial), Some(comes), "{closed} closed");
+        }
+        // The first group empty: the next one's front record.
+        let mut app = with(&[(2, 1), (3, 1), (4, 2), (1, 0)], &[4, 3, 1]);
+        app.close_doc_now(at(&app, 1));
+        assert_eq!(app.active_doc().map(|d| d.serial), Some(3));
+        assert_eq!(groups(&app), [(2, 0), (3, 0), (4, 1)]);
+    }
+
     /// Three documents in a 1552 px area: the third tab
     /// let go over the view makes a second group (791 | 761); the second
     /// then over its own group's view a group between (403 | 403 | 746);
@@ -300,7 +356,6 @@ mod tests {
         app.drop_doc_tab(at(&app, 3), pos2(700.0, 700.0));
         assert_eq!(groups(&app), [(1, 0), (2, 0), (3, 1)]);
         assert_eq!(app.active, Some(at(&app, 3)));
-        assert_eq!(app.docs[at(&app, 3)].tab_color, None, "a new tab, a new colour");
         app.layout_groups(area);
         assert_eq!(app.mdi.widths, [791.0, 761.0]);
         assert_eq!((app.geo.mdi_wins[0].right(), app.geo.mdi_wins[1].left()), (791.0, 791.0), "the first group's edge inside its window");

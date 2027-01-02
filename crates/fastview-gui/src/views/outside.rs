@@ -1281,6 +1281,7 @@ impl App {
         let counts = self.outside_keys(head);
         let edit = cctx.wants_keyboard_input();
         let kept = cctx.input_mut(|i| crate::winkeys::correct(&mut i.events, counts, edit));
+        self.record_keys(cctx, !self.slots.modal_up && self.print.preview.is_none());
         if !self.slots.modal_up && self.print.preview.is_none() {
             self.handle_keys_with(cctx, kept);
             // The visor keys go to the active record's view, as if it had the focus (decision 8): not while a text
@@ -2882,6 +2883,51 @@ mod tests {
         out.child(vec![arrow(egui::Key::ArrowLeft, egui::Modifiers::ALT)]);
         assert_eq!(out.app.active_doc().unwrap().main_cursor, at(&view).0, "Alt+← is a WM_SYSKEYDOWN");
         assert_eq!(out.app.outside.raised, raised, "a key raises no window");
+    }
+
+    /// Ctrl+Tab in an outside window (#647): the next record, also out of a field there, which loses the focus with what was
+    /// typed; the visor keys then go to that record. Nothing with a menu of that window open, or one of the main window.
+    #[test]
+    fn ctrl_tab_in_an_outside_window_changes_the_record() {
+        let tab = |mods| vec![event::key_mod(egui::Key::Tab, mods)];
+        let (next, back) = (egui::Modifiers::CTRL, egui::Modifiers { shift: true, ..egui::Modifiers::CTRL });
+        let mut w = outside_diagram_focused(3, 6);
+        w.app.dispatch(Command::Demo);
+        w.app.dispatch(Command::ActivateDoc(0));
+        w.idle(3);
+        let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
+        w.child(click(canvas.center(), egui::PointerButton::Primary));
+        w.child(tab(next));
+        w.idle(1);
+        assert_eq!((w.app.active, w.app.chrome.copy_focus), (Some(1), CopyFocus::View));
+        let d = w.app.active_doc_mut().unwrap();
+        (d.xscale, d.first, d.main_cursor, d.v_shown, d.v1_placed) = (Some(1.0), 0, 3, [true, true, false], true);
+        w.child(vec![arrow(egui::Key::ArrowRight, egui::Modifiers::NONE)]);
+        assert_eq!(w.app.docs[1].main_cursor, 4, "the keys go to its view");
+        // Out of a text field of the window.
+        let field = egui::Id::new("a text field");
+        w.stand_in(PaneId::VECTOR).1.memory_mut(|m| m.request_focus(field));
+        w.child(tab(back));
+        assert_eq!(w.app.active, Some(0));
+        assert_eq!(w.stand_in(PaneId::VECTOR).1.memory(|m| m.focused()), None);
+        // A list of a diagram's toolbar open in the window; then the list of records open in the main one.
+        w.app.panes.activate(PaneId::CIRCLE);
+        w.idle(2);
+        let button = w.app.insts[PaneId::CIRCLE].toolbar.expect("the circle diagram").left_top() + egui::vec2(30.0, 20.0);
+        w.child(click(button, egui::PointerButton::Primary));
+        w.child(vec![]);
+        assert!(w.app.open_list(PaneId::CIRCLE).is_some(), "the list is open");
+        w.child(tab(next));
+        assert!(w.app.active == Some(0) && w.app.open_list(PaneId::CIRCLE).is_some(), "a list of the window");
+        w.child(vec![event::key(egui::Key::Escape)]);
+        w.idle(3);
+        assert!(w.app.open_list(PaneId::CIRCLE).is_none());
+        let list = w.app.geo.list_buttons[0].center();
+        w.frame(click(list, egui::PointerButton::Primary));
+        w.idle(1);
+        assert!(w.app.mdi.doc_list_open);
+        w.child(tab(next));
+        assert!(w.app.active == Some(0) && w.app.mdi.doc_list_open, "a list of the main window");
     }
 
     /// Review of final-fixes-2, Minor 4: a text field (any focused widget) in the outside window keeps the arrows;

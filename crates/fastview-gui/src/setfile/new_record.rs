@@ -1125,7 +1125,7 @@ impl App {
         d.rx_pairs = pairs("Circle Chart", recset::CIRCLE_KEYS).into_iter().map(|p| ChanPair { a: p.a, b: p.b, on: p.visible }).collect();
         d.dif_pairs = pairs("Diff Chart", recset::DIFF_KEYS).into_iter().map(|p| ChanPair { a: p.b, b: p.a, on: p.visible }).collect();
 
-        (d.serial, d.mdi_group, d.front_stamp, d.tab_color) = (was.serial, was.mdi_group, was.front_stamp, was.tab_color);
+        (d.serial, d.mdi_group, d.front_stamp) = (was.serial, was.mdi_group, was.front_stamp);
         (d.first, d.hscroll_pos, d.xscale, d.open_fit, d.vscroll, d.vbar_pos) = (seen.first, was.hscroll_pos, seen.xscale, seen.open_fit, was.vscroll, was.vbar_pos);
         (d.print_ticks, d.bad_name_noted) = (was.print_ticks, was.bad_name_noted);
         d.visor_last = seen.visor_last;

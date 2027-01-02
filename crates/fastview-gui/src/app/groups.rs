@@ -1,7 +1,7 @@
 //! The groups [`App`](super::App)'s fields are kept in, each with the values the program starts with (its `Default`).
 //! What fits no group (the documents, the library, the settings, a dialog family's own state) is a field of `App`.
 
-use super::{ChanKey, ColorTarget, CommentEdit, CopyFocus, PaneId, PaneMap, RectZoom, TabAuto};
+use super::{ChanKey, ColorTarget, CommentEdit, CopyFocus, PaneId, PaneMap, RectZoom};
 use eframe::egui;
 
 /// What the last frame drew and where, in points: hit tests, the copy pictures, the printing and the tests read it.
@@ -69,6 +69,10 @@ pub struct FrameGeo {
     pub mdi_strips: Vec<egui::Rect>,
     /// The document tabs this frame, in strip order.
     pub doc_tab_rects: Vec<egui::Rect>,
+    /// The records (`Doc::serial`) whose tabs this frame show the dot of unsaved changes.
+    pub dotted: Vec<u64>,
+    /// The ✕ of the record tabs as last drawn, by record (`Doc::serial`).
+    pub tab_crosses: Vec<(u64, egui::Rect)>,
     /// Each document group's ▾ button as last drawn.
     pub list_buttons: Vec<egui::Rect>,
 
@@ -112,6 +116,8 @@ impl Default for FrameGeo {
             mdi_rects: Vec::new(),
             mdi_strips: Vec::new(),
             doc_tab_rects: Vec::new(),
+            dotted: Vec::new(),
+            tab_crosses: Vec::new(),
             list_buttons: Vec::new(),
             kt_rects: Vec::new(),
             focus_other: Vec::new(),
@@ -259,12 +265,18 @@ pub struct MdiUi {
     pub vertical: bool,
     /// A document tab let go off its strip (its document's serial, where).
     pub drop: Option<(u64, egui::Pos2)>,
+    /// The record (`Doc::serial`) whose ✕ was pressed in the strip drawn last.
+    pub close: Option<u64>,
+    /// The strip drawn last made a record the active one.
+    pub activated: bool,
     /// The counter behind `Doc::front_stamp`.
     pub front_counter: u64,
-    /// The tabs' auto-colour state, one for the whole program.
-    pub tab_auto: TabAuto,
     /// A document group's ▾ list was open at the last frame.
     pub doc_list_open: bool,
+    /// A menu or a list of the main window was open as the frame began.
+    pub menu_open: bool,
+    /// How many records on (or back) Ctrl+Tab goes as the frame ends.
+    pub steps: i32,
     /// The view being drawn belongs to the active tab group (a group's view takes the keys only then; every other
     /// group's view is drawn with its own front document as the active one, #425). True outside the MDI groups.
     pub view_in_front: bool,
@@ -277,9 +289,12 @@ impl Default for MdiUi {
             len: 0.0,
             vertical: true,
             drop: None,
+            close: None,
+            activated: false,
             front_counter: 0,
-            tab_auto: TabAuto::default(),
             doc_list_open: false,
+            menu_open: false,
+            steps: 0,
             view_in_front: true,
         }
     }

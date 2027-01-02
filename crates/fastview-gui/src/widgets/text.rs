@@ -154,13 +154,7 @@ fn level(ctx: &egui::Context, runs: &[(&str, FontId)], words: &FontId, color: Co
         return centred;
     }
     let px = ctx.pixels_per_point();
-    // A face's ascent and how far under a glyph's place its baseline is (the foot of its "1").
-    let face = |font: &FontId| {
-        let g = ctx.fonts(|f| f.layout_no_wrap("1".into(), font.clone(), color));
-        let one = &g.rows[0].glyphs[0];
-        (one.font_impl_ascent, one.uv_rect.offset.y + one.uv_rect.size.y)
-    };
-    let base = face(words);
+    let base = face(ctx, words);
     // Where the words are in the centred row (a label with none of that face: as a line of it alone has them).
     let section = job.sections.iter().position(|s| s.format.font_id == *words);
     let placed = centred.rows[0].glyphs.iter().find(|g| Some(g.section_index as usize) == section);
@@ -169,12 +163,37 @@ fn level(ctx: &egui::Context, runs: &[(&str, FontId)], words: &FontId, color: Co
     let height = row + 2.0 / px;
     job.first_row_min_height = height;
     for (section, (_, font)) in job.sections.iter_mut().zip(runs) {
-        let (ascent, foot) = face(font);
+        let (ascent, foot) = face(ctx, font);
         let at = words_at + base.1 - foot;
         // (egui places a glyph by its face's ascent and, at the bottom, by what its line's height leaves of the row.)
         (section.format.line_height, section.format.valign) = (Some(ascent + height - at), egui::Align::Max);
     }
     ctx.fonts(|f| f.layout_job(job))
+}
+
+/// A face's ascent and how far under a glyph's place its baseline is (the foot of its "1").
+fn face(ctx: &egui::Context, font: &FontId) -> (f32, f32) {
+    let g = ctx.fonts(|f| f.layout_no_wrap("1".into(), font.clone(), Color32::WHITE));
+    let one = &g.rows[0].glyphs[0];
+    (one.font_impl_ascent, one.uv_rect.offset.y + one.uv_rect.size.y)
+}
+
+/// How far down a [`label`] its baseline is. A label of one face and one of several have it in different places in their
+/// rows: labels side by side are placed by it, not by their middles.
+pub(crate) fn baseline(ctx: &egui::Context, label: &egui::Galley) -> f32 {
+    let Some(glyph) = label.rows.first().and_then(|r| r.glyphs.first()) else { return 0.0 };
+    glyph.pos.y + face(ctx, &label.job.sections[glyph.section_index as usize].format.font_id).1
+}
+
+/// How far under the middle of a place labels side by side have their [`baseline`], so that those with numbers, those without
+/// and a semibold one stand on one line: that of plain words in the middle of a row with room for words and numbers.
+pub(crate) fn line_under_middle(ctx: &egui::Context, size: f32) -> f32 {
+    let (words, numbers) = (FontId::proportional(size), FontId::monospace(size));
+    let px = ctx.pixels_per_point();
+    let [words_h, numbers_h] = [&words, &numbers].map(|f| ctx.fonts(|fonts| fonts.layout_no_wrap("1".into(), f.clone(), Color32::WHITE).size().y));
+    let row = (words_h.max(numbers_h) * px + 2.0).ceil() / px;
+    let (ascent, foot) = face(ctx, &words);
+    ((ascent + (row - words_h) / 2.0) * px).round() / px + foot - row / 2.0
 }
 
 /// `t` in runs of numbers (true) and of what is not one: the digits, with a point, a comma or a minus inside or before

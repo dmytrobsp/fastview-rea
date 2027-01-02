@@ -120,7 +120,7 @@ fn formula_channels_are_channels_of_the_new_record() {
             d.rx_pairs = vec![crate::diagram::ChanPair { a: "Kv".into(), b: "Ia".into(), on: true }];
             d.dif_pairs = vec![crate::diagram::ChanPair { a: "Ia".into(), b: "Sum".into(), on: false }];
             d.selection = [kv, ChanKey::Digital(1)].into();
-            (d.first, d.xscale, d.vscroll, d.tab_color) = (37, Some(0.25), -12.0, Some(3));
+            (d.first, d.xscale, d.vscroll) = (37, Some(0.25), -12.0);
             // The lane of the kilovolts goes to the top.
             assert!(d.move_lanes(&[kv], 0));
         }
@@ -181,7 +181,7 @@ fn formula_channels_are_channels_of_the_new_record() {
         }
         assert_eq!(app.docs[0].settings_print(), reopened.docs[0].settings_print(), "{tag}: the tab is the file");
         let d = &app.docs[0];
-        assert_eq!((d.serial, d.first, d.xscale, d.vscroll, d.tab_color), (was.0, 37, Some(0.25), -12.0, Some(3)), "{tag}: looked at as before");
+        assert_eq!((d.serial, d.first, d.xscale, d.vscroll), (was.0, 37, Some(0.25), -12.0), "{tag}: looked at as before");
         assert_eq!(d.selection, [ChanKey::Analog(3), ChanKey::Digital(1)].into(), "{tag}");
         assert_eq!((d.path.as_deref(), d.title()), (Some(to.as_path()), format!("rec_new.{ext}")), "{tag}");
         app.track_settings();

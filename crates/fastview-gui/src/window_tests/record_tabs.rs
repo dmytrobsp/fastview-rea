@@ -48,25 +48,142 @@ fn the_document_list_opens_and_activates() {
     assert_eq!(w.app.active, Some(0), "the first document by title");
 }
 
-/// The record tabs (design 1): a 23 pt strip with a 3 pt gap, tabs 162 × 19 with 4 pt between, the strip's own
-/// line below; a tab per open record.
-#[test]
-fn record_tabs_are_162_by_19_in_a_23_strip() {
-    let mut w = Win::over(demo(&[app::Command::Demo]));
-    w.idle(3);
-    let strip = w.app.geo.mdi_strips[0];
-    assert_eq!(strip.height(), 23.0);
-    assert_eq!(w.app.geo.doc_tab_rects.len(), 2, "a tab per open record");
-    for r in &w.app.geo.doc_tab_rects {
-        assert_eq!((r.width(), r.height()), (162.0, 19.0));
-        assert_eq!(r.top() - strip.top(), 3.0);
-        assert_eq!(strip.bottom() - r.bottom(), 1.0, "the strip's 1 pt line under the tabs");
+/// A window over `names.len()` demo records of these names, the program's fonts loaded, the `active` one in front.
+fn named(names: &[&str], active: usize) -> Win {
+    let mut app = demo(&vec![app::Command::Demo; names.len() - 1]);
+    for (d, n) in app.docs.iter_mut().zip(names) {
+        d.path = Some(std::path::PathBuf::from(n));
     }
-    let (a, b) = (w.app.geo.doc_tab_rects[0], w.app.geo.doc_tab_rects[1]);
-    assert_eq!(b.left() - a.right(), 4.0);
+    app.dispatch(app::Command::ActivateDoc(active));
+    // The oscillogram alone: the whole width is the strip's.
+    for p in [app::Pane::Circle, app::Pane::Differential, app::Pane::Vector, app::Pane::Frequency] {
+        if app.pane_checked(p) {
+            app.dispatch(app::Command::TogglePane(p));
+        }
+    }
+    let mut w = Win::over(app);
+    w.ctx.set_fonts(app_fonts());
+    w.idle(3);
+    w
 }
 
-/// The tabs' layout (the controller's ruling): 162 while they fit, evenly shrunk down to 80, then as many as fit
+/// The names of the drawing (#647).
+const NAMES: [&str; 4] = ["demo_fault.cfg", "ПС-1 02.03.cfg", "ДЗ Л-3 пуск.cff", "Т-1 диф.cfg"];
+
+/// The frame's shapes inside `r`, the groups flattened.
+fn shapes_in(w: &mut Win, r: Rect) -> Vec<egui::Shape> {
+    fn flat(s: egui::Shape, out: &mut Vec<egui::Shape>) {
+        match s {
+            egui::Shape::Vec(v) => v.into_iter().for_each(|s| flat(s, out)),
+            s => out.push(s),
+        }
+    }
+    let mut out = Vec::new();
+    w.shapes().into_iter().for_each(|c| flat(c.shape, &mut out));
+    out.retain(|s| r.expand(0.6).contains_rect(s.visual_bounding_rect()));
+    out
+}
+
+/// The name drawn on the tab `r`: its text's shape.
+fn drawn_name(w: &mut Win, r: Rect) -> egui::epaint::TextShape {
+    shapes_in(w, r).into_iter().find_map(|s| if let egui::Shape::Text(t) = s { Some(t) } else { None }).expect("a name on the tab")
+}
+
+/// The record tabs as drawn (#647), at 100, 125, 150 and 200 %: a strip 28 high right under the ribbon's line, each tab as
+/// high as the strip and 50 wider than its name (14 before it, 36 after it), the tabs side by side from the left edge of the view.
+#[test]
+fn record_tabs_are_28_high_and_as_wide_as_their_names() {
+    for (d, high, pad, before) in [(96, 28.0, 50.0, 14.0), (120, 35.0, 63.0, 18.0), (144, 42.0, 75.0, 21.0), (192, 56.0, 100.0, 28.0)] {
+        dpi::with_dpi(d, || {
+            let mut w = named(&NAMES, 0);
+            let strip = w.app.geo.mdi_strips[0];
+            let ribbon = egui::containers::panel::PanelState::load(&w.ctx, egui::Id::new("top")).expect("the ribbon").rect;
+            assert_eq!((strip.top(), strip.height()), (ribbon.bottom(), high), "{d} dpi: no empty strip above");
+            let mut at = strip.left() + 1.0;
+            for (k, r) in w.app.geo.doc_tab_rects.clone().into_iter().enumerate() {
+                assert_eq!((r.left(), r.y_range()), (at, strip.y_range()), "{d} dpi, tab {k}");
+                let t = drawn_name(&mut w, r);
+                assert_eq!((t.galley.text(), t.pos.x - r.left()), (NAMES[k], before), "{d} dpi, tab {k}");
+                let more = r.width() - t.galley.size().x;
+                assert!((pad..pad + 1.0).contains(&more), "{d} dpi, tab {k}: {more} wider than its name");
+                at = r.right();
+            }
+        });
+    }
+}
+
+/// The names of all tabs, those with numbers and those without, the front one in its semibold, the ones shrunk or cut where more
+/// are open than fit, stand on one line to the pixel, about 18.5 down as drawn: a name does not move up or down when its tab
+/// comes to the front or the row fills.
+#[test]
+fn all_names_stand_on_one_line() {
+    let few = ["rec_07.cfg", "front.cfg", "demo_fault.cfg", "Т-1 диф.cfg", "запис.cff"];
+    // Names of every length from whole to cut: in a full row each is shrunk by another part.
+    let many: Vec<String> = (0..14).map(|k| format!("{}{}.cfg", "запис".chars().cycle().take(k % 7).collect::<String>(), if k % 2 == 0 { k.to_string() } else { "Л".into() })).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    for d in [96, 120, 144, 168, 192] {
+        dpi::with_dpi(d, || {
+            let mut line = None;
+            let mut sizes = std::collections::BTreeSet::new();
+            for (names, fronts) in [(&few[..], 0..few.len()), (&many[..], 0..many.len())] {
+                for front in fronts {
+                    let mut w = named(names, front);
+                    let tabs: Vec<Rect> = w.app.geo.doc_tab_rects.iter().copied().filter(|r| r.width() > 0.0).collect();
+                    for r in tabs {
+                        let t = drawn_name(&mut w, r);
+                        sizes.insert(t.galley.job.sections[0].format.font_id.size.to_bits());
+                        let foot = t.pos.y + crate::widgets::text::baseline(&w.ctx, &t.galley) - r.top();
+                        let line = *line.get_or_insert(foot);
+                        assert!((line - 18.5 * dpi::k()).abs() < 1.5, "{d} dpi: {line}");
+                        assert_eq!(foot, line, "{d} dpi, {} names, {front} in front: {}", names.len(), t.galley.text());
+                    }
+                }
+            }
+            assert!(sizes.len() > 2, "{d} dpi: shrunk names among them");
+        });
+    }
+}
+
+/// The active tab is a `checked` box in an `accent` outline over the whole tab, square, its name in semibold; the others
+/// have no box. Dividers, 16 high, stand after every other tab, none beside the active one.
+#[test]
+fn the_active_tab_is_framed_and_dividers_stand_between_the_others() {
+    let pal = theme::palette();
+    let bold = egui::FontFamily::Name("bold".into());
+    for active in 0..4 {
+        let mut w = named(&NAMES, active);
+        let (strip, tabs) = (w.app.geo.mdi_strips[0], w.app.geo.doc_tab_rects.clone());
+        let boxes: Vec<(Rect, egui::Color32, egui::Color32, egui::Rounding)> = w.shapes().iter().filter_map(|c| outline::read(&c.shape).map(|(r, f, l)| (r, f, l, if let egui::Shape::Vec(v) = &c.shape { if let egui::Shape::Rect(r) = &v[0] { r.rounding } else { egui::Rounding::ZERO } } else { egui::Rounding::ZERO }))).filter(|b| tabs.iter().any(|t| t.center().distance(b.0.center()) < 2.0 && b.0.width() > 20.0)).collect();
+        assert_eq!(boxes, [(tabs[active], pal.checked, pal.accent, egui::Rounding::ZERO)], "{active} active");
+        for (k, r) in tabs.iter().enumerate() {
+            let t = drawn_name(&mut w, *r);
+            let strong = t.galley.job.sections.iter().any(|s| s.format.font_id.family == bold);
+            assert_eq!(strong, k == active, "{active} active: the name of {k}");
+        }
+        let lines: Vec<(f32, f32, f32)> = shapes_in(&mut w, strip).iter().filter_map(|s| if let egui::Shape::LineSegment { points: [a, b], .. } = s { (a.x == b.x).then_some((a.x.floor(), a.y - strip.top(), b.y - strip.top())) } else { None }).collect();
+        let want: Vec<(f32, f32, f32)> = (0..4).filter(|&k| k != active && k + 1 != active).map(|k| (tabs[k].right(), 6.0, 22.0)).collect();
+        assert_eq!(lines, want, "{active} active");
+    }
+}
+
+/// Every tab has its ✕, its middle 18.5 from the tab's right end: a press there closes that record, and another one that is
+/// active stays so.
+#[test]
+fn every_tab_has_a_cross_that_closes_its_record() {
+    for closed in 0..4 {
+        let mut w = named(&NAMES, 1);
+        let r = w.app.geo.doc_tab_rects[closed];
+        let at = Pos2::new(r.right() - 18.5, r.center().y);
+        w.press(egui::PointerButton::Primary, at, at);
+        let left: Vec<String> = w.app.docs.iter().map(|d| d.title()).collect();
+        let want: Vec<&str> = NAMES.iter().enumerate().filter(|(k, _)| *k != closed).map(|(_, n)| *n).collect();
+        assert_eq!(left, want);
+        let active = w.app.active_doc().unwrap().title();
+        assert_eq!(active, if closed == 1 { NAMES[2] } else { NAMES[1] }, "{closed} closed");
+    }
+}
+
+/// The diagram tabs' layout (the controller's ruling): 162 while they fit, evenly shrunk down to 80, then as many as fit
 /// with the active one among them.
 #[test]
 fn tab_layout_shrinks_then_drops_tabs() {
@@ -109,7 +226,7 @@ fn record_tabs_fit_left_of_the_list_button() {
                 let r = app.geo.doc_tab_rects[i];
                 assert!(r.right() <= btn.left() + 0.5, "{dpi_step} dpi {n}/{act}: tab {i} {r:?} under the button {btn:?}");
                 let k = dpi::k();
-                assert!(r.width() >= 80.0 * k - 1.0 && r.width() <= 162.0 * k + 1.0, "{dpi_step} dpi {n}: {}", r.width());
+                assert!(r.width() >= 80.0 * k - 1.0 && r.width() <= 240.0 * k + 1.0, "{dpi_step} dpi {n}: {}", r.width());
             }
             if n <= 2 && dpi_step <= 158 {
                 assert_eq!(shown.len(), n, "{dpi_step} dpi: {n} fit; btn {btn:?} rects {:?}", app.geo.doc_tab_rects);
@@ -120,6 +237,131 @@ fn record_tabs_fit_left_of_the_list_button() {
     dpi::set(96);
 }
 
+/// The accent dots drawn inside `r`: their middles and radii.
+fn dots(w: &mut Win, r: Rect) -> Vec<(Pos2, f32)> {
+    shapes_in(w, r).iter().filter_map(|s| if let egui::Shape::Circle(c) = s { (c.fill == theme::ACCENT).then_some((c.center, c.radius)) } else { None }).collect()
+}
+
+/// The texts on the screen with the pointer resting at `at`.
+fn texts_over(w: &mut Win, at: Pos2) -> Vec<String> {
+    w.run(vec![egui::Event::PointerMoved(at)]);
+    w.idle(14);
+    w.shapes().iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect()
+}
+
+/// A record with unsaved changes, active or not, in its group or another one, has a dot before its name, 9 in and 6 wide (#647):
+/// its name moves by 3 for it and its tab stays as wide. A record that closes without a question has none.
+#[test]
+fn a_dot_marks_a_record_with_unsaved_changes() {
+    for split in [false, true] {
+        for active in [0, 1] {
+            let mut w = named(&NAMES, active);
+            if split {
+                w.app.new_group_after(1, 0, true);
+                w.app.dispatch(app::Command::ActivateDoc(active));
+                w.idle(3);
+            }
+            let tab = |w: &Win| w.app.geo.doc_tab_rects[0];
+            let r = tab(&w);
+            let x = drawn_name(&mut w, r).pos.x;
+            assert_eq!((dots(&mut w, r), x - r.left()), (vec![], 14.0), "split {split}, {active} active: saved");
+            w.app.docs[0].set.modified = true;
+            w.idle(1);
+            assert_eq!(tab(&w), r, "as wide as before");
+            assert_eq!(dots(&mut w, r), [(r.left_top() + Vec2::new(9.0, 14.0), 3.0)], "split {split}, {active} active: unsaved");
+            assert_eq!(drawn_name(&mut w, r).pos.x - r.left(), 17.0);
+            let others = w.app.geo.doc_tab_rects[1..].to_vec();
+            assert!(others.into_iter().all(|o| dots(&mut w, o).is_empty()), "the others have none");
+            w.app.docs[0].path = Some(std::path::PathBuf::from("demo.STO"));
+            w.idle(1);
+            let r = tab(&w);
+            assert_eq!(dots(&mut w, r), [], "it closes without a question");
+        }
+    }
+}
+
+/// The dot has its tooltip: the name with a dot before it and what the dot means, in both languages; a saved record with its
+/// whole name on the tab has none.
+#[test]
+fn the_dot_is_explained_in_the_tooltip() {
+    let _l = i18n::isolate();
+    for (lang, says) in [("uk", "Є незбережені зміни."), ("en", "There are unsaved changes.")] {
+        i18n::set_language(lang);
+        let mut w = named(&NAMES, 1);
+        let tab = w.app.geo.doc_tab_rects[0];
+        let at = drawn_name(&mut w, tab).pos + Vec2::new(5.0, 5.0);
+        assert!(!texts_over(&mut w, at).iter().any(|t| t.contains('●') || t == says), "{lang}: saved");
+        w.app.docs[0].set.modified = true;
+        w.run(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]);
+        let texts = texts_over(&mut w, at);
+        assert!(texts.iter().any(|t| t == "● demo_fault.cfg") && texts.iter().any(|t| t == says), "{lang}: {texts:?}");
+    }
+}
+
+/// The ▾ list has the dot before the names of the same records.
+#[test]
+fn the_list_of_records_has_the_dots() {
+    let mut w = named(&["a.cfg", "b.cfg", "c.cfg"], 0);
+    w.app.docs[1].set.modified = true;
+    let btn = w.app.geo.list_buttons[0].center();
+    w.press(egui::PointerButton::Primary, btn, btn);
+    assert!(w.app.mdi.doc_list_open);
+    let strip = w.app.geo.mdi_strips[0];
+    let under = Rect::from_min_max(Pos2::new(0.0, strip.bottom()), Pos2::new(1320.0, 860.0));
+    let rows: Vec<Rect> = ["a.cfg", "b.cfg"].iter().map(|n| shapes_in(&mut w, under).iter().find_map(|s| if let egui::Shape::Text(t) = s { (t.galley.text() == *n).then(|| t.visual_bounding_rect()) } else { None }).expect("its row")).collect();
+    let found = dots(&mut w, under);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let (at, r) = found[0];
+    assert!((at.y - rows[1].center().y).abs() < 2.0 && at.x + r < rows[1].left() && at.x > rows[1].left() - 12.0, "{at:?} before {:?}", rows[1]);
+    assert_eq!(rows[0].left(), rows[1].left(), "the names stay in line");
+}
+
+/// What a change marks as the frame ends is on the tab without waiting for an input, and the frames after it do not ask the
+/// record about its state again.
+#[test]
+fn the_dot_comes_by_itself() {
+    let mut w = named(&NAMES, 0);
+    let tab = w.app.geo.doc_tab_rects[0];
+    w.idle(5);
+    let again = |w: &mut Win| {
+        let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), vec![]);
+        w.ctx.run(raw, |ctx| w.app.frame_ui(ctx)).viewport_output[&egui::ViewportId::ROOT].repaint_delay.is_zero()
+    };
+    assert!(!again(&mut w), "at rest");
+    w.app.active_doc_mut().unwrap().osc.analog[1].primary = 1234.0;
+    assert!(!w.app.docs[0].set.modified, "the frame finds the change");
+    let asked = again(&mut w);
+    assert!(w.app.docs[0].set.modified);
+    assert!(asked, "one more frame is asked for");
+    assert_eq!(dots(&mut w, tab).len(), 1);
+    let prints = w.app.setfile.prints;
+    w.idle(5);
+    assert_eq!(w.app.setfile.prints, prints);
+    assert!(!again(&mut w), "and no more");
+    while !w.app.docs.is_empty() {
+        w.app.close_doc_now(0);
+    }
+    w.idle(5);
+    assert!(!again(&mut w), "nor with no record");
+}
+
+/// Tabs that do not fit at their names' widths: every one is there while there are 80 for it, the front one with its ✕; the
+/// others give the room of theirs to the name, and a press at their right end brings them to the front.
+#[test]
+fn a_narrow_tab_has_no_cross_but_the_front_one() {
+    let names: Vec<String> = (0..14).map(|k| format!("a_long_name_of_a_record_{k}.cfg")).collect();
+    let mut w = named(&names.iter().map(String::as_str).collect::<Vec<_>>(), 3);
+    let tabs = w.app.geo.doc_tab_rects.clone();
+    assert!(tabs.iter().all(|r| (80.0..110.0).contains(&r.width())), "{tabs:?}");
+    let crosses = |w: &mut Win, r: Rect| shapes_in(w, r).iter().filter(|s| matches!(s, egui::Shape::LineSegment { points: [a, b], .. } if a.x != b.x && a.y != b.y)).count();
+    for (k, r) in tabs.iter().enumerate() {
+        assert_eq!(crosses(&mut w, *r), if k == 3 { 2 } else { 0 }, "tab {k}");
+    }
+    let at = Pos2::new(tabs[5].right() - 18.5, tabs[5].center().y);
+    w.press(egui::PointerButton::Primary, at, at);
+    assert_eq!((w.app.docs.len(), w.app.active), (14, Some(5)));
+}
+
 /// The name is shrunk to 85 % and then cut with "…" in the tab's room; a short name is untouched.
 #[test]
 fn a_record_name_fits_its_tab_or_is_cut() {
@@ -127,8 +369,8 @@ fn a_record_name_fits_its_tab_or_is_cut() {
     ctx.set_fonts(app_fonts());
     let _ = ctx.run(Default::default(), |_| {});
     let measure = |t: &str, size: f32| ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), egui::FontId::proportional(size), egui::Color32::BLACK).size().x);
-    let room = 162.0 - TAB_TEXT_LEFT - TAB_CLOSE_ROOM;
-    let short = tab_name_fit(&ctx, "demo.cfg", 12.0, room, false);
+    let room = 123.0;
+    let short = tab_name_fit(&ctx, "demo.cfg", 12.0, room);
     assert_eq!((short.text.as_str(), short.size, short.cut), ("demo.cfg", 12.0, false));
     // A little too wide: it shrinks and shows whole.
     let mut name = String::from("a_record_");
@@ -138,12 +380,12 @@ fn a_record_name_fits_its_tab_or_is_cut() {
     let name = name.as_str();
     let w12 = measure(name, 12.0);
     assert!(w12 > room && w12 < room / 0.9, "the sample is a little too wide: {w12} in {room}");
-    let shrunk = tab_name_fit(&ctx, name, 12.0, room, false);
+    let shrunk = tab_name_fit(&ctx, name, 12.0, room);
     assert!(!shrunk.cut && shrunk.size < 12.0 && shrunk.size >= 12.0 * 0.85, "{shrunk:?}");
     assert!(measure(&shrunk.text, shrunk.size) <= room);
     // Far too wide: cut with "…" at 85 %, and it fits.
     let long = "a_very_long_record_name_of_a_substation_fault_2026-12-09.cfg";
-    let cut = tab_name_fit(&ctx, long, 12.0, room, false);
+    let cut = tab_name_fit(&ctx, long, 12.0, room);
     assert!(cut.cut && cut.text.ends_with('…') && (cut.size - 12.0 * 0.85).abs() < 1e-3, "{cut:?}");
     assert!(measure(&cut.text, cut.size) <= room && cut.text.len() < long.len());
 }

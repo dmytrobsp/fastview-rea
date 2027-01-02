@@ -473,6 +473,113 @@ fn files_that_come_during_a_save_are_opened_after_it() {
     }
 }
 
+/// The tabs while a save runs and after it, the saved record in front or behind, in two tab groups (#647): its tab keeps its
+/// name, its dot and its place until the record is saved, then it has the new name and no dot, without an input; the active
+/// record stays. Ctrl+Tab, a ✕ and a click on a tab wait, in the very first pass too, before the save's window is drawn. A
+/// file that came meanwhile is in front after the save: one that is open already in its own tab and group.
+#[test]
+fn the_tabs_stand_as_they_are_during_and_after_a_save() {
+    use crate::testkit::event;
+    use egui::{Event, Key, Modifiers, PointerButton::Primary, RawInput, Rect, Vec2};
+    let step = |app: &mut App, ctx: &egui::Context, events: Vec<Event>| {
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1320.0, 860.0));
+        let out = ctx.run(RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| app.frame_ui(ctx));
+        out.viewport_output[&egui::ViewportId::ROOT].repaint_delay.is_zero()
+    };
+    let click = |at: egui::Pos2| vec![Event::PointerMoved(at), event::button(at, Primary, true), event::button(at, Primary, false)];
+    let tab = || vec![event::key_mod(Key::Tab, Modifiers::CTRL)];
+    for end in [End::Saved, End::Cancelled, End::Failed] {
+        for front in [0usize, 1, 2] {
+            for first in ["Ctrl+Tab", "a ✕", "its ✕"] {
+                for held in [None, Some("b"), Some("c")] {
+                    let tag = format!("{end:?}, {front} in front, {first} first, {held:?} came");
+                    let dir = tempfile::tempdir().unwrap();
+                    // (With a paste that waits: the new record takes the document's place.)
+                    let mut app = full(dir.path(), true);
+                    for name in ["a", "b", "c"] {
+                        for e in ["cfg", "dat"] {
+                            std::fs::copy(dir.path().join("long").with_extension(e), dir.path().join(name).with_extension(e)).unwrap();
+                        }
+                    }
+                    open(&mut app, &dir.path().join("a.cfg"));
+                    open(&mut app, &dir.path().join("b.cfg"));
+                    app.docs[2].mdi_group = 1;
+                    app.docs[0].set.modified = true;
+                    for p in [crate::app::Pane::Circle, crate::app::Pane::Differential, crate::app::Pane::Vector, crate::app::Pane::Frequency] {
+                        if app.pane_checked(p) {
+                            app.dispatch(crate::app::Command::TogglePane(p));
+                        }
+                    }
+                    app.active = Some(front);
+                    let ctx = egui::Context::default();
+                    for _ in 0..4 {
+                        step(&mut app, &ctx, vec![]);
+                    }
+                    let tabs = |app: &App| app.docs.iter().map(|d| (d.serial, d.mdi_group, d.title())).collect::<Vec<_>>();
+                    let (before, saved, dots) = (tabs(&app), app.docs[0].serial, app.geo.dotted.clone());
+                    assert!(dots.contains(&saved), "{tag}");
+                    let cross = |app: &App, serial: u64| app.geo.tab_crosses.iter().find(|c| c.0 == serial).expect("a ✕").1.center();
+                    let (its, other) = (cross(&app, saved), cross(&app, app.docs[1].serial));
+
+                    let all = long_ones();
+                    let target = if end == End::Failed { dir.path().join("no folder/new.cfg") } else { dir.path().join("new.cfg") };
+                    let how = SaveHow { file: file(1999, DataFormat::Int16), complex: ComplexAs::One };
+                    let (go_on, done) = started(&mut app, &target, how, Some(Point::Begun));
+                    drop(all);
+                    let name = app.docs[1].serial;
+                    for events in [if first == "Ctrl+Tab" { tab() } else { click(if first == "a ✕" { other } else { its }) }, vec![], tab(), click(other), click(its), click(other - Vec2::new(40.0, 0.0)), vec![]] {
+                        step(&mut app, &ctx, events);
+                        assert!(app.setfile.saving.is_some(), "{tag}: the save goes on");
+                        assert_eq!((tabs(&app), app.active, &app.geo.dotted), (before.clone(), Some(front), &dots), "{tag}: during it");
+                    }
+                    if let Some(name) = held {
+                        app.load_comtrade_path(&dir.path().join(name).with_extension("cfg"));
+                    }
+                    if end == End::Cancelled {
+                        step(&mut app, &ctx, vec![event::key(Key::Escape)]);
+                    }
+                    let _ = go_on.send(());
+                    for _ in crate::testkit::patience() {
+                        let again = step(&mut app, &ctx, vec![]);
+                        if app.setfile.saving.is_none() {
+                            assert!(again || end == End::Cancelled, "{tag}: another pass is asked for");
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    for _ in crate::testkit::patience() {
+                        step(&mut app, &ctx, vec![]);
+                        if app.loading.is_empty() {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    step(&mut app, &ctx, vec![]);
+                    step(&mut app, &ctx, vec![]);
+                    assert_eq!(done.get(), Some(end == End::Saved), "{tag}");
+                    let mut want = before.clone();
+                    if end == End::Saved {
+                        want[0].2 = "new.cfg".into();
+                    }
+                    let now = tabs(&app);
+                    assert_eq!(now[..3], want[..], "{tag}: the same tabs in their places");
+                    assert_eq!(app.geo.dotted.contains(&saved), end != End::Saved, "{tag}: its dot");
+                    let active = match held {
+                        None => front,
+                        Some("b") => 2,
+                        Some(_) => {
+                            assert_eq!((now.len(), now[3].1, now[3].2.as_str()), (4, want[front].1, "c.cfg"), "{tag}: in the group of the active one");
+                            3
+                        }
+                    };
+                    assert_eq!(app.active, Some(active), "{tag}: the active record");
+                    assert_eq!(app.docs[1].serial, name);
+                }
+            }
+        }
+    }
+}
+
 /// The merge bar goes when the paste it is for is in the saved record, whatever tab is in front; not while another document has a
 /// paste that waits.
 #[test]
