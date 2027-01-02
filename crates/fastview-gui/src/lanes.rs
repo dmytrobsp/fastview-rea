@@ -873,7 +873,15 @@ impl OscView<'_> {
                             // A lane of nothing but NaN (a 0 / 0 ratio) shows nothing, not even sample marks.
                             if !doc.shown_samples(i).iter().all(|v| v.is_nan()) {
                                 let finite = doc.shown_samples(i).iter().any(|v| v.is_finite());
-                                draw_series(series_painter, (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite, (doc.shown_gaps(m), n));
+                                let draw = |p: &egui::Painter, span, x_of: &dyn Fn(f64) -> f32| draw_series(p, span, &|k| mode_disp(doc, i, k), x_of, top, h, (lo, hi), c, f, finite, (doc.shown_gaps(m), n));
+                                match self.skewed(i, (first, last)) {
+                                    Some((from, places)) => {
+                                        // With the samples that it brings into the view, cut at the plot's left edge.
+                                        let p = series_painter.with_clip_rect(Rect::from_min_max(Pos2::new(left, f32::NEG_INFINITY), Pos2::new(f32::INFINITY, f32::INFINITY)).intersect(series_painter.clip_rect()));
+                                        draw(&p, (from, from + places.len() - 1), &|k| x_of(places[k as usize - from]));
+                                    }
+                                    None => draw(series_painter, (first, last), &x_of),
+                                }
                             }
                         }
                         // A pasted lane's curve goes through the same painter as a file lane's (it has no limits, so
@@ -893,6 +901,13 @@ impl OscView<'_> {
         name_rect
     }
 
+    /// Where the samples of analog channel `i` are drawn for its skew, when of those in view, `first..=last`, one is half a pixel or
+    /// more from its row by it ([`g::skewed_places`]); the numbers at the visor are its rows' all the same (#467).
+    fn skewed(&self, i: usize, span: (usize, usize)) -> Option<(usize, Vec<f64>)> {
+        let osc = &self.doc.osc;
+        g::skewed_places(&osc.time, 1.0 / osc.int_rate_hz(), osc.counted_skew(i), span, 0.5 / (g::px_per_sample() * self.f))
+    }
+
     /// The times of pending lane `j` against the record.
     fn pasted_times(&self, j: usize) -> Option<(g::PastedTimes<'_>, &crate::merge_ui::ClipChan)> {
         self.doc.pasted_times(j)
@@ -902,8 +917,17 @@ impl OscView<'_> {
     /// top + h − 21) first, then its own samples k..min(N, ⌈W/(25f·R/r)⌉ + k)
     /// at their times (`PastedTimes::xs`), marks above 4 px per sample.
     fn pasted_analog(&self, pp: &egui::Painter, j: usize, top: f32, h: f32, range: (f64, f64), color: Color32) {
-        let Some((t, p)) = self.pasted_times(j) else { return };
+        let Some((mut t, p)) = self.pasted_times(j) else { return };
         let Ok(a) = &p.pasted.channel else { return };
+        // At the times of its samples, as a channel of the record ([`OscView::skewed`]).
+        if p.pasted.skew() != 0.0 {
+            let moved = g::PastedTimes { offset: t.offset + p.pasted.skew(), ..t };
+            let k = moved.first(self.first, a.samples.len());
+            let end = moved.analog_end(a.samples.len(), k, self.f, self.right - self.left).max(k);
+            if t.places(k, end).iter().zip(moved.places(k, end)).any(|(a, b)| (b - a).abs() * g::px_per_sample() * self.f >= 0.5) {
+                t = moved;
+            }
+        }
         paste_icon(pp, Pos2::new(self.left + crate::dpi::zs(2.0), top + h - crate::dpi::zs(21.0)), true);
         let n = a.samples.len();
         let k = t.first(self.first, n);
@@ -11424,3 +11448,6 @@ mod scan_tests;
 
 #[cfg(test)]
 mod gap_tests;
+
+#[cfg(test)]
+mod skew_tests;

@@ -1,7 +1,7 @@
 //! Save As as a new oscillogram (#574): the record with the document's formula channels as channels of its own, every
 //! channel under the name it is shown by (#579), and the settings that go with it.
 
-use super::complex::{self, ComplexAs};
+use super::complex::{self, ComplexAs, Kind};
 use super::is_formula;
 use crate::app::{App, ChanKey, ChanView, Doc, DocSnapshot, HVizir, Pane, RawName, UndoStep};
 use crate::comments::{Comment, CommentKind};
@@ -509,8 +509,9 @@ impl Doc {
         let (mut split, mut complex) = (Vec::new(), Vec::new());
         // Each channel made: its formula channel and its name; one with a complex value of its own.
         let mut names = Vec::new();
-        let of_own = self.complex_formulas();
-        let without = self.formula_lost(&of_own);
+        let kinds = self.kinds();
+        let (of_own, mixed) = (complex::of_kind(&kinds, Kind::Complex), complex::of_kind(&kinds, Kind::Mixed));
+        let without = self.formula_lost(&[&of_own[..], &mixed].concat());
         let mut place = |name: &str| {
             let formulas = staying.iter().flat_map(|&j| [self.computed[j].name.as_str(), self.computed[j].def_name()]);
             let all: Vec<String> = taken.iter().chain(&digital_ids).chain(&in_file).chain(&digital_files).map(String::as_str).chain(formulas).map(String::from).collect();
@@ -571,6 +572,16 @@ impl Doc {
                 if !without.contains(&j) {
                     complex.push((j, i, limit.map(|l| l.ohms)));
                 }
+            }
+            match kinds[j] {
+                // Its samples were taken with those of the channels it is worked out from.
+                Kind::Wave(skew) => ch.skew += skew,
+                // (One over a channel that has only its values left has the angle that its samples say.)
+                Kind::Mixed if !without.contains(&j) => {
+                    ch.angle = Angle::Unknown;
+                    complex.push((j, i, None));
+                }
+                Kind::Mixed | Kind::Complex => {}
             }
             let mut v = ChanView::new(&ch, i);
             look(&mut v);

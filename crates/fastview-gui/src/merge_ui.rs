@@ -152,6 +152,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     name_color: v.name_color.map(colorref),
                     name_format: v.name_style.bits(),
                     show_flags: view_flags(v.invert, v.remove_dc, v.adc_counts, v.mode),
+                    skew: d.osc.counted_skew_us(i),
                     data: a.samples.clone(),
                     missing: Gaps::marked(&a.missing),
                     ..common(&a.id)
@@ -233,7 +234,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     per_second: unit.per_second,
                     a: scale_in(c.mul, unit_mult),
                     b: scale_in(c.offset, unit_mult),
-                    skew: 0.0,
+                    skew: c.skew,
                     primary: c.primary_value,
                     secondary: c.secondary_value,
                     // Written back as `%g` (a pasted channel saved with
@@ -1072,7 +1073,14 @@ impl App {
                 let Some(p) = d.pending.get(c2) else { return };
                 let Ok(a2) = &p.pasted.channel else { return };
                 let t0 = d.osc.time.first().copied().unwrap_or(0.0);
-                let t1: Vec<f64> = d.osc.time.iter().map(|t| t - t0).collect();
+                // Each channel's times are those its samples were taken at, its skew with them.
+                let skew1 = match c1 {
+                    ChanKey::Analog(i) => d.osc.counted_skew(i),
+                    ChanKey::Computed(j) => d.wave_skew(j),
+                    ChanKey::Digital(_) | ChanKey::Axis(_) => 0.0,
+                };
+                let t1: Vec<f64> = d.osc.time.iter().map(|t| t - t0 + skew1).collect();
+                let t2: Vec<f64> = p.pasted.times.iter().map(|t| t + p.pasted.skew()).collect();
                 // Samples per period and the cursor in the pasted channel:
                 // a pasted channel by its own
                 // rate, the record's by R div trunc(f), R the record's
@@ -1098,9 +1106,9 @@ impl App {
                 // the lane's `pending_own`), not the clip's raw values.
                 let lane = d.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane);
                 let own = lane.map(|c| &c.pending_own).filter(|v| !v.is_empty());
-                let s2 = SyncChan { times: &p.pasted.times, x: own.unwrap_or(&a2.samples), n: n2, corr: corr2, gaps: lane.map_or(Gaps::NONE, |c| &c.gaps.own) };
+                let s2 = SyncChan { times: &t2, x: own.unwrap_or(&a2.samples), n: n2, corr: corr2, gaps: lane.map_or(Gaps::NONE, |c| &c.gaps.own) };
                 let k1 = d.main_cursor;
-                let k2 = merge::cursor_in(k1, rate, p.pasted.rate, d.merge_offset);
+                let k2 = merge::cursor_in(t1.get(k1).copied().unwrap_or(0.0) - d.merge_offset, &t2);
                 if m == 1 {
                     if n1 < 2 || n2 < 2 || k2 < 0 {
                         Err(SyncMsg::CursorBefore3Periods)
@@ -1305,6 +1313,8 @@ mod values_tests;
 mod time_tests;
 #[cfg(test)]
 mod own_rate_tests;
+#[cfg(test)]
+mod skew_tests;
 
 #[cfg(test)]
 mod tests {

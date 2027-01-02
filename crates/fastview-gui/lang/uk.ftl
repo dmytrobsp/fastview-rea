@@ -1296,6 +1296,40 @@ fileparams-start = Початок запису:
 
 fileparams-trigger = Момент запуску:
 
+fileparams-time-quality = Якість часу:
+
+fileparams-leap-second = Високосна секунда:
+
+# The clock of a record of COMTRADE 2013: how far its time may be off, $count being 1, 10 or 100 and $unit ns, us, ms or s, and
+# whether a second was put in or left out.
+time-quality-locked = Годинник синхронізовано
+
+time-quality-error = Годинник не синхронізовано, похибка до { $count } { $unit ->
+    [ns] нс
+    [us] мкс
+    [ms] мс
+   *[s] с
+ }
+
+time-quality-failed = Годинник несправний, час недостовірний
+
+leap-second-none = Не було
+
+leap-second-added = Додано в цьому записі
+
+leap-second-deleted = Вилучено в цьому записі
+
+leap-second-unknown = Джерело часу про неї не повідомляє
+
+# How much later than its row each channel is sampled: from $least to $most µs (-signed where $least is below 0, -one where they are
+# the same), $value where all channels have that; then, after a semicolon, $count channels whose number is too large to be one.
+fileparams-skew = Зсув часу каналів:
+fileparams-skew-range = { $least }–{ $most } мкс
+fileparams-skew-signed = від { $least } до { $most } мкс
+fileparams-skew-one = { $most } мкс
+fileparams-skew-alike = { $value } мкс у всіх каналах, кутів не змінює
+fileparams-skew-left = не враховано: { $count } (понад період мережі)
+
 fileparams-duration = Тривалість:
 
 fileparams-duration-value = { $duration } с
@@ -1307,6 +1341,9 @@ fileparams-encoding = Кодування:
 fileparams-correction = Частота для корекції розрахункових значень:
 
 fileparams-no-correction = Не коригувати
+
+# Why the list above is off.
+fileparams-correction-rates = Запис має кілька частот дискретизації: для такого запису корекції немає.
 
 settings-title = Налаштування програми
 
