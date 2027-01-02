@@ -147,7 +147,7 @@ impl Doc {
         let names = [&rec.station, &rec.device].into_iter().chain(rec.analog.iter().map(|c| &c.id)).chain(rec.digital.iter().map(|c| &c.id));
         (&rec.time, rec.rev_year, &rec.format, &rec.stamps) == (&o.time, o.rev_year, &o.format, &o.stamps)
             && places.zip(names).all(|(p, n)| self.name_raw[p].bytes == comtrade::encode_text(n, self.read_enc))
-            && analog.iter().zip(&rec.analog).all(|(&i, c)| (&c.samples, &c.raw_unit, c.a, c.b) == (&o.analog[i].samples, &o.analog[i].raw_unit, o.analog[i].a, o.analog[i].b))
+            && analog.iter().zip(&rec.analog).all(|(&i, c)| (&c.samples, &c.raw_unit, c.a, c.b, c.skew) == (&o.analog[i].samples, &o.analog[i].raw_unit, o.analog[i].a, o.analog[i].b, o.analog[i].skew))
             && digital.iter().zip(&rec.digital).all(|(&k, c)| c.samples == o.digital[k].samples)
     }
 

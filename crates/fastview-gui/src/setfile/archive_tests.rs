@@ -531,6 +531,21 @@ fn the_archive_has_the_tabs_record_whatever_the_disk_has() {
     }
 }
 
+/// So it is with a file whose channel has been given another skew since, which counts for its angle (#467).
+#[test]
+fn the_archive_has_the_tabs_skews_whatever_the_disk_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let rec = dir.path().join("rec.cfg");
+    let text = std::fs::read_to_string(&rec).unwrap();
+    let other = text.replace("V,0.01,0.5,0,", "V,0.01,0.5,70,");
+    assert_ne!(other, text);
+    std::fs::write(&rec, other).unwrap();
+    let (b, _out, _) = through(&mut app, dir.path());
+    assert_eq!((b.docs[0].osc.analog[0].skew, b.docs[0].osc.counted_skew_us(0)), (0.0, 0.0));
+    check(&app, &b, None, "another skew");
+}
+
 /// A record read in KOI8-R, which no file says and no guess finds, opens in the archive with its names, its comment and its
 /// channels' settings where the program reads 1251.
 #[test]
