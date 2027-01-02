@@ -3,10 +3,27 @@
 //! kinds, drawn as the continuation of its menu ([`shape`]). The keys are [`keys`]', a panel taller than its place is
 //! [`cut`] to it.
 //!
-//! The owner keeps an [`Open`] while the panel is open and makes the rows anew each time; [`show`] draws one frame. Each row
-//! and button has a key of its owner's, its own in its menu: by it, not by its place, the panel knows what is hot, open or
-//! being pressed. All sizes are known from the rows, so the submenu's place is right in the first frame it is seen in.
-//! A list in a toolbar may be as narrow as its button ([`Open::narrow`]).
+//! All sizes are known from the rows, so the submenu's place is right in the first frame it is seen in.
+//!
+//! # How to use it
+//!
+//! `widgets/panel_guide.rs` is an example of all this that compiles.
+//!
+//! - **The owner keeps an [`Open`]** while the panel is open, makes the rows anew each frame and calls [`show`]. What that
+//!   gives back is the owner's to do, in this order: run [`Given::cmds`] one after another; drop the `Open` when
+//!   [`Given::close`]; swallow the press when [`Given::eat`]: it closed the panel and is not one on what lies under it.
+//! - **Keys.** Each row, button and field has a key of its owner's: what it is, not where (a language key, a channel, a
+//!   record's serial). By it the panel knows what is hot, open or being pressed while rows come and go. **No two in one menu
+//!   have the same key**, nor two in one submenu; a debug build stops on that. A submenu may use its menu's keys again.
+//! - **[`Picked::Keep`] or [`Picked::Close`]**: whether the panel stays open after a command. A tick with `Keep` has a box.
+//! - **Number fields** ([`Num`]) give their number to `set` as [`Told::Changed`] (another than the field had: typed and
+//!   left, or stepped to) or [`Told::Entered`] (by Enter, **also the number that stood there**): a choice «own: 20» is chosen
+//!   by Enter on its 20, a list may close on `Entered` and stay on `Changed`. `value` is none where the things differ. With a
+//!   [`Num::mark`] the field is one of a choice.
+//! - **[`Open::narrow`]**: a list as wide as its button: the texts in the middle, the [`PanelRow::chosen`] one framed, a field
+//!   from side to side. [`Open::anchored`]: opened by a button, over it where there is no room under it.
+//! - **[`PanelRow::cross`]**: a cross at a row's right end with a command of its own; by the keys → goes onto it.
+//! - Labels are shown as they are, «&» too.
 
 pub(crate) mod cut;
 pub(crate) mod keys;
@@ -294,14 +311,32 @@ pub(crate) struct Open {
     /// Where the pointer was in the last pass: it makes a row hot, opens and closes a submenu by its movement, not by a row
     /// moving under it.
     pointer: Option<Pos2>,
-    /// The pointer is on its way to the submenu, over other rows, until this time.
+    /// The pointer is on its way to the submenu until this time, and whether its last step was one back.
     on_the_way: Option<f64>,
+    step_back: bool,
     shown: bool,
 }
 
 impl Open {
+    /// At the point `at`: where the pointer was pressed, or the lower left corner of the button that opens it.
     pub fn new(at: Pos2) -> Open {
-        Open { at, anchor: None, narrow: None, keys: Keys::default(), scroll: 0.0, sub_scroll: 0.0, scrolled: None, pointer: None, on_the_way: None, shown: false }
+        Open { at, anchor: None, narrow: None, keys: Keys::default(), scroll: 0.0, sub_scroll: 0.0, scrolled: None, pointer: None, on_the_way: None, step_back: false, shown: false }
+    }
+}
+
+/// For the panels that a button opens.
+#[cfg_attr(not(test), expect(dead_code, reason = "the harmonics' panel, the scale list and the small ribbon (#349, #646, #647)"))]
+impl Open {
+    /// Opened by a button whose top is `button_top`.
+    pub fn anchored(mut self, button_top: f32) -> Open {
+        self.anchor = Some(button_top);
+        self
+    }
+
+    /// A list `width` wide, whatever is in it.
+    pub fn narrow(mut self, width: f32) -> Open {
+        self.narrow = Some(width);
+        self
     }
 }
 
@@ -834,6 +869,16 @@ fn stops<C>(rows: &[PanelRow<C>], id: Id) -> Vec<Stop> {
         .collect()
 }
 
+/// Whether no two of `stops` have the same key.
+fn one_of_each(stops: &[Stop]) -> bool {
+    let mut keys = std::collections::HashSet::new();
+    stops.iter().all(|s| match s {
+        Stop::Skip => true,
+        Stop::Item { key, .. } | Stop::Field { key, .. } => keys.insert(*key),
+        Stop::Cells(c) => c.iter().all(|c| keys.insert(c.key)),
+    })
+}
+
 /// The area of the menu `id`'s open submenu.
 pub(crate) fn sub_area(id: egui::Id) -> egui::Id {
     id.with("fv_panel_sub")
@@ -882,6 +927,8 @@ pub(crate) fn show<C: Clone>(ctx: &egui::Context, id: Id, open: &mut Open, rows:
     if open.keys.open.is_some_and(|at| sub_rows(at).is_empty()) {
         open.keys.close_sub();
     }
+    debug_assert!(one_of_each(&menu_stops), "two rows of a panel with one key");
+    debug_assert!(open.keys.open.is_none_or(|at| one_of_each(&beside(at))), "two rows of a submenu with one key");
     let first = !std::mem::replace(&mut open.shown, true);
     let did = open.keys.run(ctx, &menu_stops, &beside);
     let mut picked: Vec<Picked<C>> = Vec::new();
@@ -960,12 +1007,18 @@ pub(crate) fn show<C: Clone>(ctx: &egui::Context, id: Id, open: &mut Open, rows:
     };
     if let Some(p) = pointer.filter(|_| moved || open.on_the_way.is_some_and(|until| now >= until)) {
         let place = whose(p, &mut open.sub_scroll);
-        let way = match (&sub, was) {
-            (Some((at, j, _)), Some(from)) => moved && !matches!(place, Place::Sub(_)) && place != Place::Menu(Some(*at)) && towards(from, p, j.sub, j.side),
+        let on_row = sub.as_ref().is_some_and(|(at, ..)| place == Place::Menu(Some(*at)));
+        let ahead = match (&sub, was) {
+            (Some((_, j, _)), Some(from)) => moved && !matches!(place, Place::Sub(_)) && towards(from, p, j.sub, j.side),
             _ => false,
         };
+        // One step back is no change of mind, over the submenu's near edge either: a hand is not that steady.
+        let started = open.on_the_way.filter(|&until| now < until);
+        let arrived = started.filter(|_| matches!(place, Place::Sub(_)));
+        let back = moved && !ahead && !on_row && arrived.is_none() && started.is_some() && !open.step_back;
+        let way = (ahead || back) && !on_row;
         let keys = &mut open.keys;
-        open.on_the_way = way.then_some(now + ON_THE_WAY);
+        (open.on_the_way, open.step_back) = ((ahead || back).then_some(now + ON_THE_WAY).or(arrived), back);
         // A field that is typed in, and the keys in a submenu, do not lose their place to a pointer that is not in it.
         let held = keys.is_typing() || keys.in_sub && !keys.pointer && !matches!(place, Place::Sub(_));
         if !way && !held {
@@ -985,6 +1038,15 @@ pub(crate) fn show<C: Clone>(ctx: &egui::Context, id: Id, open: &mut Open, rows:
                     keys.open_sub(at);
                 }
             }
+        }
+    }
+    if let Some(p) = pointer.filter(|_| !moved && open.keys.pointer && !open.keys.is_typing()) {
+        // The wheel has moved the rows, or some have come or gone: the one under the pointer is the hot one. No submenu opens
+        // or closes by that.
+        match whose(p, &mut open.sub_scroll) {
+            Place::Sub(at) => open.keys.point(true, at),
+            Place::Menu(at) if open.on_the_way.is_none() => open.keys.point(false, at),
+            _ => {}
         }
     }
     if let Some(until) = open.on_the_way {

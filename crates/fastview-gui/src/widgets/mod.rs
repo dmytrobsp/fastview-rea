@@ -10,6 +10,8 @@ pub(crate) mod face;
 pub(crate) mod input;
 pub(crate) mod numfield;
 pub(crate) mod panel;
+#[cfg(test)]
+mod panel_guide;
 pub(crate) mod property_grid;
 #[cfg_attr(not(test), expect(dead_code, reason = "the windows of the marks (#352, #353) are built on it in a unit of their own"))]
 pub(crate) mod richedit;

@@ -552,6 +552,144 @@ fn a_pointer_that_stops_on_the_way_is_on_that_row() {
     assert!(r.at("r4 s3").is_none() && r.at("r5 s3").is_some());
 }
 
+/// Two rows with one key are a mistake of the owner's, told at once, in a submenu too.
+#[test]
+fn two_rows_with_one_key_are_told() {
+    let twice: Rows = |_| ["one", "two"].map(|t| PanelRow::item("key", t, true, (t, 0.0))).into();
+    let crosses: Rows = |_| vec![PanelRow::item("key", "one", true, ("one", 0.0)).cross(Picked::Keep(("x", 0.0))), PanelRow::item("key", "two", true, ("two", 0.0))];
+    for rows in [twice, crosses] {
+        assert!(std::panic::catch_unwind(|| Rig::on(SCREEN, 1.0, pos2(50.0, 50.0), rows)).is_err());
+    }
+    let inside: Rows = |_| vec![PanelRow::sub("sub", "Sub", true, ["one", "two"].map(|t| PanelRow::item("key", t, true, (t, 0.0))).into())];
+    let opened = std::panic::catch_unwind(|| {
+        let mut r = Rig::on(SCREEN, 1.0, pos2(50.0, 50.0), inside);
+        r.to(r.find("Sub"));
+    });
+    assert!(opened.is_err());
+}
+
+/// One step back on that way is no change of mind: the submenu stays, for as long as a stop on the way; two are.
+#[test]
+fn a_step_back_on_the_way_keeps_the_submenu() {
+    let mut lost = Vec::new();
+    for x in [60.0, 880.0] {
+        for row in ["r1", "r5"] {
+            for target in [0, 3, 7] {
+                for back in 2..8 {
+                    for steps_back in [1, 2] {
+                        let mut r = Rig::on(SCREEN, 1.0, pos2(x, 100.0), steep);
+                        let from = pos2(r.area(id()).center().x, r.find(row).y);
+                        r.to(from);
+                        let (sub, own) = (r.area(sub_area(id())), from.y);
+                        let to = pos2(sub.center().x, r.find(&format!("{row} s{target}")).y);
+                        let at = |k: f32| from + (to - from) * (k / 12.0);
+                        // Back and a little to the side, onto another row.
+                        let side = vec2(0.0, if target == 0 { -ROW } else { ROW });
+                        for k in 1..=back {
+                            r.run(vec![Event::PointerMoved(at(k as f32))]);
+                        }
+                        let away = (1..=steps_back).map(|n| at(back as f32 - 1.5 * n as f32) + side * n as f32);
+                        let away: Vec<Pos2> = away.collect();
+                        if away.iter().any(|&p| sub.contains(p) || (p.y - own).abs() < ROW / 2.0 || !r.area(id()).contains(p)) {
+                            continue;
+                        }
+                        for p in away {
+                            r.run(vec![Event::PointerMoved(p)]);
+                        }
+                        let open = |r: &Rig| r.at(&format!("{row} s{target}")).is_some();
+                        if open(&r) != (steps_back == 1) {
+                            lost.push((x, row, target, back, steps_back));
+                            continue;
+                        }
+                        if steps_back == 1 {
+                            // On again, or at rest there.
+                            if back % 2 == 0 {
+                                for k in back..=12 {
+                                    r.run(vec![Event::PointerMoved(at(k as f32))]);
+                                }
+                            } else {
+                                (0..12).for_each(|_| r.run(vec![]));
+                            }
+                            if open(&r) != (back % 2 == 0) {
+                                lost.push((x, row, target, back, 0));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{}: {lost:?}", lost.len());
+}
+
+/// After a turn of the wheel the lit row is the one under the pointer, in the menu and in the submenu, and it is what Enter
+/// and a click run; no submenu opens or closes by that. So when rows come or go under the pointer.
+#[test]
+fn the_wheel_lights_the_row_under_the_pointer() {
+    let under = |r: &Rig, at: Pos2, when: &str| {
+        let f = fills(r);
+        assert!(f.len() == 1 && (f[0].y - at.y).abs() <= ROW / 2.0, "{when}: lit {f:?}, the pointer at {at:?}");
+        r.shapes.iter().find_map(|c| if let egui::Shape::Text(t) = &c.shape { ((t.pos.y + t.galley.size().y / 2.0 - f[0].y).abs() < 4.0 && c.clip_rect.contains(at)).then(|| t.galley.text().to_string()) } else { None }).expect("its text")
+    };
+    let wheel = |r: &mut Rig, n: f32| {
+        r.run(vec![event::wheel(n, egui::Modifiers::NONE)]);
+        r.run(vec![]);
+    };
+    for by_click in [false, true] {
+        // The menu.
+        let mut r = Rig::on(SCREEN, 1.0, pos2(100.0, 50.0), long);
+        let at = r.find("b2");
+        r.to(at);
+        for n in [-1.0, -3.0, 1.0] {
+            wheel(&mut r, n);
+            under(&r, at, "the menu");
+        }
+        let name = under(&r, at, "the menu");
+        if by_click { r.click(at) } else { r.keys(&[Key::Enter]) };
+        let got = r.take();
+        assert!(got.len() == 1 && got[0].0 == name && got[0].1 == 0.0, "{got:?}, lit {name}");
+        // The submenu.
+        let mut r = Rig::on(SCREEN, 1.0, pos2(100.0, 50.0), long);
+        r.keys(&[Key::End]);
+        r.to(r.find("d0"));
+        let at = r.find("sub b2");
+        r.to(at);
+        wheel(&mut r, -2.0);
+        let name = under(&r, at, "the submenu");
+        if by_click { r.click(at) } else { r.keys(&[Key::Enter]) };
+        let got = r.take();
+        assert!(got.len() == 1 && format!("sub {}", got[0].0) == name && got[0].1 == 1.0, "{got:?}, lit {name}");
+    }
+    // The wheel opens no submenu, and closes none while its row shows.
+    let mut r = Rig::on(SCREEN, 1.0, pos2(100.0, 50.0), long);
+    r.keys(&[Key::End]);
+    let at = r.find("c9");
+    r.to(at);
+    wheel(&mut r, 1.0);
+    wheel(&mut r, -1.0);
+    assert!(!r.sub_open());
+    r.to(r.find("d0"));
+    assert!(r.sub_open());
+    wheel(&mut r, 1.0);
+    assert!(r.sub_open() && r.open.as_ref().unwrap().keys.hot != r.open.as_ref().unwrap().keys.open);
+    // A row comes above.
+    let mut r = Rig::on(SCREEN, 1.0, pos2(100.0, 50.0), grows);
+    r.harmonic = None;
+    r.run(vec![]);
+    let at = r.find("b");
+    r.to(at);
+    r.harmonic = Some(1.0);
+    r.run(vec![]);
+    r.run(vec![]);
+    assert_eq!(under(&r, at, "a row above"), "a");
+    // The keys' row stays theirs.
+    let mut r = Rig::on(SCREEN, 1.0, pos2(100.0, 50.0), long);
+    r.to(r.find("b2"));
+    r.keys(&[Key::ArrowDown]);
+    wheel(&mut r, -1.0);
+    assert_eq!(r.keys_at().hot, Some(Id::new("b3")));
+}
+
 /// One row is hot: the pointer's when it moved last, the keys' after a key; the keys go on from the pointer's.
 #[test]
 fn one_row_is_hot() {
@@ -714,7 +852,7 @@ fn scales(_: Option<f64>) -> Vec<PanelRow<Cmd>> {
 #[test]
 fn a_narrow_list_is_as_wide_as_its_owner_says() {
     let mut r = Rig::on(SCREEN, 1.0, pos2(100.0, 50.0), scales);
-    r.open = Some(Open { narrow: Some(80.0), ..Open::new(pos2(100.0, 50.0)) });
+    r.open = Some(Open::new(pos2(100.0, 50.0)).narrow(80.0));
     r.run(vec![]);
     r.run(vec![]);
     let list = r.area(id());
@@ -867,7 +1005,7 @@ fn random_steps_keep_a_panel_sound() {
                 assert_eq!((focused(&r), typed(&r)), before, "{name}: what is typed");
             }
             // The keys that wait have their frames.
-            for _ in 0..6 {
+            for _ in 0..8 {
                 r.run(vec![]);
                 assert!(r.open.is_none() || r.past == 0, "{name}: keys past the panel later");
             }
@@ -876,6 +1014,10 @@ fn random_steps_keep_a_panel_sound() {
             }
             let hot = fills(&r);
             assert!(hot.len() <= 1, "{name}: {hot:?}");
+            // The pointer's row is the one under it.
+            if let (Some(lit), true) = (hot.first(), r.keys_at().pointer && !r.keys_at().is_typing()) {
+                assert!((lit.y - pointer.y).abs() <= ROW / 2.0 + 0.5, "{name}: lit {lit:?}, the pointer at {pointer:?}");
+            }
             let bounds = Rect::from_min_size(Pos2::ZERO, SCREEN).expand(0.01);
             let menu = r.area(id());
             assert!(bounds.contains_rect(menu), "{name}: {menu:?}");
@@ -931,7 +1073,7 @@ fn drawn(which: &str) -> (Vec<PanelRow<Cmd>>, Id) {
         p.circle_stroke(r.center(), 6.0, Stroke::new(1.5f32, c));
     });
     let (dft, list, vector) = if which == "channel" {
-        let n = |t: &'static str, v, after: &str| PanelRow::Field(Num { after: (after.into(), theme::MUTED), ..field(t, Some(v), "") });
+        let n = |t: &'static str, v, after: &str| PanelRow::Field(Num { after: (after.into(), theme::MUTED), ..field(t, Some(v), t) });
         let choice = vec![cell("Абсолютні", State::All), cell("% від H1", State::None), cell("% від RMS", State::None)];
         (Cell { state: State::All, ..Cell::new("DFT", "DFT", Act::Open(vec![n("Гармоніка", 3.0, "150 Гц"), n("Періодів", 1.0, ""), PanelRow::Radio(choice)])) }, None, State::All)
     } else {
