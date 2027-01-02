@@ -671,7 +671,7 @@ impl Doc {
     /// [`Doc::hviz_names`], taken before): a key that still names the channel stays (so a duplicate name never moves
     /// it), else the channel is found by name; one that is gone — or a key that never resolved — is "never placed".
     /// `computed_only`: record channels do not change, only their keys are left alone.
-    /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
+    /// `renamed` (the old name, the channel): a name no channel has any more finds the channel that had it before by its
     /// place, as for the comments ([`Doc::rebind_comments`]).
     pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool, renamed: &[(String, ChanKey)]) {
         for (j, n) in names.into_iter().enumerate() {
@@ -716,34 +716,11 @@ impl Doc {
             .collect()
     }
 
-    /// Every channel's key and displayed name, for [`Doc::renamed_since`] after the channel lists changed.
-    pub(crate) fn comment_keys(&self) -> Vec<(ChanKey, String)> {
-        let a = (0..self.osc.analog.len().min(self.chans.len())).map(ChanKey::Analog);
-        let c = (0..self.computed.len()).map(ChanKey::Computed);
-        a.chain(c).chain((0..self.osc.digital.len()).map(ChanKey::Digital)).map(|k| (k, self.key_name(k))).collect()
-    }
-
-    /// The channels the change since `before` ([`Doc::comment_keys`]) renamed in place, by place (the channel's key),
-    /// as the diagrams' choices are carried ([`App::carry_restored_names`]): for each kind of channel whose list kept
-    /// its length, the old name of each channel whose name is another now, with its key. A swap of two names is listed as
-    /// two renames, but [`Doc::rebind_hviz`] and [`Doc::rebind_comments`] read this list only for a name no channel has
-    /// any more, so what named a swapped channel follows the name.
-    pub(crate) fn renamed_since(&self, before: &[(ChanKey, String)]) -> Vec<(String, ChanKey)> {
-        let now = self.comment_keys();
-        let kind = |k: &ChanKey| std::mem::discriminant(k);
-        let count = |v: &[(ChanKey, String)], k: &ChanKey| v.iter().filter(|(x, _)| kind(x) == kind(k)).count();
-        before
-            .iter()
-            .filter(|(k, _)| count(before, k) == count(&now, k))
-            .filter_map(|(k, old)| now.iter().find(|(x, _)| x == k).filter(|(_, n)| n != old).map(|_| (old.clone(), *k)))
-            .collect()
-    }
-
     /// Puts each level / area comment back on its channel(s) after the channel lists changed (`names` from
     /// [`Doc::comment_names`], taken before), as [`Doc::rebind_hviz`] does; one whose channel is gone is dropped (a
     /// comment must name a channel) and returned as it was, for [`Doc::put_back_comments`] when the channel comes back
     /// (an undo / redo keeps them in the step it leaves, #414). A moment stays.
-    /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
+    /// `renamed` (the old name, the channel): a name no channel has any more finds the channel that had it before by its
     /// place, so a comment follows its channel across a rename that the restore took back or did again.
     /// A comment `gone` says of is dropped (and returned) whatever its names find.
     pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>, renamed: &[(String, ChanKey)], gone: impl Fn(&Comment) -> bool) -> Vec<DroppedComment> {

@@ -3994,7 +3994,9 @@ impl App {
         let phases = [d.analysis.u_abc, d.analysis.i_abc].map(|p| p.map(|i| Some(record.get(i?)?.1.clone())));
         let mut hviz_names = d.hviz_names();
         let mut comment_names = d.comment_names();
-        let keys_before = d.comment_keys();
+        // (By what tells the channels apart: the two sides of a load may have other copies.)
+        let by_place = d.set.keys.is_empty() && same_channels;
+        let called: Vec<(history::Ident, String)> = d.record_idents(by_place).into_iter().map(|(k, id)| (id, d.key_name(k))).collect();
         let (front, back_places) = (d.front, s.carried.take());
         let longer = crate::places::longer(&d.osc, &s.osc);
         let time = std::mem::take(&mut d.osc.time);
@@ -4028,8 +4030,8 @@ impl App {
         // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
         // level / area comment the same way, or is dropped.
         // (A computed channel that stayed has its name, but for those a load's names have put aside.)
-        let mut renamed = d.renamed_since(&keys_before);
-        renamed.retain(|(_, k)| !matches!(k, ChanKey::Computed(_)));
+        let places = d.record_places(by_place);
+        let renamed: Vec<(String, ChanKey)> = called.into_iter().filter_map(|(id, old)| Some((old, *places.get(&id)?))).filter(|(old, k)| d.key_name(*k) != *old).collect();
         d.rebind_hviz(hviz_names, false, &renamed);
         let gone = |c: &crate::comments::Comment| match &c.kind {
             crate::comments::CommentKind::Level { chan, .. } => formulas.contains(chan),
