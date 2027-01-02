@@ -126,17 +126,25 @@ impl Kept {
             match w.done.try_recv() {
                 Ok(o) => self.state = State::Done(Arc::new(o)),
                 Err(mpsc::TryRecvError::Empty) => {}
-                // (A thread that could not finish: once more.)
-                Err(mpsc::TryRecvError::Disconnected) => self.state = State::Waiting,
+                Err(mpsc::TryRecvError::Disconnected) => self.fail(),
             }
         }
         if let State::Done(o) = &self.state { Some(o.clone()) } else { None }
     }
 
+    /// Its thread has gone without a word, which a fault of the program alone can do: there are no values, and the work is not
+    /// begun again, as it would end so every time.
+    fn fail(&mut self) {
+        self.state = State::Done(Arc::new(Over::none(self.job.x.len())));
+    }
+
     /// The same, waited for.
     fn finish(&mut self) {
         if let State::Working(w) = &self.state {
-            self.state = w.done.recv().map_or(State::Waiting, |o| State::Done(Arc::new(o)));
+            match w.done.recv() {
+                Ok(o) => self.state = State::Done(Arc::new(o)),
+                Err(_) => self.fail(),
+            }
         }
         if let State::Waiting = self.state {
             self.state = State::Done(at_once(&self.job));
@@ -162,7 +170,7 @@ impl Kept {
         let (job, ctx, stopped) = (self.job.clone(), ctx.clone(), stop.clone());
         std::thread::spawn(move || {
             let free = Free;
-            if let Some(o) = job.run(&stopped) {
+            if let Some(o) = run(&job, &stopped) {
                 let _ = tx.send(o);
             }
             drop((tx, free));
@@ -172,8 +180,20 @@ impl Kept {
     }
 }
 
+/// The gain of a record whose harmonics cannot be worked out: a fault of the program, for the tests.
+#[cfg(test)]
+pub(crate) const FAULTY: f64 = 1234.5;
+
+fn run(job: &Job, stop: &AtomicBool) -> Option<Over> {
+    #[cfg(test)]
+    assert!(job.gain != FAULTY, "a fault made for a test");
+    job.run(stop)
+}
+
+/// The work done here; without values if it fails ([`Kept::fail`]): the window and a page go on.
 fn at_once(job: &Job) -> Arc<Over> {
-    Arc::new(job.run(&AtomicBool::new(false)).expect("nothing stops it"))
+    let over = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(job, &AtomicBool::new(false))));
+    Arc::new(over.ok().flatten().unwrap_or_else(|| Over::none(job.x.len())))
 }
 
 /// The displayed series of a channel: what its mode makes of its samples.
@@ -276,7 +296,34 @@ impl Doc {
         };
         let gain = if corr.is_some() { 1.0 } else { self.osc.harmonic1_gain };
         let measured = corr.and_then(|c| Measured::of_record(&self.osc, &c));
-        Some(Job { x, gaps: gaps.clone(), measured, n: self.harm_period(k), harm, gain })
+        Some(Job { x, gaps: gaps.clone(), measured, n: self.harm_period(k), harm, gain, dc: self.removed_dc(k) })
+    }
+
+    /// The DC part taken off the values of channel `k` ([`Doc::harm_job`]'s), 0 for none: what is left of a constant is the rounding of it
+    /// ([`Doc::noise_scale`]).
+    fn removed_dc(&self, k: ChanKey) -> f64 {
+        // (A formula's and a pasted lane's is not kept: what the first sample has lost.)
+        let lost = |c: &super::Computed, was: f64, is: Option<&f64>| is.map_or(0.0, |is| was - if c.invert { -is } else { *is });
+        let dc = match k {
+            ChanKey::Analog(i) => match (&self.chans[i], self.dc_mean.get(i)) {
+                (c, Some(dc)) if c.remove_dc => if c.adc_counts { dc.1 } else { dc.0 * self.shown_k(i) },
+                _ => 0.0,
+            },
+            ChanKey::Computed(j) if self.computed[j].remove_dc => {
+                let c = &self.computed[j];
+                match self.pending_of(j).map(|p| (p, &p.pasted.channel)) {
+                    Some((p, Ok(a))) => {
+                        let first = a.samples.first().copied().filter(|v| !v.is_nan()).unwrap_or(0.0);
+                        lost(c, if c.adc_counts { a.adc_code(first) } else { first * p.display_k() }, c.pending_own.first())
+                    }
+                    Some((_, Err(_))) => 0.0,
+                    None => lost(c, c.raw.first().copied().unwrap_or(0.0), c.samples.first()),
+                }
+            }
+            _ => 0.0,
+        };
+        // (Of values that are no numbers there is none.)
+        if dc.is_finite() { dc } else { 0.0 }
     }
 
     /// The harmonic over time of channel `k`, as it is over the samples the channel has now; `None` while it is being worked

@@ -134,6 +134,8 @@ pub struct Job {
     pub harm: Harm,
     /// The record's gain of the first harmonic.
     pub gain: f64,
+    /// The DC part taken off the values: what they are rounding against is that much larger.
+    pub dc: f64,
 }
 
 /// A harmonic over time.
@@ -146,6 +148,13 @@ pub struct Over {
     /// The lowest and the highest of the finite values, and of all but the NaN ones; `(inf, -inf)` of none.
     pub finite: (f64, f64),
     pub all: (f64, f64),
+}
+
+impl Over {
+    /// Of `len` samples without a value.
+    pub fn none(len: usize) -> Over {
+        Over { values: vec![0.0; len].into(), gaps: Gaps::whole(len), finite: NO_RANGE, all: NO_RANGE }
+    }
 }
 
 /// A caller that is not waited for any more has the work stopped.
@@ -161,6 +170,7 @@ impl Job {
             && self.harm == o.harm
             && self.n == o.n
             && self.gain.to_bits() == o.gain.to_bits()
+            && self.dc.to_bits() == o.dc.to_bits()
             && self.gaps == o.gaps
             && match (&self.measured, &o.measured) {
                 (None, None) => true,
@@ -198,7 +208,7 @@ impl Job {
         let windows = Windows { gaps: &self.gaps, corr, n, periods: h.periods as usize };
         if h.n > Harm::most(n) {
             // The channel has no such harmonic (its rate was changed since).
-            return Ok(Over { values: vec![0.0; len].into(), gaps: Gaps::whole(len), finite: NO_RANGE, all: NO_RANGE });
+            return Ok(Over::none(len));
         }
         let run = Run { x, n, periods: h.periods as usize, corr, stop };
         let mut values = if h == Harm::FIRST { run.first()? } else { run.sizes(h.n)? };
@@ -220,7 +230,7 @@ impl Job {
             let itself = h.n == 1 && h.norm == Norm::OfH1;
             let mut nothing = Gaps::default();
             for (i, v) in values.iter_mut().enumerate() {
-                let noise = NOISE_FRACTION * peaks[i];
+                let noise = NOISE_FRACTION * (peaks[i] + self.dc.abs());
                 let least = least.as_ref().map_or(noise, |l| noise.max(l[i]));
                 // (A harmonic that is only rounding is 0 %.)
                 let part = if *v < noise { 0.0 } else { *v };
@@ -276,36 +286,59 @@ fn add<const N: usize>(mut a: [f64; N], b: [f64; N]) -> [f64; N] {
     a
 }
 
+/// What [`slide`] joins: sums, or the largest values.
+trait Joined: Copy {
+    const NONE: Self;
+    fn join(self, o: Self) -> Self;
+}
+
+impl<const N: usize> Joined for [f64; N] {
+    const NONE: Self = [0.0; N];
+    fn join(self, o: Self) -> Self {
+        add(self, o)
+    }
+}
+
+/// The largest of some sizes, without those that are no numbers.
+#[derive(Clone, Copy)]
+struct Most(f64);
+
+impl Joined for Most {
+    const NONE: Self = Most(0.0);
+    fn join(self, o: Self) -> Self {
+        Most(self.0.max(o.0))
+    }
+}
+
 /// The sums of `f` over the `w` samples that end at each of the samples `ends`, the first of which has that many. `f` is given a
 /// sample and its place in its block, `many` the block's first sample and some of its places, and gives the sum of `f` over
-/// them; `out` the sample, its place, the sum of its window's part in the block before (0 for none) and that in its own. The
+/// them; `out` the sample, its place, the sum of its window's part in the block before (none for none) and that in its own. The
 /// first window is the first block.
-fn slide<const N: usize>(w: usize, ends: Range<usize>, stop: &AtomicBool, f: impl Fn(usize, usize) -> [f64; N], many: impl Fn(usize, Range<usize>) -> [f64; N], mut out: impl FnMut(usize, usize, [f64; N], [f64; N])) -> Result<(), Stopped> {
+fn slide<T: Joined>(w: usize, ends: Range<usize>, stop: &AtomicBool, f: impl Fn(usize, usize) -> T, many: impl Fn(usize, Range<usize>) -> T, mut out: impl FnMut(usize, usize, T, T)) -> Result<(), Stopped> {
     if ends.is_empty() {
         return Ok(());
     }
-    let none = [0.0; N];
     let mut start = ends.start + 1 - w;
     // Of the block before, the sum from each place to its end; only from those that a window will begin at.
-    let mut tails: Vec<[f64; N]> = Vec::new();
+    let mut tails: Vec<T> = Vec::new();
     loop {
         let begin = (ends.end - start - w + 1).min(w);
-        tails.resize(begin + 1, none);
+        tails.resize(begin + 1, T::NONE);
         tails[begin] = many(start, begin..w);
         for q in (0..begin).rev() {
-            tails[q] = add(f(start + q, q), tails[q + 1]);
+            tails[q] = f(start + q, q).join(tails[q + 1]);
         }
         if start + w == ends.start + 1 {
-            out(ends.start, w - 1, none, tails[0]);
+            out(ends.start, w - 1, T::NONE, tails[0]);
         }
         start += w;
-        let mut sum = none;
+        let mut sum = T::NONE;
         for (q, i) in (start..ends.end.min(start + w)).enumerate() {
             if i.is_multiple_of(LOOK) && stop.load(Ordering::Relaxed) {
                 return Err(Stopped);
             }
-            sum = add(sum, f(i, q));
-            out(i, q, if q + 1 < w { tails[q + 1] } else { none }, sum);
+            sum = sum.join(f(i, q));
+            out(i, q, if q + 1 < w { tails[q + 1] } else { T::NONE }, sum);
         }
         if start + w >= ends.end {
             return Ok(());
@@ -372,7 +405,8 @@ impl Run<'_> {
             }
             let f = c.f_at(from);
             let to = (from + 1..len).find(|&i| c.f_at(i).map(f64::to_bits) != f.map(f64::to_bits)).unwrap_or(len);
-            if let Some(w) = c.window(f.unwrap_or(c.nominal), self.periods as f64) {
+            // (At a frequency next to 0 a window is longer than any record, and than any number of samples.)
+            if let Some(w) = c.window(f.unwrap_or(c.nominal), self.periods as f64).filter(|w| w.0 < len) {
                 let first = from.max(w.0 + 1);
                 if first < to {
                     each(f, first..to, w)?;
@@ -500,48 +534,38 @@ impl Run<'_> {
         Ok(out)
     }
 
-    /// [`crate::views::window_magnitude`] at every sample.
+    /// The largest |sample| of each window, of those that are numbers.
     fn peaks(&self) -> Result<Vec<f64>, Stopped> {
-        let (x, w, mut out) = (self.x, self.window(), vec![0.0; self.x.len()]);
-        let ends = self.whole();
-        if ends.is_empty() {
-            return Ok(out);
-        }
-        let size = |i: usize| if x[i].is_finite() { x[i].abs() } else { 0.0 };
-        let mut tails = vec![0.0f64; w + 1];
-        for start in (0..ends.end).step_by(w.max(1)) {
-            if self.stop.load(Ordering::Relaxed) {
-                return Err(Stopped);
-            }
-            let (end, mut most) = (ends.end.min(start + w), 0.0f64);
-            for (q, i) in (start..end).enumerate() {
-                most = most.max(size(i));
-                if i >= ends.start {
-                    out[i] = most.max(if q + 1 < w { tails[q + 1] } else { 0.0 });
-                }
-            }
-            if end - start == w {
-                for q in (0..w).rev() {
-                    tails[q] = tails[q + 1].max(size(start + q));
-                }
-            }
+        let (x, mut out) = (self.x, vec![0.0; self.x.len()]);
+        let mut over = |w: usize, ends: Range<usize>| {
+            let size = |i: usize, _: usize| Most(if x[i].is_finite() { x[i].abs() } else { 0.0 });
+            slide(w, ends, self.stop, size, |i, places| most(size, i, places), |i, _, a, b| out[i] = a.join(b).0)
+        };
+        match &self.corr {
+            Some(c) => self.at_one_frequency(c, |_, ends, (k, tau, dt)| over(k + 1 + usize::from(crate::freqcorr::is_part(tau, dt)), ends))?,
+            None => over(self.window(), self.whole())?,
         }
         Ok(out)
     }
 
-    /// [`crate::views::remainder`] at every sample where the correction's window has a part interval; `None` without the
+    /// [`crate::views::remainder`] at every sample, 0 where the correction's window has no part interval; `None` without the
     /// correction.
     fn remainders(&self) -> Result<Option<Vec<f64>>, Stopped> {
         let Some(c) = &self.corr else { return Ok(None) };
-        let (w, mut out) = (self.window(), vec![0.0; self.x.len()]);
-        let f = |i: usize, _: usize| [crate::views::bend(self.x, i).powi(2)];
-        slide(w, self.whole(), self.stop, f, |i, places| in_four(f, i, places), |i, _, [a], [b]| out[i] = crate::views::remainder_of(a + b, w))?;
-        self.at_one_frequency(c, |_, ends, (_, tau, dt)| {
+        let mut out = vec![0.0; self.x.len()];
+        self.at_one_frequency(c, |_, ends, (k, tau, dt)| {
             if !crate::freqcorr::is_part(tau, dt) {
-                out[ends].fill(0.0);
+                return Ok(());
             }
-            Ok(())
+            // Of the window's `k + 2` samples all but the first two have two before them.
+            let bend = |i: usize, _: usize| Most(crate::views::bend(self.x, i));
+            slide(k, ends, self.stop, bend, |i, places| most(bend, i, places), |i, _, a, b| out[i] = crate::views::remainder_of(a.join(b).0, k))
         })?;
         Ok(Some(out))
     }
+}
+
+/// The largest of `size` over `places` of the block that begins at `start`.
+fn most(size: impl Fn(usize, usize) -> Most, start: usize, places: Range<usize>) -> Most {
+    places.fold(Most::NONE, |m, q| m.join(size(start + q, q)))
 }

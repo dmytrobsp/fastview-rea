@@ -91,10 +91,19 @@ fn a_new_record_shows_the_same_harmonic() {
         app.docs[0].selection = [k].into();
         app.dispatch(Command::SetValueMode(mode));
         assert!(app.docs[0].set_shown_window(k, limits.0, limits.1));
+        // A horizontal visor and a level line on it, at what it reads: 12 % is no 12 000 %.
+        let level = (limits.0 + limits.1) / 2.0;
+        app.docs[0].hviz[0] = crate::app::HVizir { shown: true, chan: Some(k), value: level };
+        app.docs[0].comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Level { chan: k, value: level, from: 0, to: 10 }));
         app.track_settings();
         let (was, unit) = (app.docs[0].series_of(k), app.docs[0].shown_unit_of(k));
         let to = dir.path().join("new.cfg");
         app.save_doc_to(0, &to).unwrap();
+        let by = if mode.percent() { 1.0 } else { 1000.0 };
+        let d = &app.docs[0];
+        let near = |v: f64| (v - by * level).abs() < 1e-9 * by * level;
+        assert!(near(d.hviz[0].value), "{mode:?}: the visor at {}", d.hviz[0].value);
+        assert!(d.comments.iter().any(|c| matches!(c.kind, crate::comments::CommentKind::Level { value, .. } if near(value))), "{mode:?}: the level line");
         for app in [&app, &again(&to)] {
             let d = &app.docs[0];
             let i = d.osc.analog.iter().position(|c| c.id == "K").unwrap();

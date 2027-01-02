@@ -386,6 +386,31 @@ fn a_first_harmonic_that_is_not_there_has_no_percentages() {
     }
 }
 
+/// At the start of a record too, where a frequency above the nominal one has its shorter window whole before the nominal one is.
+#[test]
+fn there_are_no_absurd_percentages_at_the_start() {
+    let _g = crate::i18n::isolate();
+    let mut app = spectrum_app(&phasor_chans(3, 0), 50);
+    let d = &mut app.docs[0];
+    let n = d.osc.sample_count();
+    d.osc.analog[0].samples = (0..n).map(|k| 10.0 * (std::f64::consts::TAU * 2.0 * 51.0 * k as f64 / 1000.0 + 0.3).sin()).collect();
+    d.osc.analog[1].samples = vec![12.3; n].into();
+    d.osc.analog[2].phase = "system".into();
+    d.osc.analog[2].samples = vec![51.0; n].into();
+    d.osc.freq_sel = 1;
+    d.chans[2].on_freq = false;
+    d.recompute(false);
+    app.diag_cmd(P, DiagCmd::FreqPeriods(10));
+    app.diag_cmd(P, DiagCmd::FreqHarmonics(40));
+    for at in 190..206 {
+        app.docs[0].main_cursor = at;
+        let r = app.freq_reading(P).unwrap();
+        for c in &r.chans {
+            assert!((0..=40).all(|k| r.percent_of(c, k).is_none()), "sample {at}, {}: {:?}", c.name, r.percent_of(c, 20));
+        }
+    }
+}
+
 /// A channel of no numbers (0 / 0) reads «—» in every kind of values, in the window, its table and on the page.
 #[test]
 fn a_channel_of_no_numbers_has_no_values() {

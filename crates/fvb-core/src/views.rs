@@ -90,26 +90,27 @@ pub fn window_magnitude(samples: &[f64], i: usize, w: usize) -> f64 {
     samples[i + 1 - w..=i].iter().filter(|v| v.is_finite()).fold(0.0, |m, v| m.max(v.abs()))
 }
 
-/// How much `x` bends at sample `i`, a quarter of the change of its step: of a wave with `n` samples in a period its size times
-/// `sin²(π/n)`, so next to nothing of a slow one.
+/// How much `x` bends at sample `i`, by it and the two before it: a quarter of the change of its step, of a wave with `n` samples in
+/// a period up to its amplitude times `sin²(π/n)`, so next to nothing of a slow one.
 pub(crate) fn bend(x: &[f64], i: usize) -> f64 {
-    if i < 2 { 0.0 } else { (x[i] - 2.0 * x[i - 1] + x[i - 2]) / 4.0 }
+    ((x[i] - 2.0 * x[i - 1] + x[i - 2]) / 4.0).abs()
 }
 
-/// [`remainder`] of the sum `bends` of the squares of [`bend`] over the `w` samples.
-pub(crate) fn remainder_of(bends: f64, w: usize) -> f64 {
-    0.5 * (2.0 * bends / w as f64).sqrt() / w as f64
+/// [`remainder`] of a window of `intervals` whole sample intervals in which the channel bends by `most` at the most.
+pub(crate) fn remainder_of(most: f64, intervals: usize) -> f64 {
+    0.5 * most / intervals as f64
 }
 
-/// The most that the frequency correction leaves of the other harmonics in the first one over the `w` samples ending at `i`, when its
-/// window is no whole number of samples ([`crate::freqcorr::FreqCorr::has_part`]): the part interval at the window's end is
-/// interpolated by a straight line, which errs the more the channel bends (#660). Worked out for single harmonics: near half the
-/// sampling rate up to 0.41 of the amplitude, divided by the samples of the window, and far less for a slow one; this is 0.5 of the bends'.
-pub fn remainder(samples: &[f64], i: usize, w: usize) -> f64 {
-    if w == 0 || i + 1 < w || i >= samples.len() {
+/// The most that the frequency correction leaves of the other harmonics in the first one over the samples `first..=last`, a window
+/// that is no whole number of samples ([`crate::freqcorr::FreqCorr::has_part`], [`crate::freqcorr::FreqCorr::reach`]): the part
+/// interval at its end is interpolated by a straight line, which errs the more the channel bends (#660). Worked out for single
+/// harmonics up to half the sampling rate: what is left is below this from 8 samples a period on, seven times below it for the
+/// harmonics under a seventh of the rate. Of a curve with corners or steps more may be left.
+pub fn remainder(samples: &[f64], first: usize, last: usize) -> f64 {
+    if last >= samples.len() || last < first + 2 {
         return 0.0;
     }
-    remainder_of((i + 1 - w..=i).map(|k| bend(samples, k).powi(2)).sum(), w)
+    remainder_of((first + 2..=last).map(|k| bend(samples, k)).fold(0.0, f64::max), last - first - 1)
 }
 
 /// The scale of a channel near sample `i`: the largest finite |sample| of the `w` samples that end there, of the first `w`

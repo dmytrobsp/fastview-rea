@@ -58,7 +58,7 @@ impl Case {
                             0 => 0.0,
                             1 => nominal,
                             // (A channel of numbers that are no frequency of a network.)
-                            2 => nominal * [-1.0, 0.01, 5.0, 10.0, 7.3][r.below(5)],
+                            2 => [-nominal, nominal * 0.01, nominal * 5.0, nominal * 10.0, nominal * 7.3, 1e-18, -1e-18, 1e-38, 5e-324, f64::MIN_POSITIVE / 8.0, 1e18, 1e300, f64::INFINITY, f64::NAN][r.below(14)],
                             _ => nominal * (0.97 + 0.06 * r.next()),
                         };
                     }
@@ -77,7 +77,7 @@ impl Case {
 
     fn job(&self, harm: Harm) -> Job {
         let measured = self.corr().zip(self.freq.as_ref()).map(|(c, (freq, missing, _))| Measured::of(&c, freq, missing));
-        Job { x: self.x.clone(), gaps: self.gaps.clone(), measured, n: self.n, harm, gain: 1.0 }
+        Job { x: self.x.clone(), gaps: self.gaps.clone(), measured, n: self.n, harm, gain: 1.0, dc: 0.0 }
     }
 
     fn over(&self, harm: Harm) -> Over {
@@ -95,11 +95,13 @@ impl Case {
         let bins = freqcorr::spectrum(corr, &self.x, i, self.n, periods, harm.n.max(1) as usize * periods, 1.0);
         let (v, peak) = (bins[harm.n as usize * periods], self.x[(i + 1).saturating_sub(w + w / 10 + 2)..=i].iter().fold(0.0, |m: f64, x| m.max(x.abs())));
         let rounding = 1e-12 * peak;
-        let noise = NOISE_FRACTION * window_magnitude(&self.x, i, w);
+        // The samples the numbers are worked out from.
+        let (first, last) = corr.map_or(Some(((i + 1).saturating_sub(w), i)), |c| c.reach(i, periods as f64)).unwrap_or((i, i));
+        let noise = NOISE_FRACTION * window_magnitude(&self.x, last, last - first + 1);
         let (norm, least) = match harm.norm {
             Norm::Absolute => return Some((v, rounding)),
             Norm::OfRms => (freqcorr::rms_at(corr, freqcorr::OTHER, &self.x, i, self.n, periods), noise),
-            Norm::OfH1 => (bins[periods], if corr.is_some_and(|c| c.has_part(i, periods as f64)) { noise.max(remainder(&self.x, i, w)) } else { noise }),
+            Norm::OfH1 => (bins[periods], if corr.is_some_and(|c| c.has_part(i, periods as f64)) { noise.max(remainder(&self.x, first, last)) } else { noise }),
         };
         let v = if v < noise { 0.0 } else { v };
         percent_bar_value(v, norm, harm.n == 1 && harm.norm == Norm::OfH1, least).map(|p| (p, 200.0 * rounding / norm * (1.0 + p / 100.0)))
@@ -185,6 +187,48 @@ fn percents_are_of_a_first_harmonic_that_is_there() {
                     assert_eq!(there.clone().filter(|t| *t).count(), if size > 0.0 { there.count() } else { 0 }, "{what}");
                 }
             }
+        }
+    }
+}
+
+/// At the start of a record too: a frequency above the nominal one has a shorter window, so there are values before a nominal one is
+/// whole. A second harmonic alone has no percents of a first one there, a constant none of a harmonic it has not.
+#[test]
+fn nothing_is_made_of_nothing_at_the_start() {
+    for n in [20, 80] {
+        for above in [1.01, 1.02, 1.03, 1.04, 0.98] {
+            for periods in [1, 3, 10] {
+                let (f, fs) = (50.0 * above, 50.0 * n as f64);
+                let count = n * (periods as usize + 4);
+                let of = |x: Vec<f64>| Case { x: x.into(), gaps: Gaps::default(), freq: Some((vec![f; count].into(), Vec::new().into(), fs)), n };
+                let what = format!("{n} samples a period, {f} Hz, {periods} periods");
+                let second = of((0..count).map(|i| 10.0 * (TAU * 2.0 * f * i as f64 / fs + 0.3).sin()).collect());
+                let constant = of(vec![12.3; count]);
+                for (case, harm, name) in [(&second, 2, "a second harmonic"), (&constant, 2, "a constant")] {
+                    let over = case.over(Harm { n: harm, periods, norm: Norm::OfH1 });
+                    assert_eq!(over.gaps.runs(), [(0, count)], "{what}: {name}, up to {}", over.finite.1);
+                }
+                // The constant has an RMS value, and nothing in it but the mean.
+                let of_rms = constant.over(Harm { n: 2, periods, norm: Norm::OfRms });
+                assert_eq!(of_rms.finite, (0.0, 0.0), "{what}");
+            }
+        }
+    }
+}
+
+/// What a channel's DC part was taken off of: the rounding it leaves is none to take percents of, whatever the mode takes them of.
+#[test]
+fn the_rounding_of_a_removed_mean_has_no_percents() {
+    for freq in [None, Some(50.7)] {
+        let x: Vec<f64> = (0..400).map(|i| [0.0, 1.4e-14, -1.4e-14][i * 7 % 3]).collect();
+        let case = Case { x: x.into(), gaps: Gaps::default(), freq: freq.map(|f| (vec![f; 400].into(), Vec::new().into(), 1000.0)), n: 20 };
+        for norm in [Norm::OfH1, Norm::OfRms] {
+            let job = case.job(Harm { n: 2, periods: 1, norm });
+            let run = |job: &Job| job.run(&AtomicBool::new(false)).unwrap();
+            assert!(run(&job).finite.1 > 0.0, "by itself it is a signal");
+            let off = Job { dc: -230.0, ..job.clone() };
+            assert_eq!(run(&off).gaps.runs(), [(0, 400)]);
+            assert!(!off.same(&job));
         }
     }
 }

@@ -335,3 +335,82 @@ fn a_horizontal_visor_reads_percents() {
     let fields: Vec<String> = app.cursor_status().unwrap().into_iter().map(|f| f.value).collect();
     assert!(["12.5 %", "  20 %", "7.5 %"].iter().all(|t| fields.contains(&t.to_string())), "{fields:?}");
 }
+
+/// A fault of the program in a harmonic leaves the lane without values: the work is not begun again and again, and neither the
+/// window nor a page stops for it.
+#[test]
+fn a_harmonic_that_fails_has_no_values() {
+    let _g = crate::i18n::isolate();
+    let show_it = |h: &mut Harness, periods: u32| {
+        h.app.docs[0].osc.harmonic1_gain = crate::app::harmonics::FAULTY;
+        show(&mut h.app, &[U], harm(3, periods, Norm::Absolute));
+    };
+    let mut h = Harness::of(app(), SCREEN, Lanes::default());
+    h.idle(2);
+    let none = |h: &Harness| (h.doc().values_of(U).working(), header(h.doc(), U).0, h.doc().no_values_of(U).runs().to_vec());
+    // At once, then by a thread, then waited for by a picture.
+    show_it(&mut h, 1);
+    h.idle(1);
+    assert_eq!(none(&h), (false, NONE.to_string(), vec![(0, 500)]));
+    let _later = Harmonics::test_all_later();
+    show_it(&mut h, 2);
+    for _ in 0..500 {
+        h.idle(1);
+        if !h.doc().values_of(U).working() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(none(&h), (false, NONE.to_string(), vec![(0, 500)]), "by a thread");
+    let _none = Harmonics::test_no_threads();
+    show_it(&mut h, 3);
+    h.idle(1);
+    assert!(h.doc().values_of(U).working());
+    h.app.view_picture().unwrap();
+    assert_eq!(none(&h), (false, NONE.to_string(), vec![(0, 500)]), "waited for");
+}
+
+/// A constant whose DC part is taken off is only the rounding of it: no percents, of a channel of the record, a formula and a
+/// pasted lane, in ADC counts and upside down too.
+#[test]
+fn a_constant_without_its_mean_has_no_percents() {
+    let mut app = app();
+    let d = &mut app.docs[0];
+    // (Its mean is no number of the record's: something is left.)
+    d.osc.analog[0].samples = vec![230.7; 500].into();
+    d.recompute(false);
+    d.selection = [U].into();
+    app.copy_channels_for_merge();
+    app.paste_channels_for_merge();
+    let d = &mut app.docs[0];
+    let pasted = Lane::Computed((0..d.computed.len()).find(|&j| d.pending_of(j).is_some()).unwrap());
+    let mut left = 0;
+    for bits in 0..4 {
+        let (invert, adc) = (bits & 1 != 0, bits & 2 != 0);
+        for norm in [Norm::OfH1, Norm::OfRms] {
+            let mode = harm(3, 1, norm);
+            let d = &mut app.docs[0];
+            (d.chans[0].invert, d.chans[0].remove_dc, d.chans[0].adc_counts) = (invert, true, adc);
+            d.recompute(false);
+            for j in 0..d.computed.len() {
+                (d.computed[j].invert, d.computed[j].remove_dc, d.computed[j].adc_counts) = (invert, true, adc);
+                // The formula over the channel's own values, not over what is left of them.
+                if d.computed[j].formula != crate::merge_ui::PENDING {
+                    d.computed[j].set_values(vec![461.4; 500].into(), None);
+                }
+                d.reflag_computed(j);
+            }
+            for k in [U, TWICE, pasted] {
+                match k {
+                    Lane::Analog(i) => d.chans[i].mode = mode,
+                    Lane::Computed(j) => d.computed[j].mode = mode,
+                    _ => {}
+                }
+                let len = d.series_of(k).len();
+                assert_eq!(d.no_values_of(k).runs(), [(0, len)], "{k:?}, {mode:?}, inverted {invert}, counts {adc}: up to {:?}", member_range(d, k));
+            }
+            left += usize::from(d.shown_samples(0).iter().any(|v| *v != 0.0));
+        }
+    }
+    assert!(left > 0, "something is left of the constant");
+}

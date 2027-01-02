@@ -799,11 +799,6 @@ fn shown_by_name(d: &Doc, name: &str) -> fvb_core::units::Shown {
 /// A channel's bins in the frequency diagram: its window is
 /// a period of the network frequency at its own rate when it has one, else the record's, and
 /// the correction runs at that rate too.
-/// The scale the frequency diagram's noise threshold is taken against (#93): the window's largest |sample|.
-pub(crate) fn freq_magnitude(samples: &[f64], pos: usize, n: usize, periods: usize) -> f64 {
-    fvb_core::views::window_magnitude(samples, pos, n * periods)
-}
-
 pub(crate) fn freq_bins(d: &Doc, samples: &[f64], who: Option<ChanKey>, own_rate: f64, pos: usize, periods: usize, k_max: usize) -> Vec<f64> {
     let mine = match who {
         Some(ChanKey::Analog(i)) => fvb_core::freqcorr::of(&d.osc).and_then(|cr| cr.for_chan(i)).map(|c| c.at_rate(own_rate)),
@@ -3113,7 +3108,9 @@ impl FreqChan<'_> {
         };
         let key = self.pend.map(ChanKey::Computed).or(self.file).unwrap_or(ChanKey::Analog(0));
         let corr = self.pend.map_or_else(|| d.windows_of(key, periods), |j| d.pending_windows(j, periods)).corr;
-        let remainder = if corr.is_some_and(|c| c.has_part(pos, periods as f64)) { fvb_core::views::remainder(samples, pos, n * periods) } else { 0.0 };
+        // The samples the bins are worked out from.
+        let (first, last) = corr.and_then(|c| c.reach(pos, periods as f64)).unwrap_or(((pos + 1).saturating_sub(n * periods), pos));
+        let remainder = if corr.is_some_and(|c| c.has_part(pos, periods as f64)) { fvb_core::views::remainder(samples, first, last) } else { 0.0 };
         // Over a missing sample there is no number in any of it.
         let lacks = if let Some(j) = self.pend { pos < samples.len() && d.pending_windows(j, periods).at(pos) } else { d.windows_of(key, periods).at(pos) };
         let (bins, rms) = if lacks { (vec![f64::NAN; bins.len()], f64::NAN) } else { (bins, rms) };
@@ -3130,7 +3127,7 @@ impl FreqChan<'_> {
             .map(|c| c.shown.clone())
             .unwrap_or_default();
         let nth = crate::diaginst::nth_of_name(d, key).map_or(0, |(_, n)| n);
-        Spectrum { name: self.name.to_string(), key, nth, color: self.color, shown, bins, rms, lacks, magnitude: freq_magnitude(samples, pos, n, periods), remainder }
+        Spectrum { name: self.name.to_string(), key, nth, color: self.color, shown, bins, rms, lacks, magnitude: fvb_core::views::window_magnitude(samples, last, last - first + 1), remainder }
     }
 }
 
@@ -4804,7 +4801,7 @@ mod tests {
         let (pos, periods, k_max) = (len - 1, 1usize, 5usize);
         let samples = d.shown_samples(0);
         let sp = freq_bins(d, samples, Some(ChanKey::Analog(0)), d.osc.analog[0].own_rate, pos, periods, k_max);
-        let magnitude = freq_magnitude(samples, pos, n, periods);
+        let magnitude = fvb_core::views::window_magnitude(samples, pos, n * periods);
         assert!(magnitude > 200.0, "the window's magnitude is the level");
         let percents = |m: f64| -> Vec<Option<f64>> { sp.iter().enumerate().map(|(k, &v)| fvb_core::views::percent_bar_value(v, sp[periods], k == periods, fvb_core::views::NOISE_FRACTION * m)).collect() };
         assert_eq!(percents(magnitude), vec![None; k_max + 1]);

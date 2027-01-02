@@ -33,6 +33,8 @@ struct Group {
     scale: f64,
     upper: Field,
     lower: Field,
+    /// One of its channels shows a harmonic that is still being worked out: its range, and the fields with it, come later.
+    waits: bool,
 }
 
 /// A limit in the values of a channel of the scale `scale` ([`Doc::quantity_scale`]).
@@ -80,6 +82,11 @@ fn number(text: &str) -> Option<f64> {
 }
 
 impl Group {
+    /// Whether nothing has been typed into the fields.
+    fn untouched(&self) -> bool {
+        [&self.upper, &self.lower].iter().all(|f| f.text == f.filled.0)
+    }
+
     /// The limits given; `None` while one is no number or the upper is not above the lower.
     fn range(&self) -> Option<(Limit, Limit)> {
         let [lo, hi] = [&self.lower, &self.upper].map(|f| f.value(self.scale, self.prefix));
@@ -123,7 +130,10 @@ impl LimitsDlg {
             if with.is_empty() {
                 with.clone_from(&channels);
             }
-            let ranges: Vec<(ChanKey, f64, (f64, f64))> = with.iter().map(|&k| (k, doc.quantity_scale(k), doc.range_in_effect(k))).collect();
+            // (A lane in limits has its range already.)
+            let waits = channels.iter().map(|&k| doc.with_groups(&[k])).any(|lane| !doc.limited(&lane) && lane.iter().any(|&k| doc.values_of(k).working()));
+            let range = |k: ChanKey| if waits { (f64::NAN, f64::NAN) } else { doc.range_in_effect(k) };
+            let ranges: Vec<(ChanKey, f64, (f64, f64))> = with.iter().map(|&k| (k, doc.quantity_scale(k), range(k))).collect();
             let farthest = |out: f64| {
                 let ends = ranges.iter().map(|&(k, scale, (lo, hi))| (k, Limit { v: if out > 0.0 { hi } else { lo }, scale }));
                 let far = |l: Limit| if l.v.is_finite() { out * l.at(1.0) } else { f64::NEG_INFINITY };
@@ -137,10 +147,27 @@ impl LimitsDlg {
             let (lo, hi) = (lower.1.at(scale), upper.1.at(scale));
             let prefix = if si_unit(&unit.canon) && lo.is_finite() && hi.is_finite() { si_prefix(lo, hi) } else { "" };
             let text = if q == Quantity::None { String::new() } else { format!("{}{}", prefix_text(prefix, &tr), unit.text(&tr)) };
-            Group { heading: heading(&q), unit: text, prefix, channels, scale, upper: Field::of(upper.1, scale, prefix), lower: Field::of(lower.1, scale, prefix) }
+            Group { heading: heading(&q), unit: text, prefix, channels, scale, upper: Field::of(upper.1, scale, prefix), lower: Field::of(lower.1, scale, prefix), waits }
         });
         let groups: Vec<Group> = groups.collect();
         (!groups.is_empty()).then_some(LimitsDlg { doc: doc.serial, groups, fresh: true })
+    }
+
+    /// Takes the ranges that were still being worked out, now that they may be there; fields typed into stay.
+    fn catch_up(&mut self, doc: &Doc) {
+        if !self.groups.iter().any(|g| g.waits) {
+            return;
+        }
+        let Some(now) = LimitsDlg::of(doc).filter(|now| now.groups.len() == self.groups.len()) else { return };
+        for (g, now) in self.groups.iter_mut().zip(now.groups) {
+            if g.waits && !now.waits && g.channels == now.channels {
+                if g.untouched() {
+                    *g = now;
+                } else {
+                    g.waits = false;
+                }
+            }
+        }
     }
 
     /// Whether every field holds a number and every upper limit is above its lower one.
@@ -172,6 +199,7 @@ impl App {
     pub(crate) fn limits_window(&mut self, ctx: &egui::Context) {
         let Some(mut st) = self.dlg.limits.take() else { return };
         let Some(ai) = self.doc_by_serial(st.doc) else { return };
+        st.catch_up(&self.docs[ai]);
         let (mut open, mut result) = (true, None);
         // The field Enter took the focus from.
         let mut left = None;
@@ -320,6 +348,31 @@ mod tests {
         assert_eq!(groups(&st)[0][1..3], ["50", "0"]);
         st.apply(app.active_doc_mut().unwrap());
         assert_eq!(windows(&app)[..3], [Some((0.0, 50.0)), Some((0.0, 50.0)), None], "OK acts on the whole lane");
+    }
+
+    /// Opened while a harmonic is still being worked out the window has no numbers, and OK is off; it takes the range when that
+    /// comes, and leaves what has been typed meanwhile.
+    #[test]
+    fn the_fields_wait_for_a_harmonic() {
+        use fvb_core::harmonic::{Harm, Norm};
+        let _lang = crate::i18n::isolate();
+        for typed in [false, true] {
+            let mut app = app(&[A, ChanKey::Analog(3)]);
+            let _later = crate::app::Harmonics::test_all_later();
+            app.dispatch(Command::SetValueMode(ValueMode::Harmonic(Harm { n: 1, periods: 2, norm: Norm::Absolute })));
+            let mut h = harness(app);
+            let texts = |h: &Harness| groups(h.app.dlg.limits.as_ref().expect("open")).iter().map(|g| [g[1].to_string(), g[2].to_string()]).collect::<Vec<_>>();
+            assert_eq!(texts(&h), vec![[String::new(), String::new()]; 2]);
+            assert!(!h.app.dlg.limits.as_ref().unwrap().valid());
+            if typed {
+                h.app.dlg.limits.as_mut().unwrap().groups[0].upper.text = "7".into();
+            }
+            h.app.active_doc().unwrap().finish_harmonics();
+            h.idle(2);
+            let want: Vec<[String; 2]> = groups(&open(&h.app)).iter().map(|g| [g[1].to_string(), g[2].to_string()]).collect();
+            assert!(want.iter().all(|w| w[0].parse::<f64>().unwrap() > 0.0), "{want:?}");
+            assert_eq!(texts(&h), [if typed { ["7".into(), String::new()] } else { want[0].clone() }, want[1].clone()], "typed {typed}");
+        }
     }
 
     /// Volts and kilovolts are one quantity, a formula channel's kilovolts too: each gets the limits in its own values.

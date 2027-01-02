@@ -17,7 +17,7 @@ pub(crate) use crate::oscgeom::TimeUnit;
 
 mod computed;
 mod groups;
-mod harmonics;
+pub(crate) mod harmonics;
 mod history;
 pub(crate) use history::{free_name, Ident};
 pub use computed::ComputedChans;
