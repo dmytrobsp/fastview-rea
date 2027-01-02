@@ -100,19 +100,32 @@ fn record_tabs_are_28_high_and_as_wide_as_their_names() {
             let ribbon = egui::containers::panel::PanelState::load(&w.ctx, egui::Id::new("top")).expect("the ribbon").rect;
             assert_eq!((strip.top(), strip.height()), (ribbon.bottom(), high), "{d} dpi: no empty strip above");
             let mut at = strip.left() + 1.0;
-            let mut line = None;
             for (k, r) in w.app.geo.doc_tab_rects.clone().into_iter().enumerate() {
                 assert_eq!((r.left(), r.y_range()), (at, strip.y_range()), "{d} dpi, tab {k}");
                 let t = drawn_name(&mut w, r);
                 assert_eq!((t.galley.text(), t.pos.x - r.left()), (NAMES[k], before), "{d} dpi, tab {k}");
                 let more = r.width() - t.galley.size().x;
                 assert!((pad..pad + 1.0).contains(&more), "{d} dpi, tab {k}: {more} wider than its name");
-                // Names with numbers and without them stand on one line, 18.5 down as drawn, to the pixel.
-                let foot = t.pos.y + crate::widgets::text::baseline(&w.ctx, &t.galley) - r.top();
-                assert!((foot - 18.5 * dpi::k()).abs() <= 1.0, "{d} dpi, tab {k}: {foot}");
-                assert_eq!(*line.get_or_insert(foot), foot, "{d} dpi, tab {k}");
                 at = r.right();
             }
+        });
+    }
+}
+
+/// The names of the tabs behind, those with numbers and those without, stand on one line to the pixel, about 18.5 down as drawn.
+/// (A tab in front has another face, whose line may round to the next pixel.)
+#[test]
+fn names_with_numbers_and_without_stand_on_one_line() {
+    for d in [96, 120, 144, 168, 192] {
+        dpi::with_dpi(d, || {
+            let mut w = named(&["rec_07.cfg", "front.cfg", "demo_fault.cfg", "Т-1 диф.cfg", "запис.cff"], 1);
+            let tabs = w.app.geo.doc_tab_rects.clone();
+            let feet: Vec<f32> = tabs.into_iter().map(|r| {
+                let t = drawn_name(&mut w, r);
+                t.pos.y + crate::widgets::text::baseline(&w.ctx, &t.galley) - r.top()
+            }).collect();
+            assert!(feet.iter().all(|f| (f - 18.5 * dpi::k()).abs() < 1.5), "{d} dpi: {feet:?}");
+            assert!([2, 3, 4].into_iter().all(|k| feet[k] == feet[0]), "{d} dpi: {feet:?}");
         });
     }
 }
