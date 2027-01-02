@@ -107,7 +107,7 @@ struct Found {
     lost: Option<String>,
 }
 
-/// A record with more analog values than this is a long one.
+/// A record with more values than this, of all its channels, is a long one.
 const LONG: usize = 1_000_000;
 
 #[cfg(test)]
@@ -349,7 +349,7 @@ impl Doc {
 
     /// A record of so many values that a save of it takes long.
     pub(super) fn is_long(&self) -> bool {
-        self.osc.time.len().saturating_mul(self.osc.analog.len() + self.computed.len()) > long_one()
+        self.osc.time.len().saturating_mul(self.osc.analog.len() + self.computed.len() + self.osc.digital.len()) > long_one()
     }
 
     /// The header and the times of the record with the pasted channels put into it, without the samples of its own.

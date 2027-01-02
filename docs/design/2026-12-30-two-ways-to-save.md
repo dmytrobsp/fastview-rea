@@ -159,14 +159,15 @@ record afterwards, opened from its file: its undo history ends with a save in an
 
 ### A save of a long record (#596, 0.12.0)
 
-A record of more than a million analog values (samples times channels) is saved on a thread of its own, and so is what «Далі…» has to
+A record of more than a million values (samples times channels, the discrete ones too) is saved on a thread of its own, and so is what «Далі…» has to
 find out for it. The small window of the loading stands there meanwhile: the bar and «Скасувати» (Esc).
 
 - **The record cannot change under the save.** It works on a copy of the document, made when it begins. The copy takes next to no
   memory: a record's samples are shared by its copies until one of them is changed (`fvb_core::Series`), and then only that
   one changes. What the save makes is put into the document at the end, on the window's thread.
 - **Meanwhile** the window is drawn, moved and resized, and another record may finish opening; commands, clicks and keys wait, as
-  with every window of a question.
+  with every window of a question. Files that are dropped on the window or handed over by a second start wait too, and are opened in
+  their order when the save is over, cancelled or failed ones too: the record that is being written is the saved one's tab then.
 - **A cancel** counts until the new files begin to take their places: the document, the folder and the files there are as
   before. From then on «Скасувати» is off; the rest is reading the new record back.
 - **A failure** says why in a box. Nothing is in place then, and the document is as it was; but for a new record that cannot be read

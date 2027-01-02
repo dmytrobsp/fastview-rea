@@ -93,6 +93,9 @@ pub struct SetUi {
     pub window: Option<SaveWindow>,
     /// The save under way on a thread ([`About::Saving`]).
     pub saving: Option<Saving>,
+    /// The records to open that came meanwhile, in their order, and whether the question about a very large one is answered
+    /// ([`App::open_record`]).
+    pub held: Vec<(std::path::PathBuf, bool)>,
     /// Documents still to ask about while leaving the program.
     pub exit_queue: Option<Vec<usize>>,
     /// Every question answered: let the window close.

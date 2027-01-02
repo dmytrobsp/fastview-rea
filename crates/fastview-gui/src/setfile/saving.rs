@@ -326,7 +326,8 @@ impl App {
                 self.put_new_record(di, doc, *seen, &w.new);
                 // The diagrams read the record in the tab anew.
                 self.setfile.sync = self.setfile.sync.take().filter(|s| s.0 != di);
-                if w.put_in && self.active == Some(di) {
+                // (The bar is of the tab in front, and stays while one has a paste that waits.)
+                if w.put_in && (self.active == Some(di) || self.docs.iter().all(|d| d.pending.is_empty())) {
                     self.merge = None;
                 }
                 self.docs[di].saved();
@@ -441,6 +442,7 @@ impl App {
                 if close && ok {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
+                self.open_held();
             }
             (Next::Told, done) => {
                 let (Some(di), Some(w)) = (di, self.setfile.window.as_mut()) else { return };
@@ -465,9 +467,24 @@ impl App {
         let Some(s) = self.setfile.saving.take() else { return };
         let prompt = self.setfile.prompt.take();
         match s.then {
-            Next::Saved(_, then) => then(self, ctx, false),
+            Next::Saved(_, then) => {
+                then(self, ctx, false);
+                self.open_held();
+            }
             // Back to the window.
             Next::Told => self.setfile.prompt = prompt.map(|p| SavePrompt { about: About::File, ..p }),
+        }
+    }
+
+    /// Whether a save runs on its thread.
+    pub(crate) fn saves(&self) -> bool {
+        self.setfile.saving.as_ref().is_some_and(|s| matches!(s.then, Next::Saved(..)))
+    }
+
+    /// Opens what has come while the save ran ([`App::open_record`]); it waits on when another save has begun by now.
+    fn open_held(&mut self) {
+        for (path, asked) in std::mem::take(&mut self.setfile.held) {
+            self.open_record(&path, asked);
         }
     }
 

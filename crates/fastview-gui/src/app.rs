@@ -3815,6 +3815,12 @@ impl App {
         // record line for a record opened as C:/… shows it so).
         let full = if cfg!(windows) { std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()) } else { path.to_path_buf() };
         let path = full.as_path();
+        // Whatever comes from outside while a save runs waits for it, by whichever way: it may be of the record that is being
+        // written, which is the saved one's tab then.
+        if self.saves() {
+            self.setfile.held.push((full, asked));
+            return;
+        }
         // A record already open just brings its document forward, opened by its `.cfg` or by its `.dat` (#688), for the dialog,
         // the MRU, a drop and the hand-over alike.
         let docs = self.docs.iter().enumerate().filter_map(|(i, d)| Some((Some(i), d.record_file()?.to_path_buf())));

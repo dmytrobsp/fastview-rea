@@ -390,3 +390,127 @@ fn looking_into_a_choice_can_be_cancelled() {
     assert_eq!((state(&app.docs[0]), app.setfile.window.as_ref().unwrap().notes()), before);
     drop(all);
 }
+
+/// A pass of the whole window with `dropped` let go over it.
+fn pass(app: &mut App, ctx: &egui::Context, dropped: &[&Path]) {
+    let files = dropped.iter().map(|p| egui::DroppedFile { path: Some(p.to_path_buf()), ..Default::default() }).collect();
+    let _ = ctx.run(egui::RawInput { dropped_files: files, ..Default::default() }, |ctx| app.frame_ui(ctx));
+}
+
+/// Passes until nothing is saved or opened any more.
+fn rest(app: &mut App, ctx: &egui::Context) {
+    for _ in crate::testkit::patience() {
+        pass(app, ctx, &[]);
+        if app.setfile.saving.is_none() && app.loading.is_empty() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("it did not end");
+}
+
+/// What becomes of a save.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum End {
+    Saved,
+    Cancelled,
+    Failed,
+}
+
+/// The files that come from outside while a save runs, dropped on the window or handed over by a second start, are opened after it,
+/// in their order: its target, by either of its files, is then the saved record's tab, and the record there is another one's when
+/// the save came to nothing.
+#[test]
+fn files_that_come_during_a_save_are_opened_after_it() {
+    for end in [End::Saved, End::Cancelled, End::Failed] {
+        for handed in [false, true] {
+            for other_first in [false, true] {
+                let tag = format!("{end:?}, handed over {handed}, the other first {other_first}");
+                let dir = tempfile::tempdir().unwrap();
+                let mut app = full(dir.path(), false);
+                let (to, other) = (dir.path().join("t.cfg"), dir.path().join("other.cfg"));
+                for p in [&to, &other] {
+                    for e in ["cfg", "dat"] {
+                        std::fs::copy(dir.path().join("long").with_extension(e), p.with_extension(e)).unwrap();
+                    }
+                }
+                let (send, rx) = channel();
+                app.instance = Some(crate::instance::Server { rx });
+                let ctx = egui::Context::default();
+                let all = long_ones();
+                let target = if end == End::Failed { dir.path().join("no folder/t.cfg") } else { to.clone() };
+                let how = SaveHow { file: file(1999, DataFormat::Int16), complex: ComplexAs::One };
+                let (go_on, done) = started(&mut app, &target, how, Some(Point::Begun));
+                drop(all);
+                let dat = to.with_extension("dat");
+                let mut come: Vec<&Path> = vec![&to, &dat];
+                come.insert(if other_first { 0 } else { 2 }, &other);
+                for p in come {
+                    if handed {
+                        send.send(p.to_path_buf()).unwrap();
+                    }
+                    pass(&mut app, &ctx, if handed { &[] } else { std::slice::from_ref(&p) });
+                    assert!(app.loading.is_empty() && app.docs.len() == 1 && app.setfile.saving.is_some(), "{tag}: {p:?} waits");
+                }
+                if end == End::Cancelled {
+                    let mut raw = egui::RawInput::default();
+                    raw.events.push(crate::testkit::event::key(egui::Key::Escape));
+                    let _ = ctx.run(raw, |ctx| app.frame_ui(ctx));
+                }
+                let _ = go_on.send(());
+                rest(&mut app, &ctx);
+                assert_eq!(done.get(), Some(end == End::Saved), "{tag}");
+                let mut titles: Vec<String> = app.docs.iter().map(|d| d.title()).collect();
+                titles.sort();
+                assert_eq!(titles, if end == End::Saved { vec!["other.cfg", "t.cfg"] } else { vec!["long.cfg", "other.cfg", "t.cfg"] }, "{tag}");
+                let t = app.docs.iter().position(|d| d.title() == "t.cfg").unwrap();
+                assert_eq!(app.docs[t].osc.analog.iter().any(|c| c.id == "Струм"), end == End::Saved, "{tag}: the record there");
+                // The saved record's settings are its own after a save from its tab.
+                assert!(app.save_settings(t).is_ok(), "{tag}");
+                assert_eq!(again(&to).docs[0].chans[1].invert, end == End::Saved, "{tag}");
+            }
+        }
+    }
+}
+
+/// The merge bar goes when the paste it is for is in the saved record, whatever tab is in front; not while another document has a
+/// paste that waits.
+#[test]
+fn the_merge_bar_goes_with_the_paste_of_a_tab_behind() {
+    for waits in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = full(dir.path(), true);
+        let other = dir.path().join("other.cfg");
+        for e in ["cfg", "dat"] {
+            std::fs::copy(dir.path().join("long").with_extension(e), other.with_extension(e)).unwrap();
+        }
+        open(&mut app, &other);
+        if waits {
+            app.active = Some(1);
+            app.docs[1].selection = [ChanKey::Analog(0)].into();
+            app.copy_channels_for_merge();
+            app.paste_channels_for_merge();
+        }
+        assert!(app.merge.is_some() && !app.docs[0].pending.is_empty());
+        let all = long_ones();
+        let (_, done) = started(&mut app, &dir.path().join("new.cfg"), SaveHow { file: file(1999, DataFormat::Int16), complex: ComplexAs::One }, None);
+        drop(all);
+        app.active = Some(1);
+        settle(&mut app);
+        assert_eq!((done.get(), app.merge.is_some()), (Some(true), waits));
+    }
+}
+
+/// The discrete channels count for a long record too: they are written and read with the others.
+#[test]
+fn discrete_channels_make_a_record_long() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = long_app(dir.path(), 2000);
+    let d = &app.docs[0];
+    assert_eq!((d.osc.analog.len(), d.computed.len(), d.osc.digital.len()), (8, 3, 4));
+    let _all = long_ones();
+    for (most, long) in [(2000 * 15, false), (2000 * 15 - 1, true)] {
+        LONG_ONE.set(most);
+        assert_eq!(d.is_long(), long, "{most}");
+    }
+}
