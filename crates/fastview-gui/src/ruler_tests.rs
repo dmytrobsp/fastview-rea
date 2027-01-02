@@ -76,9 +76,10 @@ impl Model<'_> {
         (k as f64 + (us - self.us(k)) / (self.us(k + 1) - self.us(k))) * self.px
     }
 
-    /// The least distance, in pixels, between two moments `step` µs apart of which the first is in view.
-    fn least(&self, step: f64) -> f64 {
-        let to = (self.first as f64 + self.width / self.px).ceil() as usize;
+    /// The least distance, in pixels, between two moments `step` µs apart of which the first is in view, or up to `more` samples
+    /// beside it.
+    fn least(&self, step: f64, more: usize) -> f64 {
+        let to = (self.first as f64 + self.width / self.px).ceil() as usize + more;
         let mut least = f64::INFINITY;
         for k in self.first..=to {
             least = least.min(self.x(self.us(k) + step, k) - k as f64 * self.px);
@@ -155,10 +156,12 @@ fn the_labels_are_those_of_a_plain_search() {
                 _ if unit == TimeUnit::Absolute => round(-3).take_while(|d| *d < 1e6).chain([1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0].map(|d| d * 1e6)).collect(),
                 _ => round(-3).collect(),
             };
-            let room = |step: f64, text: f64| {
-                let apart = if samples { step * px } else { m.least(step) };
+            let room = |step: f64, text: f64, more: usize| {
+                let apart = if samples { step * px } else { m.least(step, more) };
                 (apart - (70.0 * k).max(text + 10.0 * k)) / (70.0 * k)
             };
+            // (A whole µs in the times is some of a short step.)
+            let about = |step: f64| 0.02 + if samples { 0.0 } else { 1.5 / step };
             let char_w = f64::from(crate::dpi::zfont(10.0)) * 0.6;
             let place = |u: f64| if samples { (u - first as f64) * px } else { m.x(u, first) - first as f64 * px };
             // The step it has, by two labels beside each other.
@@ -168,7 +171,7 @@ fn the_labels_are_those_of_a_plain_search() {
                 let has = of_text(&got[1].1) - of_text(&got[0].1);
                 let widest = got.iter().map(|l| l.1.chars().count()).max().unwrap() as f64 * char_w;
                 let at = steps.iter().position(|s| (s / has - 1.0).abs() < 1e-6).unwrap_or_else(|| panic!("{what}: a step of {has}"));
-                assert!(room(steps[at], widest) > -0.02, "{what}: {has} is too tight, {}", room(steps[at], widest));
+                assert!(room(steps[at], widest, 0) > -about(steps[at]), "{what}: {has} is too tight, {}", room(steps[at], widest, 0));
                 if at > 0 {
                     // (The widest label is the record's, which need not be in view.)
                     let unit_step = steps[at - 1] / size;
@@ -177,7 +180,7 @@ fn the_labels_are_those_of_a_plain_search() {
                     let end = (t.len() + 3).max(first + (f64::from(width) / px) as usize);
                     let ends = [((0.0 - origin) / steps[at - 1]).ceil(), ((if samples { end as f64 } else { m.us(end) }) - origin) / steps[at - 1]];
                     let all = ends.map(|m| s.text(&pace, m as i64).chars().count() as f64).into_iter().fold(0.0, f64::max) * char_w;
-                    assert!(room(steps[at - 1], widest.max(all)) < 0.02, "{what}: {} has room too", steps[at - 1]);
+                    assert!(room(steps[at - 1], widest.max(all), 2) < about(steps[at - 1]), "{what}: {} has room too", steps[at - 1]);
                 }
                 // Every multiple in view, and no other.
                 let (from, to) = if samples { (first as f64, first as f64 + f64::from(width) / px) } else { (m.us(first), { let e = first as f64 + f64::from(width) / px; let k = e as usize; m.us(k) + (m.us(k + 1) - m.us(k)) * e.fract() }) };
@@ -198,9 +201,9 @@ fn the_labels_are_those_of_a_plain_search() {
                 let whole = l.x - l.w / 2.0 >= 103.0 && l.x + l.w / 2.0 <= 97.0 + width;
                 assert!(!whole || *a == Some(l.x - l.w / 2.0), "{what}: {l:?} {a:?}");
             }
-            // The ticks between are as many in every step, and never thick.
+            // No tick is on another.
             let all = ticks(&s, &view);
-            assert!(all.windows(2).all(|w| w[1].x - w[0].x >= 1.0), "{what}");
+            assert!(all.windows(2).all(|w| w[1].x - w[0].x >= zs(3.0)), "{what}: {all:?}");
             // Another scroll, both within the record.
             let most = t.len().saturating_sub((f64::from(width) / px) as usize);
             if sections.len() == 1 && first <= most {
@@ -311,6 +314,25 @@ fn a_record_of_several_rates_has_the_step_of_its_narrowest_part_in_view() {
     let want = |v: &[(f32, &str)]| v.iter().map(|(x, t)| (*x, t.to_string())).collect::<Vec<_>>();
     assert_eq!(ms(0, 300.0), want(&[(0.0, "0 мс"), (100.0, "20 мс"), (200.0, "40 мс"), (300.0, "60 мс")]));
     assert_eq!(ms(120, 600.0), want(&[(400.0, "200 мс"), (500.0, "300 мс"), (600.0, "400 мс")]));
+}
+
+/// Times in whole µs: 78.125 µs is 78 or 79 in the file, and a view of a few samples has now the one, now the other. Its step is
+/// the same.
+#[test]
+fn the_rounding_of_the_times_changes_no_step() {
+    let t = times(&[(12_800.0, 66)]);
+    let steps: Vec<_> = (0..60).map(|first| scale(TimeUnit::Milli, Step::Auto).pace(&view(&t, first, 108.72, 437.0))).collect();
+    assert!(steps.iter().all(|p| *p == steps[0]), "{steps:?}");
+}
+
+/// Six samples of 30 ms beside hundreds of 0.1 ms: the small ticks do not crowd there.
+#[test]
+fn a_few_long_samples_do_not_crowd_the_ticks() {
+    let t = times(&[(10_000.0, 400), (200.0, 6), (10_000.0, 400)]);
+    for first in 300..406 {
+        let all = ticks(&scale(TimeUnit::Milli, Step::Auto), &view(&t, first, 0.5, 300.0));
+        assert!(all.len() > 3 && all.windows(2).all(|w| w[1].x - w[0].x >= 3.0), "{first}: {all:?}");
+    }
 }
 
 /// Time stamps with a hole, or that go back, or stand still: the rest of the record keeps its labels, nothing stands in the

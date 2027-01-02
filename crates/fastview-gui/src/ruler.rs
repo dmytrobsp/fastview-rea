@@ -27,6 +27,9 @@ pub const FONT: f32 = 10.0;
 /// A step between two samples this many times longer than the mean one of so many on each side of it is a break.
 const BREAK: f64 = 64.0;
 const BESIDE: usize = 32;
+/// A view of no more samples than this has its steps evened out ([`TimeView::evened`]), each by so many on both sides of it.
+const EVEN_OUT: usize = 8192;
+const AROUND: usize = 256;
 /// The steps of the clock from a second on, in seconds, each with its small ticks.
 const CLOCK: [(i64, i64); 18] =
     [(1, 5), (2, 4), (5, 5), (10, 5), (15, 3), (30, 3), (60, 4), (120, 4), (300, 5), (600, 5), (900, 3), (1800, 3), (3600, 4), (7200, 4), (10800, 3), (21600, 3), (43200, 4), (86400, 4)];
@@ -219,30 +222,52 @@ impl<'a> TimeView<'a> {
     /// The same of the samples `a..=b`, `w` samples wide. Between two samples the time is even, so the most is where an end of
     /// the stretch is at one.
     fn most_of(&self, a: usize, b: Option<usize>, w: f64) -> f64 {
-        let (t, end) = (self.times, self.last().ceil());
-        let Some(last) = t.len().checked_sub(1) else { return w * self.tail };
+        if b.is_some_and(|b| b < a) {
+            return 0.0;
+        }
+        let end = self.last().ceil() as usize;
+        let past = if b.is_none() && end.saturating_add(1) >= self.times.len() { w * self.tail } else { 0.0 };
+        let Some(last) = self.times.len().checked_sub(1).filter(|last| a <= end.min(*last)) else { return past };
         let (whole, part) = (w.floor().min(1e12) as usize, w.fract());
-        let bound = b.unwrap_or(last);
+        let to = b.unwrap_or(last).min(end.saturating_add(whole + 2));
+        let even;
+        let t = if to - a <= EVEN_OUT {
+            even = self.evened(a, to);
+            &even[..]
+        } else {
+            &self.times[a..=to]
+        };
         let mut most = 0.0f64;
-        let to = bound.saturating_sub(whole).min((end as usize).saturating_add(1));
-        if a < to {
-            let at = |by: usize| t[a + by..to + by].iter();
+        // Those that begin in view.
+        let n = (t.len() - 1).saturating_sub(whole).min((end - a).saturating_add(1));
+        if n > 0 {
+            let at = |by: usize| t[by..by + n].iter();
             for (((x, x1), y), y1) in at(0).zip(at(1)).zip(at(whole)).zip(at(whole + 1)) {
                 // The one that begins at x, and the one that ends at y1.
                 most = most.max(y * (1.0 - part) + y1 * part - x).max(y1 - x1 * (1.0 - part) - x * part);
             }
-            most *= 1e6;
         }
-        if b.is_none() {
-            // Over the record's end, and past it.
-            for k in (a.max(last.saturating_sub(whole + 1))..=last).take_while(|&k| k as f64 <= end) {
-                most = most.max(self.us_at(k as f64 + w) - self.us(k));
-            }
-            if end >= last as f64 {
-                most = most.max(w * self.tail);
+        most *= 1e6;
+        if b.is_none() && to == last {
+            // Over the record's end.
+            for (k, x) in t.iter().enumerate().skip((t.len() - 1).saturating_sub(whole)).take_while(|(k, _)| a + k <= end) {
+                most = most.max((t[t.len() - 1] - x) * 1e6 + (k as f64 + w - (t.len() - 1) as f64) * self.tail);
             }
         }
-        most
+        most.max(past)
+    }
+
+    /// The times of the samples `a..=b`, the steps between them not rounded to whole µs as the file's are: 78.125 µs is 78 and
+    /// 79 there, and a close view has now the one, now the other.
+    fn evened(&self, a: usize, b: usize) -> Vec<f64> {
+        let (t, mut at) = (self.times, 0.0);
+        let steps = (a..b).map(|k| {
+            let (from, to) = (k.saturating_sub(AROUND), (k + 1 + AROUND).min(t.len() - 1));
+            let (step, mean) = (t[k + 1] - t[k], (t[to] - t[from]) / (to - from) as f64);
+            at += if (step - mean).abs() <= 1.01e-6 { mean } else { step };
+            at
+        });
+        std::iter::once(0.0).chain(steps).collect()
     }
 
     /// Where the moment `t` µs is among the samples of a run that are in view, `a..=b` (`None`: and on past the record).
@@ -497,7 +522,7 @@ impl Scale {
     }
 
     fn ticks_at(&self, view: &TimeView, p: &Pace) -> Vec<Tick> {
-        let mut out = Vec::new();
+        let mut out: Vec<Tick> = Vec::new();
         let (zero, small) = (self.origin(view), self.length(p.n, p.dec) / p.parts as f64);
         // The ticks from `from` to `to`, µs or samples; `place`: where a moment is among the samples, `free`: whether a label may
         // stand there.
@@ -516,6 +541,15 @@ impl Scale {
                     continue;
                 }
                 let x = (view.left + ((s - view.first as f64) * view.px).round() as f32).clamp(view.left, view.right);
+                // Where a few samples have far more time than the others, the small ticks would stand on each other.
+                let near = |last: Option<&Tick>| last.is_some_and(|l: &Tick| x - l.x < zs(3.0));
+                if big {
+                    while near(out.last().filter(|l| l.len < zs(10.0))) {
+                        out.pop();
+                    }
+                } else if near(out.last()) {
+                    continue;
+                }
                 out.push(Tick { x, len: zs(if big { 10.0 } else { 5.0 }), label: (big && free(s)).then(|| self.text(p, m)), zero: i == 0 && self.kind() != Kind::Clock });
             }
         };
@@ -526,7 +560,7 @@ impl Scale {
         for (a, b) in view.runs() {
             // A run that has no room for two labels has none; how close its ticks would stand is not known.
             let far = |n: f64| n * view.px >= p.room;
-            if b.is_some_and(|b| (b as f64) < view.first as f64 || !far((b - a) as f64)) || a as f64 > view.last() {
+            if b.is_some_and(|b| (b as f64) < view.first as f64 || !far(b as f64 - a as f64 - 1.0)) || a as f64 > view.last() {
                 continue;
             }
             let from = a.max(view.first);
