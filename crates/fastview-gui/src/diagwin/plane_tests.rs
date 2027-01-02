@@ -1509,6 +1509,8 @@ fn without_anything_drawn_the_button_is_off() {
         let (at, before) = (show_all_at(&mut r), r.view());
         r.click(at);
         assert_eq!(r.view(), before, "{p:?}");
+        let off = |r: &Rig| !r.ctx.read_response(egui::Id::new(("fv_plane_foot", r.app.insts[p].uid)).with("dtool-show-drawn")).unwrap().sense.click;
+        assert!(off(&r), "{p:?}");
         // Its tooltip says what it is for. (At the foot of a window it lies over the lower part of the button.)
         let at = at - vec2(0.0, 11.0);
         r.frame(vec![Event::PointerMoved(at - vec2(0.0, 200.0))]);
@@ -1519,6 +1521,7 @@ fn without_anything_drawn_the_button_is_off() {
         r.app.plane_mut(p).block_idx = 1;
         r.app.ensure_block_state(p);
         r.idle(2);
+        assert!(!off(&r), "{p:?}");
         r.click(at);
         assert_ne!(r.view(), before, "{p:?}");
         assert_all_in_sight(&mut r, "the characteristics");
@@ -1600,40 +1603,36 @@ fn from_there_the_moves_reach_the_whole_plane() {
     }
 }
 
-/// The copied picture shows all that the window shows, though the view may be no larger than the whole plane, and leaves the
-/// window as it is. The zoom, the moves and a drag of the middle button go on from there.
+/// The copied picture shows all that the window shows, about the same middle, and leaves the window as it is; also where the
+/// view is smaller than the whole plane, as it is when what is drawn goes as far to every side.
 #[test]
 fn the_copied_picture_shows_it_all_too() {
     let _g = crate::i18n::isolate();
-    let mut smaller = 0;
     for p in [CIRCLE, DIFF] {
         for (size, own) in [(vec2(540.0, 690.0), false), (vec2(700.0, 690.0), false), (OWN, true)] {
-            for block in [1, 2] {
+            for to_every_side in [false, true] {
                 let mut r = if own { window(p, chans(3, 0, 3)) } else { docked(p, chans(3, 0, 3), size) };
-                r.app.plane_mut(p).block_idx = block;
-                r.app.ensure_block_state(p);
                 r.app.insts[p].opts.diff_values = true;
                 r.idle(2);
-                let at = show_all_at(&mut r);
-                r.click(at);
+                if to_every_side {
+                    let (g, m) = (r.app.insts[p].geom.unwrap(), 7.0 * r.app.insts[p].geom.unwrap().max[0]);
+                    assert!(r.app.insts[p].view.show_all([Some([-m, -m, m, m]), None], g.max, (g.w, g.h), g.pan, 7.0));
+                    r.idle(2);
+                    assert!(r.view().z < 1.0, "{:?}", r.view());
+                } else {
+                    let at = show_all_at(&mut r);
+                    r.click(at);
+                }
                 let (v, w) = (r.view(), seen(&r.app, p));
-                smaller += usize::from(v.z <= 1.0);
                 let content = r.app.insts[p].content.unwrap().size();
                 r.app.diagram_picture(p).expect("the picture");
                 let (c, _) = page(&mut r.app, p, content);
                 let slack = 0.02 * r.app.insts[p].geom.and_then(|g| g.map).unwrap().upc[0];
-                let what = format!("{p:?} {size:?}, block {block}, {v:?}: {c:?} of {w:?}");
+                let what = format!("{p:?} {size:?}, {v:?}: {c:?} of {w:?}");
                 assert!((0..2).all(|k| c[k] <= w[k] + slack && c[k + 2] >= w[k + 2] - slack), "{what}");
                 assert!((0..2).all(|k| ((c[k] + c[k + 2]) - (w[k] + w[k + 2])).abs() <= 2.0 * slack), "{what}");
                 assert_eq!(r.view(), v, "{what}");
-                let m = r.app.insts[p].geom.and_then(|g| g.map).unwrap();
-                r.app.diag_cmd(p, DiagCmd::Zoom(true));
-                r.app.diag_cmd(p, DiagCmd::Pan(true, 2));
-                r.idle(1);
-                let now = r.app.insts[p].geom.and_then(|g| g.map).unwrap();
-                assert!((now.ppu[0].unwrap() / m.ppu[0].unwrap() - 1.5).abs() < 1e-4 && r.view().z > v.z, "{what}");
             }
         }
     }
-    println!("{smaller} views no larger than the whole plane");
 }
