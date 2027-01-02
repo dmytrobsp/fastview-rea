@@ -285,7 +285,9 @@ impl OscView<'_> {
                 let order = doc.group_paint_order(&r.members);
                 // (A lane of nothing but NaN, a 0 / 0 ratio, or on an infinite range draws none: #170.)
                 let only_nan = order.iter().all(|m| matches!(m, Lane::Analog(i) if doc.shown_samples(*i).iter().all(|v| v.is_nan())));
-                if lo <= 0.0 && 0.0 <= hi && !only_nan && lo.is_finite() && hi.is_finite() {
+                // (Nor has one whose curves are still being worked out.)
+                let working = order.iter().filter(|&&m| doc.values_of(m).working()).count();
+                if working < order.len() && lo <= 0.0 && 0.0 <= hi && !only_nan && lo.is_finite() && hi.is_finite() {
                     let zy = g::value_y(0.0, top, h, lo, hi);
                     let w = g::line_w();
                     line_painter.px_hline(left..=plot_right, g::px_at(zy, w), Stroke::new(w, crate::theme::ZERO_LINE));
@@ -300,8 +302,9 @@ impl OscView<'_> {
                             let c = doc.chans[i].color;
                             // A lane of nothing but NaN (a 0 / 0 ratio) shows nothing, not even sample marks.
                             if !doc.shown_samples(i).iter().all(|v| v.is_nan()) {
+                                let (values, none) = (doc.values_of(m), doc.no_values_of(m));
                                 let finite = doc.shown_samples(i).iter().any(|v| v.is_finite());
-                                let draw = |p: &egui::Painter, span, x_of: &dyn Fn(f64) -> f32| draw_series(p, span, &|k| mode_disp(doc, i, k), x_of, top, h, (lo, hi), c, f, finite, (doc.shown_gaps(m), n));
+                                let draw = |p: &egui::Painter, span, x_of: &dyn Fn(f64) -> f32| draw_series(p, span, &|k| values.at(k), x_of, top, h, (lo, hi), c, f, finite, (&none, n));
                                 match self.skewed(i, (first, last)) {
                                     Some((from, places)) => {
                                         // With the samples that it brings into the view, cut at the plot's left edge.
@@ -319,10 +322,15 @@ impl OscView<'_> {
                         Lane::Computed(j) => {
                             // The display cache.
                             let c = &doc.computed[j];
-                            draw_series(series_painter, (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true, (c.shown_gaps(), n));
+                            let (values, none) = (doc.values_of(m), doc.no_values_of(m));
+                            draw_series(series_painter, (first, last.min(c.samples.len().saturating_sub(1))), &|k| values.at(k), &x_of, top, h, (lo, hi), c.color, f, true, (&none, n));
                         }
                         Lane::Digital(_) | Lane::Axis(_) => {}
                     }
+                }
+                if working > 0 {
+                    let at = Pos2::new((left + plot_right) / 2.0, top + h / 2.0);
+                    pp.text(at, Align2::CENTER_CENTER, tr("lane-working"), FontId::proportional(crate::dpi::zfont(13.0)), crate::theme::MUTED);
                 }
             }
         }
@@ -365,11 +373,10 @@ impl OscView<'_> {
         }
         let xs = t.xs(k, end, self.first, self.f);
         // The display cache (flags and mode over its own samples).
-        let c = &self.doc.computed[j];
+        let (values, gaps) = (self.doc.values_of(ChanKey::Computed(j)), self.doc.no_values_of(ChanKey::Computed(j)));
         let vm = g::ValueMargins::now();
-        let pts: Vec<Pos2> = xs.iter().zip(k..end).map(|(&x, i)| Pos2::new(self.left + x, g::value_y_m(c.own_shown(i), top, h, range.0, range.1, vm))).collect();
+        let pts: Vec<Pos2> = xs.iter().zip(k..end).map(|(&x, i)| Pos2::new(self.left + x, g::value_y_m(values.at(i), top, h, range.0, range.1, vm))).collect();
         // A line for each run of samples with values; a dot for one on a single pixel ([`draw_series`]).
-        let gaps = c.own_shown_gaps();
         let runs = gaps.between(k, end - 1);
         for &(a, b) in &runs {
             pp.add(Shape::line(pts[a - k..=b - k].to_vec(), Stroke::new(g::line_w(), color)));
@@ -379,7 +386,7 @@ impl OscView<'_> {
                 sample_mark(pp, *q, color);
             }
         } else {
-            small_runs(pp, (k, end - 1), gaps, n, &|i| pts[i - k], color);
+            small_runs(pp, (k, end - 1), &gaps, n, &|i| pts[i - k], color);
         }
     }
 

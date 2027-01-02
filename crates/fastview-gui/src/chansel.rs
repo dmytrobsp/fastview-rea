@@ -346,13 +346,13 @@ impl Doc {
     /// The value modes' state: the selected channels of every
     /// kind, no group expansion — enabled with any selection, checked when
     /// every selected channel is in the mode (digital ones carry the bits —
-    /// 0x80 by default, set by the value modes and read by nothing else).
+    /// 0x80 by default, set by the value modes and read by nothing else; the bits alone, whatever the harmonic).
     pub fn mode_state(&self, m: ValueMode) -> ItemState {
         let modes = self.selected_analog()
             .into_iter()
             .map(|i| self.chans[i].mode == m)
             .chain(self.selected_computed().into_iter().map(|j| self.computed[j].mode == m))
-            .chain(self.selected_digital().into_iter().map(|i| self.dig(i).mode == m));
+            .chain(self.selected_digital().into_iter().map(|i| crate::setfile::mode_bits(self.dig(i).mode) == crate::setfile::mode_bits(m)));
         let st = state_of(modes);
         ItemState { enabled: self.channel_selected(), checked: st.checked }
     }
@@ -360,6 +360,7 @@ impl Doc {
     pub fn set_mode_selected(&mut self, m: ValueMode) {
         let sel: Vec<ChanKey> = self.selected_analog().into_iter().map(ChanKey::Analog).chain(self.selected_computed().into_iter().map(ChanKey::Computed)).collect();
         for k in self.with_groups(&sel) {
+            let m = self.fitted_mode(k, m);
             match k {
                 ChanKey::Analog(i) => self.chans[i].mode = m,
                 ChanKey::Computed(j) => {

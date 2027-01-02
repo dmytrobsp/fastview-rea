@@ -17,10 +17,12 @@ pub(crate) use crate::oscgeom::TimeUnit;
 
 mod computed;
 mod groups;
+mod harmonics;
 mod history;
 pub(crate) use history::{free_name, Ident};
 pub use computed::ComputedChans;
 pub use groups::PressedRow;
+pub use harmonics::Harmonics;
 use groups::{Chrome, DialogSlots, DockUi, FrameGeo, MdiUi, ViewDrags};
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
@@ -254,8 +256,8 @@ pub enum ValueMode {
     Instant,
     /// RMS values — true one-cycle RMS at the cursor.
     Rms,
-    /// First harmonic — fundamental DFT magnitude at the cursor.
-    FirstHarmonic,
+    /// A harmonic over time, as it is or in percent ([`ValueMode::H1`]: «Перша гармоніка»).
+    Harmonic(fvb_core::harmonic::Harm),
 }
 
 /// Per-channel display state for a document.
@@ -476,14 +478,14 @@ pub struct Computed {
     /// skips bit 13 only, so pending lanes take it;
     /// the lane then reads its ADC codes.
     pub adc_counts: bool,
-    /// The display mode (bits 7–9): the lane, its value and Max / Min read
-    /// `display`, the RMS / first-harmonic series of `samples`.
+    /// The display mode (bits 7–9): in RMS values the lane, its value and Max / Min read `display`, the RMS series of
+    /// `samples`; a harmonic's series is not here ([`Doc::values_of`]).
     pub mode: ValueMode,
     pub display: Series<f64>,
     /// A pending lane's own samples as the accessor reads them (NaN as 0,
     /// minus its DC over its own period, negated; a digital one 1 / 0,
     /// inverted with the flag); `display` is then its cache per mode.
-    pub pending_own: Vec<f64>,
+    pub pending_own: Series<f64>,
     /// A pasted lane's name bytes and the text last decoded from them, once
     /// «Кодування» has re-decoded it (`Doc::set_codepage`).
     pub name_raw: Option<RawName>,
@@ -527,7 +529,7 @@ pub struct ComputedGaps {
     /// Of its values and of its complex series ([`Computed::raw`], [`Computed::raw_phasors`]).
     pub values: Gaps,
     pub phasors: Gaps,
-    /// Of the values a period back: of [`Computed::display`] in RMS and first harmonic.
+    /// Of the values a period back: of [`Computed::display`].
     pub window: Gaps,
     /// The samples that a pending lane's own channel lacks; `window` is over these then, and `values` are theirs at the
     /// record's times.
@@ -577,7 +579,7 @@ impl Computed {
             adc_counts: false,
             mode: ValueMode::Instant,
             display: Default::default(),
-            pending_own: Vec::new(),
+            pending_own: Default::default(),
             name_raw: None,
             pending_phasors: Vec::new(),
             group: None,
@@ -656,12 +658,7 @@ impl Computed {
         (raw.iter().map(|x| sign * (x - dc)).collect(), phasors.map(|p| p.iter().map(|z| z * sign).collect()))
     }
 
-    /// A pending lane's display cache at own sample `k`.
-    pub fn own_shown(&self, k: usize) -> f64 {
-        if self.mode == ValueMode::Instant { self.pending_own.get(k) } else { self.display.get(k) }.copied().unwrap_or(0.0)
-    }
-
-    /// A pending lane's whole own display series.
+    /// A pending lane's whole own display series, in instantaneous and RMS values.
     pub fn own_series(&self) -> &[f64] {
         if self.mode == ValueMode::Instant {
             &self.pending_own
@@ -670,12 +667,7 @@ impl Computed {
         }
     }
 
-    /// The display cache at `k`.
-    pub fn shown(&self, k: usize) -> f64 {
-        if self.mode == ValueMode::Instant { self.samples.get(k) } else { self.display.get(k) }.copied().unwrap_or(0.0)
-    }
-
-    /// The whole display series.
+    /// The whole display series, in instantaneous and RMS values.
     pub fn shown_series(&self) -> &[f64] {
         if self.mode == ValueMode::Instant {
             &self.samples
@@ -1129,6 +1121,8 @@ pub struct Doc {
     /// and its plain min / max, recomputed when the values change, not per
     /// paint.
     pub minmax_cache: MinMaxCache,
+    /// The series of the channels that show a harmonic ([`Doc::values_of`]).
+    pub harmonics: Harmonics,
     /// The limits of the R / X pairs of a file without a mark for missing samples, looked for when the values change, not per
     /// paint (`diagram_ui`).
     pub pair_limits: PairLimits,
@@ -1310,6 +1304,7 @@ impl Doc {
             flagged,
             series_gen: 0,
             minmax_cache: Default::default(),
+            harmonics: Default::default(),
             pair_limits: Default::default(),
             dc_mean,
             digital_visible,
@@ -1536,15 +1531,6 @@ impl Doc {
             ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         }
         .unwrap_or(Gaps::NONE)
-    }
-
-    /// Where channel `k`'s displayed series, the one of its mode, has no value.
-    pub fn shown_gaps(&self, k: ChanKey) -> &Gaps {
-        match k {
-            ChanKey::Analog(i) if self.chans[i].mode != ValueMode::Instant => self.window_gaps.get(i).unwrap_or(Gaps::NONE),
-            ChanKey::Computed(j) => self.computed[j].shown_gaps(),
-            _ => self.gaps_of(k),
-        }
     }
 
     /// Where what is worked out of channel `k` over `periods` of its periods has no value: by the correction as it is now.
@@ -1838,13 +1824,11 @@ impl Doc {
 
     /// Computed channel `j`'s flags over its evaluation (a bit-13
     /// channel): the DC is the mean of the whole periods from the
-    /// start, the phasor negated by invert only; then the display cache
-    /// per mode — RMS, first harmonic (× the
-    /// record's gain when uncorrected), over the flagged values.
+    /// start, the phasor negated by invert only; then the RMS series
+    /// over the flagged values, in that mode.
     pub fn reflag_computed(&mut self, j: usize) {
         let n = self.osc.samples_per_cycle().max(2);
         let corr = fvb_core::freqcorr::of(&self.osc).filter(|_| fvb_core::freqcorr::selected_extra(&self.osc) != Some(j));
-        let gain = if corr.is_some() { 1.0 } else { self.osc.harmonic1_gain };
         let Some(c) = self.computed.get_mut(j) else { return };
         let sign = if c.invert { -1.0 } else { 1.0 };
         if c.formula == crate::merge_ui::PENDING {
@@ -1870,9 +1854,8 @@ impl Doc {
                     c.pending_phasors = fvb_core::freqcorr::sliding_phasors(own_corr, fvb_core::freqcorr::OTHER, &c.pending_own, pn);
                     fvb_core::freqcorr::turn_back(own_corr, fvb_core::freqcorr::OTHER, &mut c.pending_phasors, p.pasted.skew(), self.osc.window_freq(p.pasted.rate));
                     c.display = match c.mode {
-                        ValueMode::Instant => Default::default(),
+                        ValueMode::Instant | ValueMode::Harmonic(_) => Default::default(),
                         ValueMode::Rms => (0..x.len()).map(|k| fvb_core::freqcorr::rms_at(own_corr, fvb_core::freqcorr::OTHER, &c.pending_own, k, pn, 1)).collect(),
-                        ValueMode::FirstHarmonic => (0..x.len()).map(|k| fvb_core::freqcorr::fundamental_at(own_corr, fvb_core::freqcorr::OTHER, &c.pending_own, k, pn) * gain).collect(),
                     };
                 }
                 Err(dch) => {
@@ -1887,9 +1870,8 @@ impl Doc {
         (c.samples, c.phasors) = c.flagged(&c.raw, c.raw_phasors.as_ref(), n, &c.gaps.values);
         c.gaps.window = fvb_core::freqcorr::windows(corr, fvb_core::freqcorr::OTHER, &c.gaps.values, n, 1).all(c.samples.len());
         c.display = match c.mode {
-            ValueMode::Instant => Default::default(),
+            ValueMode::Instant | ValueMode::Harmonic(_) => Default::default(),
             ValueMode::Rms => (0..c.samples.len()).map(|k| fvb_core::freqcorr::rms_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k, n, 1)).collect(),
-            ValueMode::FirstHarmonic => (0..c.samples.len()).map(|k| fvb_core::freqcorr::fundamental_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k, n) * gain).collect(),
         };
     }
 
@@ -1946,17 +1928,13 @@ impl Doc {
         fvb_core::freqcorr::fundamental_at(self.corr_of(i), i, self.shown_samples(i), k, self.period_of(i))
     }
 
+    #[cfg(test)]
     pub fn harmonic_at(&self, i: usize, k: usize) -> f64 {
         // The first harmonic is the samples', whatever the channel's phasor.
         if self.osc.analog.get(i).is_some_and(|c| c.known_phasors().is_some()) {
             return self.stat_a1(i, k);
         }
-        self.analysis
-            .phasors
-            .get(i)
-            .and_then(|p| p.get(k))
-            .map(|z| z.norm())
-            .unwrap_or(0.0)
+        self.analysis.phasors.get(i).and_then(|p| p.get(k)).map_or(0.0, |z| z.norm())
     }
 
     /// Reset the time view to the full record.
@@ -2339,7 +2317,7 @@ impl DocSnapshot {
             hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
             // Built again there from the fields put back (the min / max cache and the pairs' limits are keyed by
             // `series_gen`).
-            analysis: _, rms: _, gaps: _, window_gaps: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, pair_limits: _, dc_mean: _,
+            analysis: _, rms: _, gaps: _, window_gaps: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, harmonics: _, pair_limits: _, dc_mean: _,
             // Only counts up, so that no number is given twice.
             next_group: _, next_axis: _,
             // Kept by the samples they were read from.
@@ -4874,7 +4852,7 @@ mod tests {
         assert!(d.mode_state(ValueMode::Rms).checked);
         let n = d.osc.samples_per_cycle().max(2);
         let want = fvb_core::freqcorr::rms_at(fvb_core::freqcorr::of(&d.osc), fvb_core::freqcorr::OTHER, &d.computed[0].samples, k, n, 1);
-        assert!((d.computed[0].shown(k) - want).abs() < 1e-9, "RMS mode shows the one-period RMS");
+        assert!((d.values_of(ChanKey::Computed(0)).at(k) - want).abs() < 1e-9, "RMS mode shows the one-period RMS");
         assert!(d.computed[0].remove_dc, "kept across the re-evaluation");
     }
 
@@ -5286,11 +5264,11 @@ mod tests {
     fn value_mode_command_sets_mode_of_selected_channels() {
         let mut app = demo_record_app();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
-        app.dispatch(Command::SetValueMode(ValueMode::FirstHarmonic));
+        app.dispatch(Command::SetValueMode(ValueMode::H1));
         let d = app.active_doc().unwrap();
-        assert_eq!(d.chans[1].mode, ValueMode::FirstHarmonic);
+        assert_eq!(d.chans[1].mode, ValueMode::H1);
         assert_eq!(d.chans[0].mode, ValueMode::Instant, "unselected channels keep their mode");
-        assert!(d.mode_state(ValueMode::FirstHarmonic).checked);
+        assert!(d.mode_state(ValueMode::H1).checked);
     }
 
     /// Phase field first, then name substrings in

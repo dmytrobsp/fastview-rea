@@ -126,7 +126,7 @@ fn a_channel_shown_as_rms_or_a_harmonic_is_a_value_and_one_in_adc_counts_keeps_i
     doc(&mut w).chans[1].mode = ValueMode::Rms;
     assert_eq!(ctrl_shift_a(&mut w, &[URMS]), set(&[UB, URMS, F_RMS]));
     doc(&mut w).chans[1].mode = ValueMode::Instant;
-    doc(&mut w).computed[1].mode = ValueMode::FirstHarmonic;
+    doc(&mut w).computed[1].mode = ValueMode::H1;
     assert_eq!(ctrl_shift_a(&mut w, &[URMS]), set(&[URMS, F_RMS, F_WAVE]));
     doc(&mut w).computed[1].mode = ValueMode::Instant;
     doc(&mut w).chans[0].adc_counts = true;

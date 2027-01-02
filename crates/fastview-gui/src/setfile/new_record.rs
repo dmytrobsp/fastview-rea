@@ -1020,6 +1020,8 @@ fn two_parts(unit: &str) -> [(&'static str, String, f64); 2] {
 
 /// The limits `w` of a channel whose values are `k` times larger now.
 fn scaled(w: Window, k: f64) -> Option<Window> {
+    // (Percents stay.)
+    let k = if w.kind == crate::limits::PERCENT { 1.0 } else { k };
     let (a, b) = (w.lo * k, w.hi * k);
     let w = Window { lo: a.min(b), hi: a.max(b), kind: w.kind };
     (w.lo.is_finite() && w.hi.is_finite() && w.lo < w.hi).then_some(w)

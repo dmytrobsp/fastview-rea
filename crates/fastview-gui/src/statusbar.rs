@@ -165,6 +165,7 @@ impl App {
         }
         // The channel's shown unit; none for a key that names no channel.
         let unit = |ch: ChanKey| match ch {
+            _ if d.shows_percent(ch) => Some(d.shown_unit_of(ch)),
             ChanKey::Analog(i) => d.osc.analog.get(i).map(|a| a.shown_unit()),
             ChanKey::Computed(j) => d.computed.get(j).map(|c| fvb_core::units::Shown::computed(&c.unit)),
             ChanKey::Digital(_) | ChanKey::Axis(_) => None,
@@ -180,7 +181,7 @@ impl App {
             Some((chan, fvb_core::views::quiet(h.value, crate::lanes::level_scale(d, chan))))
         };
         // The stored value as it is, the plain unit; none in ADC mode.
-        let adc = |ch: ChanKey| matches!(ch, ChanKey::Analog(i) if d.chans.get(i).is_some_and(|c| c.adc_counts));
+        let adc = |ch: ChanKey| matches!(ch, ChanKey::Analog(i) if d.chans.get(i).is_some_and(|c| c.adc_counts) && !d.shows_percent(ch));
         let plain = |ch: ChanKey| if adc(ch) { String::new() } else { unit(ch).map(|u| u.text(&crate::i18n::tr)).unwrap_or_default() };
         // A lane without a single sample has no scale to read a value from.
         let empty = |ch: ChanKey| !d.gaps_of(ch).is_empty() && !d.lane_has_values(ch);

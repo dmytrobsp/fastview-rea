@@ -13,6 +13,7 @@
 
 use crate::comtrade::fmt_exact;
 use crate::gaps::Gaps;
+use crate::harmonic::Harm;
 use crate::recset::flag;
 use crate::settree::Node;
 use crate::views::fmt_g;
@@ -84,6 +85,9 @@ pub struct ClipChannel {
     /// `show_flags`: how the channel shows its values, by the bits of a `.set`'s `ShowFlags` ([`VIEW_FLAGS`] of them),
     /// only while not plain. The `data` are the file's values all the same.
     pub show_flags: u32,
+    /// `harmonic`: which harmonic it shows when the flags say the first one, as [`Harm`]'s text, only when it is another than
+    /// the first over one period in the channel's unit. An older release does not read it, and shows that one (#349).
+    pub harmonic: Harm,
     /// `skew`: how much later than the record's times its samples were taken, µs ([`crate::Oscillogram::counted_skew_us`]), only
     /// where that is not 0. An older release does not read it (#467).
     pub skew: f64,
@@ -226,6 +230,9 @@ impl ClipRecord {
             if c.show_flags & VIEW_FLAGS != 0 {
                 n.set("show_flags", &(c.show_flags & VIEW_FLAGS).to_string());
             }
+            if c.show_flags & flag::MODE_HARMONIC != 0 && c.harmonic != Harm::FIRST {
+                n.set("harmonic", &c.harmonic.to_string());
+            }
             if c.skew != 0.0 {
                 n.set("skew", &fmt_exact(c.skew));
             }
@@ -322,6 +329,7 @@ impl ClipRecord {
                 name_color: c.attrs.contains_key("name_color").then(|| wtoi(&g("name_color")) as u32),
                 name_format: g("name_format").trim().parse::<i32>().ok().filter(|b| (0..=7).contains(b)).unwrap_or(0),
                 show_flags: g("show_flags").trim().parse::<u32>().unwrap_or(0) & VIEW_FLAGS,
+                harmonic: Harm::parse(&g("harmonic")).unwrap_or_default(),
                 skew: wtof(&g("skew")),
                 record_start_date: g("record_start_date"),
                 record_start_time: g("record_start_time"),
@@ -520,6 +528,16 @@ mod tests {
             let t = text.replace("show_flags=\"6144\"", &format!("show_flags=\"{bad}\""));
             assert_eq!(ClipRecord::parse(&t).unwrap().channels[0].show_flags, 0, "{bad}");
         }
+        // Which harmonic: beside the flag of the first one, and only for another.
+        r.channels[0].show_flags = flag::MODE_HARMONIC;
+        assert!(!r.to_text().contains("harmonic="), "the first is the flag alone");
+        r.channels[0].harmonic = Harm { n: 3, periods: 2, norm: crate::harmonic::Norm::OfH1 };
+        let text = r.to_text();
+        assert!(text.contains("show_flags=\"512\"") && text.contains("harmonic=\"3 2 1\""));
+        assert_eq!(ClipRecord::parse(&text).unwrap().channels[0].harmonic, r.channels[0].harmonic);
+        assert_eq!(ClipRecord::parse(&text.replace("3 2 1", "3 0 1")).unwrap().channels[0].harmonic, Harm::FIRST);
+        r.channels[0].show_flags = flag::MODE_RMS;
+        assert!(!r.to_text().contains("harmonic="), "nothing to another mode");
     }
 
     #[test]
