@@ -1086,14 +1086,17 @@ fn write_codepage(o: &mut SetNode, number: i32, page: Encoding, read: Encoding) 
     }
 }
 
-/// The key a channel with the key `key` had in the settings of older versions when its record was taken for an 866 one at the
-/// open: the bytes of the name as 866 shows it, where a letter it shows by another one is lost (#667).
+/// The key a channel with the key `key` had in the settings of older versions, where that had lost letters (#667): of a record
+/// taken for an 866 one at the open the bytes of the name as 866 shows it, which shows some letters by others; of one read in
+/// KOI8-R «?» for every sign, as older versions knew its letters only.
 fn lossy_key(key: &str, read: Encoding) -> String {
-    if !matches!(read, Encoding::Cp1251 | Encoding::Cp866) {
-        return key.to_string();
-    }
-    let shown = crate::recdlg::decode_name(&comtrade::encode_text(key, Encoding::Cp1251), read, Encoding::Cp866);
-    comtrade::decode_bytes(&crate::recdlg::name_bytes_of(&shown, read, Encoding::Cp866), Encoding::Cp1251)
+    let bytes = comtrade::encode_text(key, Encoding::Cp1251);
+    let old = match read {
+        Encoding::Cp1251 | Encoding::Cp866 => crate::recdlg::name_bytes_of(&crate::recdlg::decode_name(&bytes, read, Encoding::Cp866), read, Encoding::Cp866),
+        Encoding::Koi8r => bytes.into_iter().map(|b| if matches!(b, 0x80..=0xBF) && !matches!(b, 0xA3 | 0xB3) { b'?' } else { b }).collect(),
+        Encoding::Utf8 | Encoding::Auto => bytes,
+    };
+    comtrade::decode_bytes(&old, Encoding::Cp1251)
 }
 
 /// The sections of the settings that are no channel's.
@@ -1191,8 +1194,8 @@ pub(crate) struct SettingsPass {
 
 impl Doc {
     /// A channel's section is found under an older key too: with or without the byte 0xA0 at an end (#652: a `.set` written
-    /// before «а» was kept cuts it, one written while the name showed without a blank has it not either), or without the
-    /// letters that 866 has not (#667: a key was the name as shown in the guessed page, [`lossy_key`]). Such a section moves
+    /// before «а» was kept cuts it, one written while the name showed without a blank has it not either), or without some
+    /// of its letters (#667, [`lossy_key`]). Such a section moves
     /// to the channel's key, and what else names the channel there follows. Never another channel's section, nor one that
     /// two channels would fit.
     fn adopt_sections(&mut self) {
@@ -1216,10 +1219,12 @@ impl Doc {
             if (0..file.len()).any(|j| j != i && fits(j, old)) {
                 continue;
             }
-            // The name the settings call it by, and the one it shows now. (They have the letters the key has not.)
+            // The name the settings call it by, and the one it shows now. (Of a name in 866 they have the letters the key has
+            // not; of one in KOI8-R they lack them too.)
             if let Some(raw) = self.name_raw.get(2 + i) {
                 let cut = bare(&file[i]);
-                let called = if bare(old) == cut { old } else if *old == lossy[i] { key } else { &cut };
+                let koi8 = self.read_enc == Encoding::Koi8r;
+                let called = if bare(old) == cut || koi8 { old } else if *old == lossy[i] { key } else { &cut };
                 let was = crate::recdlg::decode_name(&comtrade::encode_text(called, Encoding::Cp1251), self.read_enc, self.codepage);
                 if was != raw.seen {
                     names.push((was, raw.seen.clone()));

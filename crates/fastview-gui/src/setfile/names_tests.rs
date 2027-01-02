@@ -705,3 +705,48 @@ fn names_that_read_alike_keep_their_settings_apart() {
         }
     }
 }
+
+/// #667: the settings of a KOI8-R record that an older version wrote, which read its signs as «?», are found, with the formulas
+/// and the marks that call the channel so; not where two channels would fit.
+#[test]
+fn older_settings_of_a_koi8_record_are_found() {
+    // (As bytes of KOI8-U: «Uі», «Uє», «Ґрунт», which KOI8-R has signs for.)
+    let name = |b: &[u8]| comtrade::decode_bytes(b, Encoding::Koi8r);
+    let (ui, ue, ground) = (name(b"U\xA6"), name(b"U\xA4"), name(&[&[0xBD][..], &comtrade::encode_text("рунт", Encoding::Koi8r)].concat()));
+    let koi8 = |rec: &Path| {
+        let mut app = super::own_set_tests::new_app();
+        app.encoding = Encoding::Koi8r;
+        super::own_set_tests::open(&mut app, rec);
+        app
+    };
+    for (first, second, found) in [(&ui, "Ia", [true, true]), (&ui, ue.as_str(), [false, false]), (&ground, "Ia", [true, true])] {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = record_of(dir.path(), ["S", first, second, "D1"], Encoding::Koi8r);
+        let mut app = koi8(&rec);
+        app.append_computed(&[("K".into(), format!("\"{first}\"*2"))]).unwrap();
+        app.docs[0].comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 1, to: 5 }));
+        app.docs[0].chans.iter_mut().for_each(|c| c.invert = true);
+        app.docs[0].set.modified = true;
+        app.dispatch(Command::Save);
+        // As it was written then: the names and the keys with «?».
+        let mut t = set(dir.path(), "rec");
+        for n in [first.as_str(), second] {
+            let old: String = n.chars().map(|c| if c.is_ascii() || "рунт".contains(c) { c } else { '?' }).collect();
+            let key = |n: &str| comtrade::decode_bytes(&comtrade::encode_text(n, Encoding::Koi8r), Encoding::Cp1251);
+            let mut section = t.sections.remove(&key(n)).unwrap();
+            section.set_str("name", &key(&old));
+            t.sections.insert(key(&old), section);
+        }
+        let old: String = first.chars().map(|c| if c.is_ascii() || "рунт".contains(c) { c } else { '?' }).collect();
+        let xml = t.to_xml().replace(first.as_str(), &old);
+        std::fs::write(rec.with_extension("set"), fvb_core::settree::utf16le_crlf(&xml)).unwrap();
+        let app = koi8(&rec);
+        let d = &app.docs[0];
+        assert_eq!([0, 1].map(|i| d.chans[i].invert), found, "{first}, {second}");
+        if found[0] {
+            assert_eq!(d.computed.iter().map(|c| c.formula.clone()).collect::<Vec<_>>(), [format!("\"{first}\"*2")], "{:?}", d.open_alerts);
+            assert!(matches!(d.comments[0].kind, crate::comments::CommentKind::Level { chan: ChanKey::Analog(0), .. }), "{:?}", d.comments);
+            assert_eq!(d.original_name(ChanKey::Analog(0)), None);
+        }
+    }
+}
