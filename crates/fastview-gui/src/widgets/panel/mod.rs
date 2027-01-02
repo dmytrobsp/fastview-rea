@@ -519,6 +519,8 @@ fn item<C>(p: &egui::Painter, r: Rect, i: &Item<C>, hover: bool, hot: bool, open
             p.boxed(box_, s(4.0), theme::CHECKED, Stroke::new(1.0f32, theme::ACCENT));
         }
         paint(p, Rect::from_center_size(box_.center(), Vec2::splat(crate::dpi::img(16.0))), if i.on { theme::ICON } else { off });
+    } else if let (Mark::Check(on), Act::Pick(Picked::Keep(_))) = (i.mark, &i.act) {
+        tick_box(p, c, on, i.on);
     } else {
         mark(p, c, i.mark, if i.on { theme::ACCENT } else { off });
     }
@@ -552,6 +554,18 @@ fn mark(p: &egui::Painter, c: Pos2, m: Mark, ink: Color32) {
             p.circle_filled(c, s(3.0), ink);
         }
         _ => {}
+    }
+}
+
+/// The box of a tick that leaves the panel open: one sees that several may be set.
+fn tick_box(p: &egui::Painter, c: Pos2, ticked: bool, on: bool) {
+    let fade = |ink: Color32| if on { ink } else { ink.gamma_multiply(0.4) };
+    let b = Rect::from_center_size(c.round(), Vec2::splat(2.0 * s(7.0)));
+    let (fill, line) = if ticked { (theme::CHECKED, theme::ACCENT) } else { (theme::WINDOW, theme::LINE) };
+    p.boxed(b, s(3.0), fade(fill), Stroke::new(1.0f32, fade(line)));
+    if ticked {
+        let t = [vec2(-3.6, 0.0), vec2(-0.9, 2.8), vec2(3.8, -2.9)].map(|v| b.center() + v * k());
+        p.add(egui::Shape::line(t.to_vec(), Stroke::new(1.6 * k(), fade(theme::ACCENT))));
     }
 }
 

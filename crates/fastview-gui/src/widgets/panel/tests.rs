@@ -27,7 +27,7 @@ fn rows(harmonic: Option<f64>) -> Vec<PanelRow<Cmd>> {
     let on = |label: &str, state| Cell { state, ..Cell::new(label, keep("mode")) };
     let choice = vec![on("Absolute", State::All), on("% of H1", State::None), on("% of RMS", State::None)];
     let dft = vec![PanelRow::Field(field("Harmonic", harmonic, "harmonic")), PanelRow::Field(field("Periods", Some(1.0), "periods")), PanelRow::Radio(choice)];
-    let each = |t: &str, on| PanelRow::marked(t, true, Mark::Check(on), ("diagram", 0.0));
+    let each = |t: &str, on| PanelRow::Item(Item { label: t.into(), note: String::new(), mark: Mark::Check(on), icon: None, on: true, act: keep("diagram") });
     let list = vec![each("Vector diagram", true), each("Vector diagram 2", false), PanelRow::Sep, PanelRow::item("On all", true, ("all", 0.0))];
     let glyph: Glyph = Rc::new(|p, r, c| {
         p.circle_stroke(r.center(), 6.0, Stroke::new(1.5f32, c));
@@ -206,6 +206,12 @@ fn a_buttons_submenu_opens_by_a_click_and_stays() {
     r.click(dft);
     r.click(r.find("Vector"));
     assert!(r.at("On all").is_some() && r.at("Harmonic").is_none());
+    // Its ticks leave both open and stand in boxes, a set one and a clear one.
+    let boxes: Vec<Color32> = r.shapes.iter().filter_map(|c| crate::outline::read(&c.shape)).filter(|b| b.0.size() == Vec2::splat(14.0) && b.2 != Color32::TRANSPARENT).map(|b| b.1).collect();
+    assert_eq!(boxes, [theme::CHECKED, theme::WINDOW]);
+    r.take();
+    r.click(r.find("Vector diagram 2"));
+    assert!(r.take() == [("diagram", 0.0)] && r.sub_open());
 }
 
 /// A command's submenu opens under the pointer, stays while the pointer is on the two and goes when it leaves.
@@ -467,7 +473,7 @@ fn drawn(which: &str) -> (Vec<PanelRow<Cmd>>, Spot) {
         let choice = vec![cell("Абсолютні", State::All), cell("% від H1", State::None), cell("% від RMS", State::None)];
         (Cell { state: State::All, ..Cell::new("DFT", Act::Open(vec![n("Гармоніка", 3.0, "150 Гц"), n("Періодів", 1.0, ""), PanelRow::Radio(choice)])) }, None, State::All)
     } else {
-        let tick = |t: &str, on| PanelRow::marked(t, true, Mark::Check(on), none);
+        let tick = |t: &str, on| PanelRow::Item(Item { label: t.into(), note: String::new(), mark: Mark::Check(on), icon: None, on: true, act: keep("") });
         (Cell::new("DFT", Act::Open(vec![item("", "")])), Some(vec![tick("Векторна діаграма", true), tick("Векторна діаграма 2", false), tick("Векторна діаграма 3", true), PanelRow::Sep, item("На всіх", "")]), State::Some)
     };
     let buttons = || {
