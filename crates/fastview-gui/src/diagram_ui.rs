@@ -253,9 +253,18 @@ impl PlaneFrame {
         let plot = plot_clip(frame, client, frame_pen.width, ppp, dpx(1.0));
         let unzoomed = {
             let (r1, p1, _) = layout.place(full);
-            let half = (frame.size() / (2.0 * sc.cell_pt)).max(Vec2::ZERO);
-            let rest = [half.x - sc.half_cells.0 as f32, half.y - sc.half_cells.1 as f32].map(f64::from);
-            dg::Unzoomed::of(r1.width() as i32, r1.height() as i32, p1, max, ps, if matches!(layout, PlaneLayout::Window) { rest } else { [0.0; 2] })
+            let rest = |sc: &dg::PlaneScale| {
+                let half = (frame.size() / (2.0 * sc.cell_pt)).max(Vec2::ZERO);
+                [half.x - sc.half_cells.0 as f32, half.y - sc.half_cells.1 as f32].map(f64::from)
+            };
+            let window = matches!(layout, PlaneLayout::Window);
+            let mut u = dg::Unzoomed::of(r1.width() as i32, r1.height() as i32, p1, max, ps, if window { rest(&sc) } else { [0.0; 2] });
+            if window && view.cell.is_some() {
+                // Its own cells have another size than this view's, and so another rest.
+                let own = rest(&dg::plane_scale_s(w, h, 1.0, max, ps));
+                u.far = [0, 1].map(|k| u.far[k] + own[k] - u.rest[k]);
+            }
+            u
         };
         let lim = dg::pan_limits(view.z, pan, &sc, Some(unzoomed));
         PlaneFrame { full, client, bars, layout, rect, w, h, pan, table, ext, ps, fitted: view.fit.is_some(), sc, c, oc, origin, frame, grid_pen, frame_pen, axes_pen, plot, unzoomed, lim }
@@ -651,6 +660,48 @@ fn gaps_by_name<'a>(d: &'a Doc, name: &str) -> &'a Gaps {
     key.map_or(Gaps::NONE, |k| d.gaps_of(k))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times the limit of a pair was looked for over a record on this thread.
+    pub(crate) static LIMITS_SOUGHT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The magnitude from which on the points of an R / X pair stand for no value (#699): in a file without a mark for missing
+/// samples, before the revision 1999, an impedance that has none has both its parts at the limit of the file, and one beyond
+/// that has the limit for its magnitude (docs/comtrade.md). None where no sample is so. Kept with the record until its series
+/// are made anew (`Doc::pair_limits`).
+fn pair_limit(d: &Doc, p: &ChanPair) -> Option<f64> {
+    if d.osc.rev_year >= 1999 {
+        return None;
+    }
+    let at = |name: &str| d.osc.analog.iter().position(|c| c.id == name).filter(|&i| dg::is_ohm(d.osc.analog[i].unit.trim()));
+    let pair = (at(&p.a)?, at(&p.b)?);
+    let shown = [d.shown_k(pair.0), d.shown_k(pair.1)];
+    if let Some(&(gen, by, limit)) = d.pair_limits.borrow().get(&pair) {
+        if (gen, by) == (d.series_gen, shown) {
+            return limit;
+        }
+    }
+    let limit = find_pair_limit(d, p, shown);
+    d.pair_limits.borrow_mut().insert(pair, (d.series_gen, shown, limit));
+    limit
+}
+
+/// [`pair_limit`] looked for over the whole record; `shown`: the factor each channel is shown with.
+fn find_pair_limit(d: &Doc, p: &ChanPair, shown: [f64; 2]) -> Option<f64> {
+    /// A file's step is a smaller part of the limit than this.
+    const STEP: f64 = 1e-4;
+    #[cfg(test)]
+    LIMITS_SOUGHT.with(|n| n.set(n.get() + 1));
+    let ((r, _), (x, _)) = (inst_by_name(d, &p.a)?, inst_by_name(d, &p.b)?);
+    let points = || (0..d.osc.sample_count()).map(|k| (r(k), x(k))).filter(|(r, x)| r.is_finite() && x.is_finite());
+    let most = points().fold(0.0f64, |m, (r, x)| m.max(r.abs()).max(x.abs()));
+    let limit = most * (1.0 - STEP);
+    // (The program gives no file a lower one.)
+    let least = fvb_core::comtrade::OHM_LIMIT_FLOOR * shown[0].abs().min(shown[1].abs()) * (1.0 - STEP);
+    (most >= least && points().any(|(r, x)| r.min(x) >= limit)).then_some(limit)
+}
+
 /// The colour of a channel, by name.
 pub(crate) fn chan_color(d: &Doc, name: &str) -> Option<Color32> {
     inst_by_name(d, name).map(|c| c.1)
@@ -937,11 +988,28 @@ pub(crate) struct CharDraw {
 pub(crate) struct PlaneContent {
     draws: Vec<CharDraw>,
     pub loci: Vec<Locus>,
+    /// Of each locus the magnitude from which on its points stand for no value ([`pair_limit`]), else infinity.
+    limits: Vec<f64>,
     pub ext: PlaneExtents,
     /// The reset characteristics are painted too.
     show_reset: bool,
     /// The channels' names stand at visor В1 (on, and В1 placed).
     pub names: bool,
+}
+
+impl PlaneContent {
+    /// Whether there is anything to bring into sight at the scales `ppu`: what [`App::drawn_reach`] finds, told sooner.
+    pub fn has_drawn(&self, ppu: [Option<f64>; 2], diff: bool) -> bool {
+        ppu[0].is_some() && self.draws.iter().any(|d| !d.op.is_empty() || self.show_reset && !d.rs.is_empty()) || self.values().any(|(l, _)| ppu[usize::from(l.power && !diff)].is_some())
+    }
+
+    /// The points of the loci that have a value, those of the visors' marks too.
+    fn values(&self) -> impl Iterator<Item = (&Locus, [f64; 2])> {
+        self.loci.iter().zip(&self.limits).flat_map(|(l, limit)| {
+            let marks = [l.c1, l.c2].into_iter().filter(|_| l.markers);
+            l.pts.iter().copied().chain(marks).filter(|v| v[0].is_finite() && v[1].is_finite() && v[0].hypot(v[1]) < *limit).map(move |v| (l, v))
+        })
+    }
 }
 
 /// Paint one region: even-odd fill (alpha 50) clipped to the region, then
@@ -1570,7 +1638,7 @@ impl App {
                 }
             }
             DiagCmd::AngleRef(_) | DiagCmd::ShowValues | DiagCmd::DirectionOnly => self.vector_cmd(pane, cmd),
-            DiagCmd::CreatePairs | DiagCmd::ShowReset | DiagCmd::BetweenCursors | DiagCmd::Readout(_) | DiagCmd::Reload | DiagCmd::Zoom(_) | DiagCmd::Pan(..) => self.plane_cmd(pane, cmd),
+            DiagCmd::CreatePairs | DiagCmd::ShowReset | DiagCmd::BetweenCursors | DiagCmd::Readout(_) | DiagCmd::Reload | DiagCmd::Zoom(_) | DiagCmd::ShowDrawn | DiagCmd::Pan(..) => self.plane_cmd(pane, cmd),
             DiagCmd::FreqValues(_) | DiagCmd::FreqPeriods(_) | DiagCmd::FreqHarmonics(_) => self.freq_cmd(pane, cmd),
         }
     }
@@ -1712,6 +1780,7 @@ impl App {
                     self.plane_view(pane).zoom(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()), g.pan);
                 }
             }
+            DiagCmd::ShowDrawn => self.show_drawn(pane),
             DiagCmd::Pan(x_axis, delta) => {
                 if let Some(g) = self.insts[pane].geom {
                     let lim = g.limits(self.plane_view(pane));
@@ -1862,6 +1931,11 @@ impl App {
         let sh = self.shown(pane);
         let names = names && sh.as_ref().is_some_and(|s| s.placed);
         let loci = sh.map(|sh| plane_loci(sh, diff, between)).unwrap_or_default();
+        let limit = |l: &Locus| {
+            let sh = self.shown(pane).filter(|_| !diff && !l.markers)?;
+            pair_limit(sh.d, sh.rx_pairs().iter().find(|p| p.on && p.menu_label() == l.label)?)
+        };
+        let limits = loci.iter().map(|l| limit(l).unwrap_or(f64::INFINITY)).collect();
         let scales = if diff { [true, false] } else { dg::circle_scales(loci.iter().map(|l| l.power)) };
         let (draws, mut max) = if scales[0] { self.plane_chars(pane) } else { Default::default() };
         let char_max = max[0].max(max[1]);
@@ -1876,7 +1950,39 @@ impl App {
                 *m = l.pts.iter().flatten().filter(|v| v.is_finite()).fold(*m, |m, v| m.max(v.abs()));
             }
         }
-        PlaneContent { draws, loci, ext: PlaneExtents { scales, max, char_max }, show_reset, names }
+        PlaneContent { draws, loci, limits, ext: PlaneExtents { scales, max, char_max }, show_reset, names }
+    }
+
+    /// Brings all that plane `pane` has drawn into sight (#699): a command of the moment, the view does not follow what
+    /// changes later.
+    fn show_drawn(&mut self, pane: PaneId) {
+        let Some(g) = self.insts[pane].geom else { return };
+        let content = self.plane_reading(pane);
+        let of = self.drawn_reach(pane, &content);
+        // A visor's mark has arms of 5 and a pen of 2.
+        self.plane_view(pane).show_all(of, content.ext.max, (g.w, g.h), g.pan, f64::from(ds(7.0)));
+    }
+
+    /// How far what plane `pane` draws of `content` reaches on each scale (ohms, power): its loci with the visors' points, and
+    /// its characteristics, the reset ones while they show ([`fvb_core::geom::painted_bounds`]). A point without a value does
+    /// not count, nor one at the limit that stands for none ([`pair_limit`]).
+    pub(crate) fn drawn_reach(&self, pane: PaneId, content: &PlaneContent) -> [Option<dg::Reach>; 2] {
+        let diff = pane.kind == Pane::Differential;
+        let mut of = [None; 2];
+        let mut add = |k: usize, b: dg::Reach| of[k] = Some(of[k].map_or(b, |a| dg::both(a, b)));
+        let cs = self.plane(pane);
+        if let Some(block) = cs.library.blocks.get(cs.block_idx) {
+            for d in &content.draws {
+                let (Some(ch), Some(st)) = (block.characteristics.get(d.ci), cs.chars.get(&(cs.block_idx, d.ci))) else { continue };
+                if let Some((l, b, r, t)) = fvb_core::geom::painted_bounds(ch, &st.figs, content.show_reset) {
+                    add(0, [l, b, r, t]);
+                }
+            }
+        }
+        for (l, [x, y]) in content.values() {
+            add(usize::from(l.power && !diff), [x, y, x, y]);
+        }
+        of
     }
 
     /// Paints the page `f` of plane `pane`, in this order: the grid with its frame and axes, the texts beside it, the
@@ -2091,12 +2197,15 @@ impl App {
             view.keep_quadrant(rect.width() as i32, rect.height() as i32);
             return view;
         }
-        // A copied picture of a zoomed plane has the window's units per cell and so shows all the window does and more
-        // round it; where its grid is the smaller one, as many more units a cell as that takes.
+        // A copied picture of a zoomed plane, and a print too of a view with a scale of its own, has the window's units per cell
+        // and so shows all the window does and more round it; where its grid is the smaller one, as many more units a cell as
+        // that takes.
         let live = self.insts[pane].geom.and_then(|g| g.map);
-        if let (true, Some(m)) = (print_s().is_none() && view.z > 1.0, live) {
-            let sc = view.scale(rect.width() as i32, rect.height() as i32, max, 1.0);
-            let of = |window: f32, half: i32| f64::from(window / (2.0 * sc.cell_pt)) / f64::from(half.max(1));
+        if let (true, Some(m)) = (view.fit.is_some() || print_s().is_none() && view.z > 1.0, live) {
+            let sc = view.scale(rect.width() as i32, rect.height() as i32, max, print_s().unwrap_or(1.0));
+            // The window's cell on the screen: a print is laid out at another display scale.
+            let cell = (0..2).find_map(|k| Some(m.ppu[k]? * m.upc[k])).unwrap_or(f64::from(sc.cell_pt));
+            let of = |window: f32, half: i32| f64::from(window) / (2.0 * cell) / f64::from(half.max(1));
             return view.at_scale(m.upc, of(m.frame.width(), sc.half_cells.0).max(of(m.frame.height(), sc.half_cells.1)).max(1.0));
         }
         let k = dg::zoom_scale(max);

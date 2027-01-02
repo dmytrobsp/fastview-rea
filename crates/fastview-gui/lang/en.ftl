@@ -1102,6 +1102,8 @@ dw-reload = Reload
 dw-cell = Cell { $value }
 
 # Tooltips of the buttons under a plane.
+dtool-show-drawn = Fit all
+
 dtool-zoom-in = Zoom in
 
 dtool-zoom-out = Zoom out

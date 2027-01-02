@@ -243,6 +243,9 @@ pub enum AnalysisTab {
 /// (channel, mode) → (generation, [finite min, finite max, min, max]).
 pub type MinMaxCache = std::cell::RefCell<std::collections::HashMap<(usize, ValueMode), (u64, [f64; 4])>>;
 
+/// Two analog channels, an R / X pair → (generation, the factors they are shown with, the limit that stands for no value in them).
+pub type PairLimits = std::cell::RefCell<std::collections::HashMap<(usize, usize), (u64, [f64; 2], Option<f64>)>>;
+
 /// The per-channel value the stats panel and vector/circle views read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ValueMode {
@@ -1120,12 +1123,15 @@ pub struct Doc {
     /// with its ADC / remove-DC / invert flags applied.
     pub flagged: Oscillogram,
     /// Bumped whenever the derived series (flagged values, RMS, phasors)
-    /// are rebuilt; keys the min / max cache.
+    /// are rebuilt; keys the min / max cache and the pairs' limits.
     pub series_gen: u64,
     /// Per channel and display mode: the unscaled series' finite min / max
     /// and its plain min / max, recomputed when the values change, not per
     /// paint.
     pub minmax_cache: MinMaxCache,
+    /// The limits of the R / X pairs of a file without a mark for missing samples, looked for when the values change, not per
+    /// paint (`diagram_ui`).
+    pub pair_limits: PairLimits,
     /// Per channel the DC removed by «Видалити постійну складову»: the
     /// mean over the whole periods from the record start of the values and of
     /// the ADC codes.
@@ -1304,6 +1310,7 @@ impl Doc {
             flagged,
             series_gen: 0,
             minmax_cache: Default::default(),
+            pair_limits: Default::default(),
             dc_mean,
             digital_visible,
             hide_memo: Default::default(),
@@ -2330,8 +2337,9 @@ impl DocSnapshot {
             // with the hidden visors' ones, at their moment when its times change, as the view's scale keeps its stretch.
             xscale: _, open_fit: _,
             hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
-            // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
-            analysis: _, rms: _, gaps: _, window_gaps: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
+            // Built again there from the fields put back (the min / max cache and the pairs' limits are keyed by
+            // `series_gen`).
+            analysis: _, rms: _, gaps: _, window_gaps: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, pair_limits: _, dc_mean: _,
             // Only counts up, so that no number is given twice.
             next_group: _, next_axis: _,
             // Kept by the samples they were read from.

@@ -1,14 +1,14 @@
 //! Tooltips, flat (design §2, §4): after half a second over an element — a disabled one too — a white box with a 1 pt
-//! `line` border and radius 6, a bold title and a description wrapped near 210 px. A ribbon button's tip hangs under it ([`button_tip`]); a toolbar button's opens under the
-//! pointer ([`pointer_tip`]).
+//! `line` border and radius 6, a bold title and a description wrapped near 210 px. A ribbon button's tip hangs under it
+//! ([`button_tip`]); a toolbar button's opens under the pointer ([`pointer_tip`]). Where there is no room for it there, it
+//! stands above ([`place`]).
 
-use eframe::egui::{self, Color32, Pos2, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 
 /// A ribbon button's tooltip (design §2: a title and one sentence, from the language file), hanging under the button
 /// at its left. `title` empty: a plain one-line tip with `desc` only.
 pub fn button_tip(ui: &egui::Ui, r: &egui::Response, title: &str, desc: &str) {
-    let at = Pos2::new(r.rect.left(), r.rect.bottom() + crate::dpi::s(6.0));
-    tip(ui, r, at, title, desc, true, 2.0);
+    tip(ui, r, (r.rect, crate::dpi::s(6.0)), title, desc, true, 2.0);
 }
 
 /// A toolbar button's tooltip: 18 px under the pointer, kept on the
@@ -22,14 +22,14 @@ pub fn pointer_tip(ui: &egui::Ui, r: &egui::Response, title: &str, desc: &str, b
 /// tooltip the system places stops 8 px short,
 /// a toolbar button's tip only 2.
 pub fn pointer_tip_inset(ui: &egui::Ui, r: &egui::Response, title: &str, desc: &str, bold: bool, inset: f32) {
-    let at = ui.ctx().pointer_hover_pos().unwrap_or(r.rect.left_bottom()) + Vec2::new(0.0, crate::dpi::s(18.0));
-    tip(ui, r, at, title, desc, bold, inset);
+    let at = ui.ctx().pointer_hover_pos().unwrap_or(r.rect.left_bottom());
+    tip(ui, r, (Rect::from_min_max(at, at), crate::dpi::s(18.0)), title, desc, bold, inset);
 }
 
 /// The hover timing: shown after 0.5 s over `r` (restarted on entering it
 /// again), not after a press until the pointer leaves.
 #[allow(clippy::too_many_arguments)]
-fn tip(ui: &egui::Ui, r: &egui::Response, at: Pos2, title: &str, desc: &str, bold_title: bool, inset: f32) {
+fn tip(ui: &egui::Ui, r: &egui::Response, under: (Rect, f32), title: &str, desc: &str, bold_title: bool, inset: f32) {
     if !r.contains_pointer() {
         return;
     }
@@ -56,7 +56,7 @@ fn tip(ui: &egui::Ui, r: &egui::Response, at: Pos2, title: &str, desc: &str, bol
     }
     // The visible tip's owner, for the auto-hide check.
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tip_anchor"), (r.rect, pass)));
-    paint(ctx, at, title, desc, bold_title, inset);
+    paint(ctx, under, title, desc, bold_title, inset);
 }
 
 /// The rect of the element whose tooltip is up, when one was painted this
@@ -146,7 +146,30 @@ fn plain_layout(ctx: &egui::Context, desc: &str, font: &egui::FontId, text_x: f3
     PlainLayout { text, frame: Vec2::new((text_x + text_w + s(10.0)).round(), s(24.0)) }
 }
 
-fn paint(ctx: &egui::Context, at: Pos2, title: &str, desc: &str, bold_title: bool, inset: f32) {
+/// Where a tip of `size` goes: under what it is for, `gap` from it, at its left and `inset` inside the screen's right edge; with
+/// no room there above it, else beside it, and over it only on a screen with no other place.
+fn place(screen: Rect, (of, gap): (Rect, f32), size: Vec2, inset: f32) -> Pos2 {
+    let near = crate::dpi::s(6.0);
+    let x = of.left().min(screen.right() - inset - size.x).max(screen.left());
+    let (under, above) = (of.bottom() + gap, of.top() - near - size.y);
+    if under + size.y <= screen.bottom() {
+        return Pos2::new(x, under);
+    }
+    if above >= screen.top() {
+        return Pos2::new(x, above);
+    }
+    let y = (screen.bottom() - size.y).max(screen.top());
+    let (right, left) = (of.right() + near, of.left() - near - size.x);
+    if right + size.x <= screen.right() - inset {
+        Pos2::new(right, y)
+    } else if left >= screen.left() {
+        Pos2::new(left, y)
+    } else {
+        Pos2::new(x, y)
+    }
+}
+
+fn paint(ctx: &egui::Context, under: (Rect, f32), title: &str, desc: &str, bold_title: bool, inset: f32) {
     use crate::dpi::s;
     let p = crate::theme::palette();
     let pitch = s(16.0);
@@ -168,27 +191,64 @@ fn paint(ctx: &egui::Context, at: Pos2, title: &str, desc: &str, bold_title: boo
         Some(l) => l.frame,
         None => Vec2::new((text_x + text_w + s(12.0)).round(), s(14.0) + s(18.0) + pitch * lines.len() as f32),
     };
-    // Kept `inset` px inside the screen's right edge.
-    let at = Pos2::new(at.x.min(screen.right() - inset - size.x).max(screen.left()), at.y).round();
-    egui::Area::new(egui::Id::new("fv_rtip_area")).order(egui::Order::Tooltip).fixed_pos(at).interactable(false).show(ctx, |ui| {
-        let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        let painter = ui.painter();
-        painter.rect(r, crate::theme::RADIUS, p.window, egui::Stroke::new(1.0f32, p.line));
-        if let Some(l) = &plain_tip {
-            painter.text(egui::pos2(r.left() + text_x, r.center().y), egui::Align2::LEFT_CENTER, &l.text, font.clone(), p.text);
-            return;
-        }
-        painter.text(r.min + Vec2::new(text_x, s(8.0)), egui::Align2::LEFT_TOP, title, title_font.clone(), p.text);
-        for (k, l) in lines.iter().enumerate() {
-            painter.text(r.min + Vec2::new(text_x, s(8.0) + s(18.0) + pitch * k as f32), egui::Align2::LEFT_TOP, l, font.clone(), p.muted);
-        }
-    });
+    let at = place(screen, under, size, inset).round();
+    let r = Rect::from_min_size(at, size);
+    // Painted alone, no `Area`: egui would count one among what the pointer is over (at its first pass as 600 × 400), and
+    // the element under it would not know of the pointer.
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new(crate::crisp::TIP_LAYER)));
+    #[cfg(test)]
+    {
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tip_box"), (r, pass)));
+    }
+    painter.rect(r, crate::theme::RADIUS, p.window, egui::Stroke::new(1.0f32, p.line));
+    if let Some(l) = &plain_tip {
+        painter.text(egui::pos2(r.left() + text_x, r.center().y), egui::Align2::LEFT_CENTER, &l.text, font, p.text);
+        return;
+    }
+    painter.text(r.min + Vec2::new(text_x, s(8.0)), egui::Align2::LEFT_TOP, title, title_font.clone(), p.text);
+    for (k, l) in lines.iter().enumerate() {
+        painter.text(r.min + Vec2::new(text_x, s(8.0) + s(18.0) + pitch * k as f32), egui::Align2::LEFT_TOP, l, font.clone(), p.muted);
+    }
+}
+
+/// Where the tooltip painted in the last pass stands; none when there was none.
+#[cfg(test)]
+pub fn shown(ctx: &egui::Context) -> Option<Rect> {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<(Rect, u64)>(egui::Id::new("fv_tip_box"))).and_then(|(r, p)| (p + 1 >= pass).then_some(r))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::Rect;
+
+    /// Under the element while there is room, else above it, else at its side; over it only on a screen with no place at all.
+    #[test]
+    fn a_tip_stands_clear_of_its_element() {
+        for (dpi, k) in [(96, 1.0f32), (158, 158.0 / 96.0)] {
+            crate::dpi::with_dpi(dpi, || {
+                let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0) * k);
+                let size = Vec2::new(100.0, 32.0) * k;
+                let at = |x: f32, y: f32, w: f32, h: f32| {
+                    let of = Rect::from_min_size(Pos2::new(x, y) * k, Vec2::new(w, h) * k);
+                    let r = Rect::from_min_size(place(screen, (of, 6.0 * k), size, 2.0), size);
+                    assert!(screen.expand(0.01).contains_rect(r) && !r.expand(5.0 * k).intersects(of), "{dpi}, {of:?}: {r:?}");
+                    (r.min.to_vec2() / k).round()
+                };
+                assert_eq!(at(20.0, 20.0, 28.0, 28.0), Vec2::new(20.0, 54.0));
+                assert_eq!(at(20.0, 234.0, 28.0, 28.0), Vec2::new(20.0, 268.0), "just room");
+                assert_eq!(at(20.0, 262.0, 28.0, 28.0), Vec2::new(20.0, 224.0));
+                assert_eq!(at(380.0, 262.0, 20.0, 28.0).y, 224.0, "kept inside on the right");
+                assert_eq!(at(20.0, 10.0, 28.0, 280.0), Vec2::new(54.0, 268.0));
+                assert_eq!(at(350.0, 10.0, 28.0, 280.0), Vec2::new(244.0, 268.0));
+                // No place clear of it: over it, whole.
+                let of = Rect::from_min_size(Pos2::new(30.0, 10.0) * k, Vec2::new(340.0, 280.0) * k);
+                let r = Rect::from_min_size(place(screen, (of, 6.0 * k), size, 2.0), size);
+                assert!(screen.expand(0.01).contains_rect(r), "{dpi}: {r:?}");
+            });
+        }
+    }
 
     #[test]
     fn descriptions_wrap_by_words() {
@@ -332,11 +392,7 @@ mod tests {
         for dpi in [96, 158] {
             crate::dpi::with_dpi(dpi, || {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(4000.0, 800.0))), ..Default::default() };
-                // (an area shows from its second pass)
-                let mut out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), "", desc, true, 2.0));
-                for _ in 0..2 {
-                    out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), "", desc, true, 2.0));
-                }
+                let out = ctx.run(raw, |ctx| paint(ctx, (Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::ZERO), 0.0), "", desc, true, 2.0));
                 let (mut rects, mut texts) = (Vec::new(), Vec::new());
                 for cs in &out.shapes {
                     collect(&cs.shape, &mut rects, &mut texts);

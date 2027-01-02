@@ -26,13 +26,19 @@ use eframe::egui::{self, pos2, vec2, Align2, FontId, Pos2, Rect, Sense, Stroke, 
 const VALUES_LEAST_W: f32 = 180.0;
 /// The least height of a plane over its foot: in a lower pane the foot goes.
 const PLANE_LEAST_H: f32 = 76.0;
-/// The foot's buttons: their side, the room between two, between the zoom and the moves; the foot's width beside a plane.
+/// The foot's buttons: how many, their side, the room between two, between the zoom and the moves; the foot's width beside a
+/// plane.
+const FOOT_BUTTONS: usize = 7;
 const FOOT_BUTTON: f32 = 28.0;
 const FOOT_GAP: f32 = 4.0;
 const FOOT_GROUPS: f32 = 14.0;
 const FOOT_W: f32 = 136.0;
-/// The room beside the value of a cell in its frame.
+/// As narrow as that part of their width the buttons get for the value of a cell.
+const FOOT_LEAST: f32 = 0.8;
+/// The room beside the value of a cell in its frame; the square before it and the room between them.
 const CELL_PAD: f32 = 8.0;
+const CELL_SQUARE: f32 = 13.0;
+const CELL_GAP: f32 = 7.0;
 
 /// Where the parts of a plane's window lie under its toolbar ([`plane_areas`]). The characteristics' panel:
 /// - in a window of its own always, at the top of the side panel, as high as its rows need; the values' table stands right
@@ -215,6 +221,14 @@ fn cell_value(f: &PlaneFrame, diff: bool) -> Option<String> {
     (!some.is_empty()).then(|| some.join(" · "))
 }
 
+/// As wide as the value of a cell usually is on the scales shown: the foot keeps room for it, not for the value of the moment,
+/// or its buttons would move under the pointer as the plane is zoomed.
+fn usual_value(scales: [bool; 2], diff: bool) -> String {
+    let power = || format!("20 {}{}", fvb_core::views::prefix_text("prefix-kilo", &tr), fvb_core::units::localise("W", &tr));
+    let ohms = || format!("20 {}", fvb_core::units::localise(if diff { "nom" } else { "Ohm" }, &tr));
+    scales[0].then(ohms).into_iter().chain(scales[1].then(power)).collect::<Vec<_>>().join(" · ")
+}
+
 /// Paints the cells of the plane `f`, a darker line at every fifth, counted from the origin, and its frame.
 fn paint_grid(p: &egui::Painter, f: &PlaneFrame) {
     let (frame, cell) = (f.frame, f.sc.cell_pt);
@@ -324,42 +338,55 @@ fn paint_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: bool, pai
     }
 }
 
-/// The foot's parts in `rect`: the six buttons (less, more, left, right, up, down) and the room of the cell's value. A row
-/// from `left` to `right` under the plane, the buttons at its end, narrower where they have no room; or beside a low
-/// plane a column, without the value in the lowest.
-fn foot_parts(rect: Rect, beside: bool, (left, right): (f32, f32)) -> ([Rect; 6], Rect) {
+/// The foot's parts in `rect`: the seven buttons (everything in sight, less, more, left, right, up, down) and the room of the
+/// cell's value. A row from `left` to `right` under the plane, the buttons at its end, narrower where they have no room, and
+/// down to [`FOOT_LEAST`] where a value `value` wide ([`usual_value`]) would have none; or beside a low plane a column, without
+/// the value in the lowest.
+fn foot_parts(rect: Rect, beside: bool, (left, right): (f32, f32), value: f32) -> ([Rect; FOOT_BUTTONS], Rect) {
     let side = s(FOOT_BUTTON);
     if beside {
         let rows = 2.0 * side + s(FOOT_GAP);
         let value = if rect.height() >= rows + s(22.0) { s(22.0) } else { 0.0 };
         let top = (rect.center().y - (value + rows) / 2.0).max(rect.top()).round();
         let button = |k: usize| {
-            let (col, row) = if k < 2 { (k, 0.0) } else { (k - 2, 1.0) };
+            let (col, row) = if k < 3 { (k, 0.0) } else { (k - 3, 1.0) };
             Rect::from_min_size(pos2(rect.left() + col as f32 * (side + s(FOOT_GAP)), top + value + row * (side + s(FOOT_GAP))), Vec2::splat(side))
         };
-        return ([0, 1, 2, 3, 4, 5].map(button), Rect::from_min_size(pos2(rect.left(), top), vec2(if value > 0.0 { rect.width() - s(4.0) } else { 0.0 }, (value - s(4.0)).max(0.0))));
+        return (std::array::from_fn(button), Rect::from_min_size(pos2(rect.left(), top), vec2(if value > 0.0 { rect.width() - s(4.0) } else { 0.0 }, (value - s(4.0)).max(0.0))));
     }
-    let whole = 6.0 * side + 4.0 * s(FOOT_GAP) + s(FOOT_GROUPS);
-    let k = ((right - left) / whole).min(1.0);
+    let whole = FOOT_BUTTONS as f32 * side + (FOOT_BUTTONS - 2) as f32 * s(FOOT_GAP) + s(FOOT_GROUPS);
+    let beside_value = (right - left - value - s(6.0)) / whole;
+    let k = ((right - left) / whole).min(1.0).min(if beside_value >= FOOT_LEAST { beside_value } else { 1.0 });
     let top = (rect.center().y - side / 2.0).round();
     let mut x = right - whole * k;
-    let buttons = [0, 1, 2, 3, 4, 5].map(|n| {
+    let buttons = std::array::from_fn(|n| {
         let r = Rect::from_min_size(pos2(x, top), vec2(side * k, side));
-        x = r.right() + k * s(if n == 1 { FOOT_GROUPS } else { FOOT_GAP });
+        x = r.right() + k * s(if n == 2 { FOOT_GROUPS } else { FOOT_GAP });
         r
     });
     (buttons, Rect::from_min_max(pos2(left, top), pos2((buttons[0].left() - s(6.0)).max(left), top + side)))
 }
 
-/// Paints the foot and follows its buttons: the command of the one clicked. `value` is what a cell is worth, in a frame.
-fn foot(ui: &egui::Ui, id: egui::Id, parts: ([Rect; 6], Rect), value: Option<&str>) -> Option<DiagCmd> {
+/// The font of a cell's value.
+fn cell_font(ctx: &egui::Context) -> FontId {
+    mono_italic(ctx, font(12.0))
+}
+
+/// The width of a cell's value in its frame, without its word.
+fn value_w(ctx: &egui::Context, value: &str) -> f32 {
+    (s(2.0 * CELL_PAD + CELL_SQUARE + CELL_GAP) + font_w(ctx, value, &cell_font(ctx))).ceil() + 1.0
+}
+
+/// Paints the foot and follows its buttons: the command of the one clicked. `value` is what a cell is worth, in a frame;
+/// `drawn`: there is something to bring into sight, else the button for it is off.
+fn foot(ui: &egui::Ui, id: egui::Id, parts: ([Rect; FOOT_BUTTONS], Rect), value: Option<&str>, drawn: bool) -> Option<DiagCmd> {
     let (p, ctx, pal) = (ui.painter(), ui.ctx(), theme::palette());
     let (buttons, room) = parts;
     if let Some(value) = value {
         let (whole, room) = (room, room.shrink2(vec2(s(CELL_PAD), 0.0)));
         // The square is a cell; the words go first when they do not fit.
-        let (side, f) = (s(13.0), mono_italic(ctx, font(12.0)));
-        let x = room.left() + side + s(7.0);
+        let (side, f) = (s(CELL_SQUARE), cell_font(ctx));
+        let x = room.left() + side + s(CELL_GAP);
         if let Some(text) = [tr_args("dw-cell", &[("value", value.into())]), value.to_string()].into_iter().find(|t| x + font_w(ctx, t, &f) <= room.right()) {
             namelist::frame(p, Rect::from_min_max(whole.min, pos2((x + font_w(ctx, &text, &f) + s(CELL_PAD)).ceil(), whole.bottom())));
             let square = Rect::from_min_size(pos2(room.left(), room.center().y - side / 2.0).round(), Vec2::splat(side));
@@ -368,7 +395,8 @@ fn foot(ui: &egui::Ui, id: egui::Id, parts: ([Rect; 6], Rect), value: Option<&st
         }
     }
     type Draw = fn(&egui::Painter, Rect, egui::Color32);
-    let all: [(Draw, &str, DiagCmd); 6] = [
+    let all: [(Draw, &str, DiagCmd); FOOT_BUTTONS] = [
+        (icons::show_drawn, "dtool-show-drawn", DiagCmd::ShowDrawn),
         (icons::minus, "dtool-zoom-out", DiagCmd::Zoom(false)),
         (icons::plus, "dtool-zoom-in", DiagCmd::Zoom(true)),
         (|p, r, c| icons::way(p, r, c, -1.0, 0.0), "dtool-left", DiagCmd::Pan(true, -2)),
@@ -378,10 +406,11 @@ fn foot(ui: &egui::Ui, id: egui::Id, parts: ([Rect; 6], Rect), value: Option<&st
     ];
     let mut out = None;
     for (r, (draw, name, cmd)) in buttons.into_iter().zip(all) {
-        let resp = ui.interact(r, id.with(name), Sense::click());
-        let state = if resp.is_pointer_button_down_on() { FaceState::Pressed } else if resp.hovered() { FaceState::Hot } else { FaceState::Rest };
-        button_face(p, r, &pal, state, false);
-        draw(p, Rect::from_center_size(r.center(), Vec2::splat(s(16.0))), pal.icon);
+        let on = drawn || cmd != DiagCmd::ShowDrawn;
+        let resp = ui.interact(r, id.with(name), if on { Sense::click() } else { Sense::hover() });
+        let state = if !on { FaceState::Rest } else if resp.is_pointer_button_down_on() { FaceState::Pressed } else if resp.hovered() { FaceState::Hot } else { FaceState::Rest };
+        button_face(p, r, &pal, state, !on);
+        draw(p, Rect::from_center_size(r.center(), Vec2::splat(s(16.0))), if on { pal.icon } else { pal.disabled() });
         crate::tips::button_tip(ui, &resp, &tr(name), "");
         if resp.clicked() {
             out = Some(cmd);
@@ -517,7 +546,7 @@ impl App {
         let plot = plot_in(a.plane, arr);
         self.insts[p].geom = None;
         let mut foot_at = (plot.left(), plot.right());
-        let mut value = None;
+        let (mut value, mut drawn) = (None, false);
         if plot.width() >= s(40.0) && plot.height() >= s(40.0) {
             let mut view = self.insts[p].view;
             view.keep_quadrant(plot.width() as i32, plot.height() as i32);
@@ -547,6 +576,7 @@ impl App {
             let left = if look.wide { f.frame.left() } else { a.diagram.left() + look.side };
             foot_at = (left, if look.wide { f.frame.right() } else { a.diagram.right() - look.side });
             value = cell_value(&f, diff);
+            drawn = content_of.has_drawn(f.sc.ppu, diff);
             let bars = self.plane_sliders(ui, p, &f, &mut view);
             // Over a list with a slider the wheel is the list's.
             if !list.is_some_and(|(l, _)| l.scrolls() && ui.rect_contains_pointer(l.rect)) {
@@ -557,7 +587,7 @@ impl App {
             self.insts[p].geom = Some(f.geom());
             self.plane_saw(&ctx, p, &f);
         }
-        let cmd = a.foot.and_then(|r| foot(ui, egui::Id::new(("fv_plane_foot", uid)), foot_parts(r, arr == Arrangement::Beside, foot_at), value.as_deref()));
+        let cmd = a.foot.and_then(|r| foot(ui, egui::Id::new(("fv_plane_foot", uid)), foot_parts(r, arr == Arrangement::Beside, foot_at, value_w(&ctx, &usual_value(content_of.ext.scales, diff))), value.as_deref(), drawn));
 
         if let Some(r) = a.chars {
             self.chars_panel(ui, p, r, &look);

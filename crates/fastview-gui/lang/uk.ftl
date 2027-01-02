@@ -1104,6 +1104,8 @@ dw-reload = Оновити
 dw-cell = Клітинка { $value }
 
 # Tooltips of the buttons under a plane.
+dtool-show-drawn = Показати все
+
 dtool-zoom-in = Збільшити масштаб
 
 dtool-zoom-out = Зменшити масштаб

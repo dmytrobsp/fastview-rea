@@ -1013,13 +1013,15 @@ fn plane_window_dump() {
         list: Option<ListId>,
         /// The zoom, and whether a rectangle left it.
         zoom: Option<(f64, bool)>,
+        /// «Показати все» pressed after that.
+        all: bool,
     }
     let (circle, diff) = (PaneId::CIRCLE, PaneId::DIFFERENTIAL);
     let window = At::Own(1080.0, 680.0);
     let docked = At::Docked(Edge::Right, 360.0);
     let low = At::Docked(Edge::Bottom, 200.0);
     let n = |ohms, powers, pairs| PlaneChans { ohms, powers, pairs };
-    let c = State { name: "", pane: circle, at: window, n: n(3, 0, 0), readout: 2, chars: false, block: 1, list: None, zoom: None };
+    let c = State { name: "", pane: circle, at: window, n: n(3, 0, 0), readout: 2, chars: false, block: 1, list: None, zoom: None, all: false };
     let d = State { pane: diff, n: n(0, 0, 3), block: 1, ..c };
     let states = [
         State { name: "window-circle", ..c },
@@ -1050,6 +1052,14 @@ fn plane_window_dump() {
         State { name: "docked-diff", at: docked, ..d },
         State { name: "docked-diff-chars", at: At::Docked(Edge::Right, 360.0), chars: true, ..d },
         State { name: "docked-diff-bottom", at: low, ..d },
+        State { name: "docked-circle-part", at: At::Docked(Edge::Right, 494.0), zoom: Some((2.25, false)), ..c },
+        State { name: "docked-circle-all", at: At::Docked(Edge::Right, 494.0), zoom: Some((2.25, false)), all: true, ..c },
+        State { name: "docked-diff-part", at: At::Docked(Edge::Right, 494.0), zoom: Some((2.25, false)), ..d },
+        State { name: "docked-diff-all", at: At::Docked(Edge::Right, 494.0), zoom: Some((2.25, false)), all: true, ..d },
+        State { name: "window-circle-all", all: true, ..c },
+        State { name: "window-circle-both-all", n: n(1, 2, 0), all: true, ..c },
+        State { name: "docked-circle-bottom-all", at: low, all: true, ..c },
+        State { name: "docked-circle-narrow-all", at: At::Docked(Edge::Right, 240.0), all: true, ..c },
     ];
     let fonts = app_fonts();
     for (pct, dpi) in [(100, 96), (165, 158)] {
@@ -1087,14 +1097,21 @@ fn plane_window_dump() {
                         Vec2::new(dpi::s(1320.0), dpi::s(860.0))
                     }
                 };
-                let c = raster::render_input(size, 1.0, Some(&fonts), vec![vec![]; 6], |ctx| match st.at {
-                    At::Own(..) => {
-                        app.outside.drawing = Some(p);
-                        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| app.plane_pane(ui, p));
-                        app.diagram_popup(ctx);
-                        app.outside.drawing = None;
+                let mut pass = 0;
+                let c = raster::render_input(size, 1.0, Some(&fonts), vec![vec![]; 6], |ctx| {
+                    pass += 1;
+                    if st.all && pass == 3 {
+                        app.diag_cmd(p, diagram::DiagCmd::ShowDrawn);
                     }
-                    At::Docked(..) => app.frame_ui(ctx),
+                    match st.at {
+                        At::Own(..) => {
+                            app.outside.drawing = Some(p);
+                            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| app.plane_pane(ui, p));
+                            app.diagram_popup(ctx);
+                            app.outside.drawing = None;
+                        }
+                        At::Docked(..) => app.frame_ui(ctx),
+                    }
                 });
                 dpi::set(96);
                 let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();

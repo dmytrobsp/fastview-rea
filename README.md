@@ -26,7 +26,7 @@ impedance loci and R/X pairs; the differential diagram; the vector diagram; the 
 Everything a diagram does is on its toolbar: what it shows, the visors it is read at, its values, the channels' names;
 tables beside or below it give the values. The circle and differential diagrams have a panel with their characteristics;
 they zoom with Ctrl and the wheel, the buttons under them or a right-drag rectangle, and pan with the wheel or the middle
-button. Several diagrams of one type can be open at once, each with its own settings; on Windows a diagram can be dragged
+button; one more button brings all that is drawn into view. Several diagrams of one type can be open at once, each with its own settings; on Windows a diagram can be dragged
 out of the main window into a window of its own and back.
 
 **Protection characteristics.** Pick a device block (e.g. a line-protection block) and see its characteristics —
