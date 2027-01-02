@@ -365,6 +365,7 @@ fn the_correction_follows_a_computed_channels_alias() {
     let listed = fvb_core::freqcorr::candidate_names(&app.docs[0].osc);
     assert!(listed.contains(&"Частота".to_string()) && !listed.contains(&"F2".to_string()), "{listed:?}");
     app.save_settings(0).unwrap();
+    assert_eq!(app.docs[0].set.tree.section("Oscillogram").unwrap().get_str("FrequencyChannel", ""), "F2", "by its definition, which is there before the alias");
     let mut again = App::new();
     again.persist = false;
     open(&mut again, &dir.path().join("own.cfg"));
