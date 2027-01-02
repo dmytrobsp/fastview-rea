@@ -50,6 +50,8 @@ pub struct AddFormulaDlg {
     pub taken: Vec<String>,
     /// The names channels of the record have in its file and are not shown by: refused too ([`crate::setfile::MSG_NAME_IN_FILE`]).
     pub in_file: Vec<String>,
+    /// The name the refused one is like, for the box ([`crate::setfile::MSG_NAME_ALIKE`]).
+    pub alike: String,
     pub sample_rate: f64,
     pub line_freq: f64,
     /// Where the tree items and OK were drawn (for the UI tests).
@@ -73,6 +75,7 @@ impl AddFormulaDlg {
             channels,
             taken,
             in_file: Vec::new(),
+            alike: String::new(),
             sample_rate,
             line_freq,
             item_rects: Vec::new(),
@@ -119,6 +122,11 @@ impl AddFormulaDlg {
         }
         if let Err(e) = af::check_name(&self.member, &taken) {
             self.alerts.push((e.message(), MsgIcon::Error));
+            return false;
+        }
+        if let Some(n) = self.taken.iter().find(|n| crate::setfile::same_name(n, &self.member)) {
+            self.alike.clone_from(n);
+            self.alerts.push((crate::setfile::MSG_NAME_ALIKE, MsgIcon::Error));
             return false;
         }
         if self.in_file.iter().any(|n| crate::setfile::same_name(n, &self.member)) {
@@ -244,7 +252,7 @@ impl App {
                 .resizable(false)
                 .order(egui::Order::Tooltip)
                 .show(ctx, |ui| {
-                    close = crate::dialogs::message_box(ui, icon, &crate::i18n::tr(msg), &["OK"]).is_some();
+                    close = crate::dialogs::message_box(ui, icon, &crate::setfile::refusal(msg, &st.alike), &["OK"]).is_some();
                 });
             if close || ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)) {
                 st.alerts.remove(0);
@@ -257,7 +265,7 @@ impl App {
                 if st.form_focus {
                     let (name, formula) = st.accept_from_form();
                     for (msg, icon) in st.alerts.drain(..) {
-                        self.dlg.push_alert_icon(crate::i18n::tr(msg), icon);
+                        self.dlg.push_alert_icon(crate::setfile::refusal(msg, &st.alike), icon);
                     }
                     self.fp_add_row(name, formula);
                     return;

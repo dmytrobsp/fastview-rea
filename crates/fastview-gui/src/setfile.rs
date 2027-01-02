@@ -2570,7 +2570,7 @@ mod page_picks;
 mod save_window;
 mod view_state;
 
-pub(crate) use channel_names::{same_name, Given, MSG_NAME_IN_FILE};
+pub(crate) use channel_names::{refusal, same_name, Given, MSG_NAME_ALIKE, MSG_NAME_IN_FILE};
 pub use channel_names::NameStep;
 pub use complex::ComplexAs;
 pub use save_window::SaveWindow;

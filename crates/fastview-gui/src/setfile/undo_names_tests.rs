@@ -661,9 +661,13 @@ fn renamed(pairs: &str) -> String {
 fn a_new_name_is_told() {
     let (mut app, _dir) = opened();
     app.formula_page_open();
-    app.fp_add_row("ub".into(), "Ua*7".into());
+    app.fp_load_rows([("ub", "Ua*7"), ("Z", "ub*2"), ("z", "Uc*2")].map(|(n, f)| (n.to_string(), f.to_string())).to_vec());
+    assert_eq!(told(&mut app), renamed("«ub» → «ub_2», «z» → «z_2»"));
     app.fp_apply();
-    assert_eq!((app.docs[0].computed[0].name.clone(), told(&mut app)), ("ub_2".to_string(), renamed("«ub» → «ub_2»")));
+    assert_eq!((computed(&app), told(&mut app)), (["ub_2=Ua*7", "Z=ub*2", "z_2=Uc*2"].map(String::from).to_vec(), String::new()));
+    let d = &app.docs[0];
+    assert_eq!(d.computed[1].samples[37], 2.0 * d.osc.analog[1].samples[37], "the record's Ub");
+    app.docs[0].computed.truncate(1);
     assert_eq!(told(&mut app), "", "once");
     delete(&mut app, &["Ub"], true);
     make(&mut app, "Ub", "Ua*3");
@@ -709,6 +713,30 @@ fn a_new_name_is_told() {
             }
         }
         assert_eq!(told(&mut app), renamed("«Ub» → «Ub_2»"), "load {load}");
+    }
+}
+
+/// The formula editor refuses a name that differs from another channel's, or row's, in the letter case alone, and names the
+/// other one; its own channel's in another case it takes.
+#[test]
+fn the_editor_refuses_names_alike() {
+    let (mut app, _dir) = opened();
+    make(&mut app, "Abc", "Ua*7");
+    make(&mut app, "M", "Ua*8");
+    app.formula_page_open();
+    app.formula_page.rows.push(("Row".into(), "Ua*9".into()));
+    for (name, other) in [("ub", Some("Ub")), ("d1", Some("D1")), ("abC", Some("Abc")), ("rOW", Some("Row")), ("m", None)] {
+        app.formula_page.edit = Some((1, 0, name.into()));
+        app.fp_commit_edit();
+        let want = other.map(|o| tr_args(super::MSG_NAME_ALIKE, &[("name", o.into())]));
+        assert_eq!((app.formula_page.alert.take().map(|m| super::refusal(m, &app.formula_page.alike)), app.formula_page.rows[1].0.as_str()), (want, if other.is_some() { "M" } else { "m" }), "{name}");
+    }
+    app.open_formula_dlg();
+    let dlg = app.slots.formula_dlg.as_mut().unwrap();
+    for (name, other) in [("ub", "Ub"), ("d1", "D1"), ("abC", "Abc"), ("rOW", "Row")] {
+        dlg.name = name.into();
+        assert_eq!(dlg.accept(), None, "{name}");
+        assert_eq!((dlg.alerts.pop().map(|a| a.0), dlg.alike.as_str()), (Some(super::MSG_NAME_ALIKE), other));
     }
 }
 

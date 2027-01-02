@@ -478,6 +478,7 @@ vertical separators between the ribbon's groups, as drawn (§1).
   name than the one it had or was asked for, until the next undo or redo.
 - 2027-01-01 (#692): a rename refuses the name of another channel, shown or in the file, as it reads in any code page that
   «Кодування» offers and in any letter case: formulas do not tell capital letters from small ones.
+  The formula editor refuses a name in another letter case too, and names the channel it is like.
 - 2026-12-11, the maintainer: printing follows the user's on-screen choices (item 35, the time scale, the dragged lane
   heights and panel width; not the Windows display scale), with a «Print at 100 %» checkbox in the print settings; the
   details are in the display-scaling design's last deviation line.

@@ -514,7 +514,7 @@ impl App {
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     // An error box (MB_ICONHAND).
-                    close = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Error, &crate::i18n::tr(msg), &["OK"]).is_some();
+                    close = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Error, &crate::setfile::refusal(msg, &self.formula_page.alike), &["OK"]).is_some();
                 });
             if close || ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)) {
                 self.formula_page.alert = None;

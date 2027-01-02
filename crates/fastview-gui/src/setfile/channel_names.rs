@@ -16,6 +16,15 @@ use fvb_core::recset::{CommentKindRec, CommentRec};
 /// or reads so in another code page.
 pub(crate) const MSG_NAME_IN_FILE: &str = "formula-msg-name-in-file";
 
+/// The name is refused as another channel, or row, has one that differs in the letter case alone: it is named in the message
+/// ([`refusal`]).
+pub(crate) const MSG_NAME_ALIKE: &str = "formula-msg-name-alike";
+
+/// The text of the message `msg` of the formula editor about a name; `alike`: the other channel's for [`MSG_NAME_ALIKE`].
+pub(crate) fn refusal(msg: &str, alike: &str) -> String {
+    if msg == MSG_NAME_ALIKE { crate::i18n::tr_args(msg, &[("name", alike.into())]) } else { crate::i18n::tr(msg) }
+}
+
 #[cfg(test)]
 thread_local! {
     /// How many times [`Doc::names_in_file`] has run on this thread.
@@ -177,6 +186,22 @@ impl Doc {
                 *f = fvb_core::expr::rename_channel_refs(f, &|r| same_name(r, &name).then(|| new.clone()));
             }
             rows[i].0 = new;
+        }
+        rows
+    }
+
+    /// The rows of a list loaded into the formula editor, in the place of the formulas there were: one called as a channel is,
+    /// or an earlier row in another letter case, gets the first free name. The formulas mean the other one, as they did.
+    pub(crate) fn rows_beside_channels(&self, rows: Vec<(String, String)>) -> Vec<(String, String)> {
+        let mut rows = self.beside_the_file(rows);
+        let hidden = self.names_in_file();
+        let shown: Vec<String> = self.channel_names().into_iter().map(|n| n.0).collect();
+        for i in 0..rows.len() {
+            let name = rows[i].0.clone();
+            if shown.iter().any(|n| same_name(n, &name)) || rows[..i].iter().any(|r| r.0 != name && same_name(&r.0, &name)) {
+                let others: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
+                rows[i].0 = self.free_beside(&name, &hidden, &others);
+            }
         }
         rows
     }
