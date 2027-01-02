@@ -2075,7 +2075,8 @@ impl Doc {
     }
 
     /// Horizontal zoom in / out: `f` ×2 (below 1.0) / ÷2 (not below the
-    /// fit scale), anchored on В1 if shown, else В2, else В3. A zoom-out clamps `first` to `n − T − 1` (`T` the columns
+    /// fit scale), anchored on the first shown visor of В1, В2, В3 that is in view; where the shown ones are all out of it, on the
+    /// middle of the view, and with none shown on its left edge. A zoom-out clamps `first` to `n − T − 1` (`T` the columns
     /// of the new scale); both ends in the bar update, which lowers it to `n − visible` (a zoom-in has no
     /// clamp of its own: #291) and keeps it at 0 or more.
     pub fn zoom_x(&mut self, zoom_in: bool, width: f32, left: f32) {
@@ -2086,8 +2087,13 @@ impl Doc {
         let anchor = [self.main_cursor, self.aux_cursor, self.v3_cursor]
             .into_iter()
             .zip(self.v_shown)
-            .find_map(|(s, on)| on.then_some(s));
-        let (nf, first) = if zoom_in { g::zoom_in(f, self.first, anchor) } else { g::zoom_out(f, fit, self.first, anchor) };
+            .find_map(|(s, on)| (on && s >= self.first && g::x_of(s as f64, self.first, f, left) < width).then_some(s));
+        let (nf, mut first) = if zoom_in { g::zoom_in(f, self.first, anchor) } else { g::zoom_out(f, fit, self.first, anchor) };
+        if anchor.is_none() && self.v_shown.contains(&true) {
+            // (One out of view would take what is seen out of it, #358.)
+            let half = |f: f64| f64::from(width - left) / 2.0 / (g::px_per_sample() * f);
+            first = (self.first as f64 + half(f) - half(nf)).round().max(0.0) as usize;
+        }
         let vis = g::visible_count(width, left, nf);
         self.xscale = Some(nf);
         // A refused zoom-out skips its clamp; the bar update still runs.

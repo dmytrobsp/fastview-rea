@@ -434,3 +434,68 @@ fn a_window_over_the_lanes_takes_the_press() {
     select(&mut h, from, to);
     fills(&h, 150, 230, "let go over the window");
 }
+
+/// Back from a stretch by the wheel's notches, or the ribbon's button, the stretch stays in view to the end, wherever the visors
+/// are: a shown one counts only where it is seen, else the view goes about its middle.
+#[test]
+fn the_stretch_stays_in_view_on_the_way_back() {
+    crate::dpi::set(96);
+    for ribbon in [false, true] {
+        for visors in [[Some(200), None], [Some(4900), None], [Some(200), Some(9000)], [Some(200), Some(5090)], [Some(5003), None], [None, None]] {
+            let mut h = lanes_of(10_000, 4950, 5.0);
+            let d = h.app.active_doc_mut().unwrap();
+            (d.main_cursor, d.aux_cursor) = (visors[0].unwrap_or(0), visors[1].unwrap_or(0));
+            d.v_shown = [visors[0].is_some(), visors[1].is_some(), false];
+            h.idle(1);
+            let (from, to) = (at(&h, UA, 5000.0), at(&h, UA, 5100.0));
+            select(&mut h, from, to);
+            fills(&h, 5000, 5100, "before");
+            // (On the way one that was out of view may come into it.)
+            let seen = |h: &Harness| { let lv = view(h); visors.into_iter().flatten().find(|&k| k >= lv.fr.first && lv.x_of(k as f64) < lv.fr.right) };
+            let notch = |h: &mut Harness, by: f32| if ribbon { h.app.dispatch(Command::ZoomX(by > 0.0)); h.idle(1); } else { h.wheel(from, by, Modifiers::CTRL) };
+            // What stands still: its place among the samples, and in the plot.
+            let still = |h: &Harness, seen: Option<usize>| {
+                let lv = view(h);
+                let (w, ppf) = (f64::from(lv.fr.right - lv.fr.left), g::px_per_sample() * lv.fr.f);
+                match seen {
+                    Some(k) => (k as f64 - lv.fr.first as f64) * ppf,
+                    None if visors == [None, None] => lv.fr.first as f64,
+                    None => lv.fr.first as f64 + w / 2.0 / ppf,
+                }
+            };
+            let what = format!("{visors:?}, the button {ribbon}");
+            let mut notches = 0;
+            while h.app.zoom_enabled()[3] {
+                let about = seen(&h);
+                let before = still(&h, about);
+                notch(&mut h, -1.0);
+                notches += 1;
+                let lv = view(&h);
+                let within = lv.x_of(5000.0) >= lv.fr.left && lv.x_of(5100.0) <= lv.fr.right;
+                assert!(within, "{what}, notch {notches}: {} on at {}", lv.fr.first, lv.fr.f);
+                // (At the record's ends the view stops.)
+                if lv.fr.first > 0 && lv.fr.first < lv.hmax - 2 {
+                    assert!((still(&h, about) - before).abs() <= 2.0, "{what}, notch {notches}, about {about:?}: from {before} to {}", still(&h, about));
+                }
+            }
+            assert!(notches > 4, "{what}");
+        }
+    }
+}
+
+/// In as well: with the visors away the middle of the view stays.
+#[test]
+fn a_notch_in_goes_about_the_middle_when_no_visor_is_seen() {
+    crate::dpi::set(96);
+    let mut h = lanes_of(10_000, 4950, 2.0);
+    let d = h.app.active_doc_mut().unwrap();
+    (d.main_cursor, d.v_shown[0], d.xscale) = (200, true, Some(0.0625));
+    h.idle(1);
+    let middle = |h: &Harness| { let lv = view(h); lv.fr.first as f64 + f64::from(lv.fr.right - lv.fr.left) / 2.0 / (g::px_per_sample() * lv.fr.f) };
+    let (was, p) = (middle(&h), at(&h, UA, 5000.0));
+    for _ in 0..4 {
+        h.wheel(p, 1.0, Modifiers::CTRL);
+        assert!((middle(&h) - was).abs() <= 2.0, "{} of {was}", middle(&h));
+    }
+    assert_eq!(h.doc().xscale, Some(1.0));
+}
