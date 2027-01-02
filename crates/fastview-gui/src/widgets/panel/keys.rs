@@ -83,6 +83,8 @@ pub(crate) struct Keys {
     pub sub_hot: Option<Id>,
     /// The pointer made it hot, not a key.
     pub pointer: bool,
+    /// A key has been pressed in this pass, the menu's or a field's.
+    pub pressed: bool,
     /// The number field that had the focus when the last pass ended, and what had it of all.
     field: Option<Id>,
     focus: Option<Id>,
@@ -134,6 +136,7 @@ impl Keys {
         let held = std::mem::take(&mut self.held);
         ctx.input_mut(|i| drop(i.events.splice(0..0, held)));
         self.keep_focus(ctx);
+        self.pressed = false;
         if let Some(field) = self.want.take().filter(|&f| ctx.memory(|m| m.focused()) != Some(f) && self.holds(f, rows, beside)) {
             // (An arrow key of the last pass has led egui to another widget.) The keys wait until the field has the focus.
             ctx.memory_mut(|m| m.request_focus(field));
@@ -145,6 +148,7 @@ impl Keys {
         }
         let steps: Vec<(usize, Step)> = ctx.input(|i| i.events.iter().enumerate().filter_map(|(k, e)| Some((k, step_of(e)?))).collect());
         let (mut did, mut taken, mut rest) = (Did::Nothing, Vec::new(), None);
+        self.pressed = !steps.is_empty();
         for (k, step) in steps {
             if !matches!(step, Step::Letter(_)) {
                 taken.push(k);
@@ -187,7 +191,7 @@ impl Keys {
         let from = self.rest;
         let held = ctx.input_mut(|i| {
             let from = from.min(i.events.len());
-            let (held, past): (Vec<_>, Vec<_>) = i.events.split_off(from).into_iter().partition(typed);
+            let (held, past): (Vec<_>, Vec<_>) = i.events.split_off(from).into_iter().partition(|e| typed(e) || matches!(e, egui::Event::Key { .. }));
             i.events.extend(past);
             held
         });
@@ -227,6 +231,10 @@ impl Keys {
             (self.hot, self.in_sub, self.sub_hot) = (Some(at), false, None);
         } else if let Some(at) = self.open.and_then(|o| of(&beside(o))) {
             (self.in_sub, self.sub_hot) = (true, Some(at));
+        }
+        // What is typed takes the row from a pointer that rests elsewhere: the next Enter is the field's too.
+        if ctx.input(|i| i.events.iter().any(typed)) {
+            (self.pointer, self.pressed) = (false, true);
         }
         let end = ctx.input(|i| i.events.iter().enumerate().find_map(|(k, e)| match step_of(e)? {
             Step::Key(Key::Enter | Key::Escape) => Some((k, None)),
@@ -430,9 +438,9 @@ fn step_of(e: &egui::Event) -> Option<Step> {
     }
 }
 
-/// An event of the keyboard.
+/// An event of the keyboard: a key going down, what is typed, pasted or cut.
 fn typed(e: &egui::Event) -> bool {
-    matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_))
+    matches!(e, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Cut | egui::Event::Ime(egui::ImeEvent::Commit(_)))
 }
 
 /// The next (or previous) row with something in it from `from`, a row and a place in it, round at the ends; among rows of

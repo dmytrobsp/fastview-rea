@@ -931,6 +931,10 @@ pub(crate) fn show<C: Clone>(ctx: &egui::Context, id: Id, open: &mut Open, rows:
     debug_assert!(open.keys.open.is_none_or(|at| one_of_each(&beside(at))), "two rows of a submenu with one key");
     let first = !std::mem::replace(&mut open.shown, true);
     let did = open.keys.run(ctx, &menu_stops, &beside);
+    if open.keys.pressed {
+        // A key has the row now: a pointer at rest on its way to the submenu does not take it back.
+        open.on_the_way = None;
+    }
     let mut picked: Vec<Picked<C>> = Vec::new();
     let take = |rows: &[PanelRow<C>], at: Id| match act_of(rows, at) {
         Some(Act::Pick(p)) => Some(p.clone()),

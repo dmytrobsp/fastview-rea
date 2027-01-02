@@ -552,6 +552,64 @@ fn a_pointer_that_stops_on_the_way_is_on_that_row() {
     assert!(r.at("r4 s3").is_none() && r.at("r5 s3").is_some());
 }
 
+/// A field clicked into, the pointer then at rest on another row, something typed or nothing, Enter or Esc: the keys have the
+/// field's row, and the next Enter goes back into the field, not to the row under the pointer. In the menu and in a submenu.
+#[test]
+fn a_resting_pointer_does_not_take_the_row_after_typing() {
+    let mut wrong = Vec::new();
+    let typed: [(&str, Vec<Event>); 6] = [
+        ("digits", vec![Event::Text("3".into()), Event::Text("5".into())]),
+        ("a paste", vec![Event::Paste("35".into())]),
+        ("Backspace", vec![event::key(Key::Backspace)]),
+        ("an arrow in the text", vec![event::key(Key::ArrowLeft)]),
+        ("a step", vec![event::key(Key::ArrowUp)]),
+        ("nothing", vec![]),
+    ];
+    // The rows, the row whose submenu has the field, where the pointer rests.
+    let in_menu: Rows = |_| vec![PanelRow::Field(field("Own step", Some(20.0), "step")), PanelRow::item("Delete", "Delete", true, ("delete", 0.0))];
+    let places: [(Rows, Option<&str>, &str); 3] = [(in_menu, None, "Delete"), (rows, Some("Step"), "Delete"), (rows, Some("Step"), "By periods")];
+    for (rows, parent, rest) in places {
+        for (what, events) in &typed {
+            for end in [Key::Enter, Key::Escape] {
+                let mut r = Rig::on(SCREEN, 1.0, pos2(100.0, 50.0), rows);
+                if let Some(p) = parent {
+                    r.to(r.find(p));
+                }
+                r.click(r.find("Own step"));
+                r.to(r.find(rest));
+                for e in events {
+                    r.run(vec![e.clone()]);
+                    r.run(vec![]);
+                }
+                r.keys(&[end]);
+                (0..10).for_each(|_| r.run(vec![]));
+                let hot = |r: &Rig| r.open.as_ref().and_then(|o| if o.keys.in_sub { o.keys.sub_hot } else { o.keys.hot });
+                let own = hot(&r);
+                r.take();
+                r.keys(&[Key::Enter]);
+                let got = r.take();
+                if !got.is_empty() || hot(&r) != own || own == Some(Id::new(rest)) || r.ctx.memory(|m| m.focused()).is_none() {
+                    wrong.push(format!("{what}, {end:?}, the pointer on {rest}, submenu {parent:?}: {got:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A key on the pointer's way to a submenu takes the row for good: the end of the 0.3 s gives it back to no pointer at rest.
+#[test]
+fn a_key_ends_the_way_to_a_submenu() {
+    let mut r = Rig::on(SCREEN, 1.0, pos2(60.0, 100.0), steep);
+    let from = pos2(r.area(id()).center().x, r.find("r4").y);
+    r.to(from);
+    r.run(vec![Event::PointerMoved(pos2(r.area(id()).right() - 12.0, r.find("r5").y))]);
+    r.keys(&[Key::ArrowUp]);
+    assert_eq!(r.keys_at().hot, Some(Id::new("r3")));
+    (0..12).for_each(|_| r.run(vec![]));
+    assert_eq!(r.keys_at().hot, Some(Id::new("r3")));
+}
+
 /// Two rows with one key are a mistake of the owner's, told at once, in a submenu too.
 #[test]
 fn two_rows_with_one_key_are_told() {
