@@ -1906,6 +1906,7 @@ impl Doc {
         }
     }
 
+    #[cfg(test)]
     pub fn rms_at(&self, i: usize, k: usize) -> f64 {
         self.rms[i].get(k).copied().unwrap_or(0.0)
     }

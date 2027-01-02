@@ -57,6 +57,8 @@ impl Case {
                         f = match r.below(12) {
                             0 => 0.0,
                             1 => nominal,
+                            // (A channel of numbers that are no frequency of a network.)
+                            2 => nominal * [-1.0, 0.01, 5.0, 10.0, 7.3][r.below(5)],
                             _ => nominal * (0.97 + 0.06 * r.next()),
                         };
                     }

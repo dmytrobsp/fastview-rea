@@ -6,7 +6,8 @@
 //! the channel has no values ([`Values::Working`]): its lane says so, and the window goes on. A mode left before its series
 //! is there stops that work.
 
-use super::{ChanKey, Doc, SeriesRange, ValueMode};
+use super::computed::SeriesRange;
+use super::{ChanKey, Doc, ValueMode};
 use eframe::egui;
 use fvb_core::gaps::Gaps;
 use fvb_core::harmonic::{Harm, Job, Measured, Over};
@@ -232,7 +233,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) if harm == Harm::FIRST && self.osc.analog[i].known_phasors().is_none() => None,
             ChanKey::Analog(_) => Some(harm),
-            ChanKey::Computed(j) => Some(harm).filter(|_| !self.pending_digital(j)),
+            ChanKey::Computed(j) => (!self.pending_digital(j)).then_some(harm),
             ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         }
     }

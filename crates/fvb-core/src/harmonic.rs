@@ -301,7 +301,7 @@ fn slide<const N: usize>(w: usize, ends: Range<usize>, stop: &AtomicBool, f: imp
         start += w;
         let mut sum = none;
         for (q, i) in (start..ends.end.min(start + w)).enumerate() {
-            if i % LOOK == 0 && stop.load(Ordering::Relaxed) {
+            if i.is_multiple_of(LOOK) && stop.load(Ordering::Relaxed) {
                 return Err(Stopped);
             }
             sum = add(sum, f(i, q));
@@ -313,13 +313,15 @@ fn slide<const N: usize>(w: usize, ends: Range<usize>, stop: &AtomicBool, f: imp
     }
 }
 
-/// Fills `t` with `e^(iθq)` for `q` below `len`: each the product of two before it, by the powers of two, so that it has only a few roundings.
-fn wave(t: &mut Vec<Complex64>, theta: f64, len: usize) {
+/// Fills `t`, for each `q` below `len`, with the unit turned `turn · q` times round: each the product of two before it, by the
+/// powers of two, so that it has only a few roundings.
+fn wave(t: &mut Vec<Complex64>, turn: f64, len: usize) {
     t.resize(len, Complex64::default());
     t[0] = Complex64::new(1.0, 0.0);
     let mut have = 1;
     while have < len {
-        let a = have as f64 * theta;
+        // (Whole turns away: the sines are the program's own only for angles that are not very large.)
+        let a = 2.0 * std::f64::consts::PI * (have as f64 * turn).fract();
         let by = Complex64::new(crate::trig::cos(a), crate::trig::sin(a));
         let (known, new) = t.split_at_mut(have);
         new.iter_mut().zip(known).for_each(|(z, k)| *z = *k * by);
@@ -328,6 +330,8 @@ fn wave(t: &mut Vec<Complex64>, theta: f64, len: usize) {
 }
 
 /// The sums of `x` times the wave that turns against `waves`, and of `x` ([`in_four`]; of slices, which takes half the time).
+// (`as_chunks` would raise the MSRV, as in `lib.rs`.)
+#[allow(clippy::chunks_exact_to_as_chunks)]
 fn turned(x: &[f64], waves: &[Complex64]) -> [f64; 3] {
     let mut parts = [[0.0; 4]; 3];
     let (xs, zs) = (x.chunks_exact(4), waves.chunks_exact(4));
@@ -433,7 +437,7 @@ impl Run<'_> {
             }
             // A block is whole periods long, so a place has one angle in all of them. (A whole turn and not 0, whose sine times an
             // infinite sample is no number.)
-            let turns = |q: usize| if q * h as usize % n == 0 { n } else { q * h as usize % n };
+            let turns = |q: usize| match q * h as usize % n { 0 => n, turn => turn };
             let a_period: Vec<[f64; 2]> = (0..n).map(|q| tau * turns(q) as f64 / n as f64).map(|a| [crate::trig::cos(a), crate::trig::sin(a)]).collect();
             let waves: Vec<[f64; 2]> = a_period.iter().cycle().take(w).copied().collect();
             let scale = 2f64.sqrt() / w as f64;
@@ -447,13 +451,15 @@ impl Run<'_> {
         let mut waves = Vec::new();
         self.at_one_frequency(c, |f, ends, (k, part, dt)| {
             let f = f.unwrap_or(c.nominal);
-            let (scale, theta) = (f / self.periods as f64, tau * f64::from(h) * f * dt);
-            wave(&mut waves, theta, k + 2);
+            let scale = f / self.periods as f64;
+            wave(&mut waves, f64::from(h) * f * dt, k + 2);
             let waves = waves.as_slice();
             let (at, far) = (FreqCorr::weight(k, k, part, dt), FreqCorr::weight(k + 1, k, part, dt));
             // What the constant 1 gives, which is no whole number of its waves: the mean has it taken off (#656). (`turns` is the
-            // sum of the first `k` waves, a geometric series.)
-            let turns = (waves[k] - 1.0) / (waves[1] - 1.0);
+            // sum of the first `k` waves, a geometric series; added up where the wave all but stands from sample to sample, as at
+            // a "frequency" of the sampling rate.)
+            let step = waves[1] - 1.0;
+            let turns = if step.norm() * k as f64 > 1.0 { (waves[k] - 1.0) / step } else { waves[..k].iter().sum() };
             let of_one = turns * dt - dt / 2.0 + waves[k] * at + waves[k + 1] * far;
             let give = |i: usize, q: usize, a: [f64; 3], b: [f64; 3]| {
                 // The angles count back from the newest sample; in the sums, on from their block's beginning.
@@ -473,7 +479,7 @@ impl Run<'_> {
     /// [`Harm::FIRST`], summed as ever: each window by itself.
     fn first(&self) -> Result<Vec<f64>, Stopped> {
         let (x, n) = (self.x, self.n);
-        let go = |i: usize| i % LOOK != 0 || !self.stop.load(Ordering::Relaxed);
+        let go = |i: usize| !i.is_multiple_of(LOOK) || !self.stop.load(Ordering::Relaxed);
         if let Some(c) = &self.corr {
             return Ok(c.phasors_while(x, go).ok_or(Stopped)?.into_iter().map(|z| z.norm()).collect());
         }
