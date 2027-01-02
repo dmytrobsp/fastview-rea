@@ -165,7 +165,7 @@ fn place(screen: Rect, (of, gap): (Rect, f32), size: Vec2, inset: f32) -> Pos2 {
     } else if left >= screen.left() {
         Pos2::new(left, y)
     } else {
-        Pos2::new(x, under)
+        Pos2::new(x, y)
     }
 }
 
@@ -240,6 +240,10 @@ mod tests {
                 assert_eq!(at(380.0, 262.0, 20.0, 28.0).y, 224.0, "kept inside on the right");
                 assert_eq!(at(20.0, 10.0, 28.0, 280.0), Vec2::new(54.0, 268.0));
                 assert_eq!(at(350.0, 10.0, 28.0, 280.0), Vec2::new(244.0, 268.0));
+                // No place clear of it: over it, whole.
+                let of = Rect::from_min_size(Pos2::new(30.0, 10.0) * k, Vec2::new(340.0, 280.0) * k);
+                let r = Rect::from_min_size(place(screen, (of, 6.0 * k), size, 2.0), size);
+                assert!(screen.expand(0.01).contains_rect(r), "{dpi}: {r:?}");
             });
         }
     }
