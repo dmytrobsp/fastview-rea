@@ -304,7 +304,7 @@ impl Told {
             found.lost = Some(d.angles_lost(how.complex, Some(from)));
         }
         if let Some(lost) = found.lost.as_ref().filter(|l| !l.is_empty()) {
-            out.push(tr_args(if single { "save-note-angle-merged" } else { "save-note-no-angle" }, &[("names", lost.as_str().into())]));
+            out.push(tr_args(if merged { "save-note-angle-merged" } else { "save-note-no-angle" }, &[("names", lost.as_str().into())]));
         }
         if how.file.rev < 1999 {
             if d.osc.analog.iter().any(|c| c.missing.contains(&true) && !is_ohm(c.file_unit())) {

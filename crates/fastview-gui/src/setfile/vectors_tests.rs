@@ -551,3 +551,19 @@ fn the_limit_of_an_impedance_makes_no_formula_near() {
     app.save_doc_with(0, &new, how).unwrap();
     assert!(!has_angle(&app, "Z") && !has_angle(&again(&new), "Z"));
 }
+
+/// An angle that FLOAT32 rounds away in a record that was never merged is not laid at a merge's door.
+#[test]
+fn an_angle_lost_by_rounding_is_not_said_to_be_a_merges() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = line(dir.path(), file(2013, DataFormat::Ascii), 400, |k| (2e9 + wave(k, 40.0, 10.0), wave(k, 5.0, -20.0)));
+    let mut app = new_app();
+    open(&mut app, &path);
+    app.append_computed(&[("Z".into(), "Mod:(U/I)[Ohm]".into())]).unwrap();
+    let how = SaveHow { file: file(2013, DataFormat::Float32), complex: ComplexAs::One };
+    let mut w = window(&mut app);
+    w.how = how;
+    w.told.look(how, &mut app.docs[0], Encoding::Cp1251, true);
+    let note = |key: &str| crate::i18n::tr_args(key, &[("names", "Z".into())]);
+    assert!(w.notes().contains(&note("save-note-no-angle")) && !w.notes().contains(&note("save-note-angle-merged")), "{:?}", w.notes());
+}
