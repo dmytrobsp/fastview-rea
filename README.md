@@ -135,6 +135,7 @@ crates/
     ribbon.rs      title bar, ribbon, app menu     theme.rs icons.rs
     i18n/ langs.rs   language files (lang/*.ftl), user languages
     lanes.rs oscgeom.rs chansel.rs comments.rs   oscillogram view
+    lanes/         its context menus, input, painting and ruler, and its tests
     limits.rs limits_dlg.rs selkeys.rs   display limits, selecting channels by kind and quantity
     timeaxis.rs axis_page.rs   the added time axes, the page that adds one
     diagram.rs diagram_ui.rs   the diagrams' model, their printed pages and copied pictures

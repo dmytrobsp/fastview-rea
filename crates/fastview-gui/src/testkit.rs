@@ -354,3 +354,28 @@ impl<F: Frame> Harness<F> {
         self.frame(vec![]);
     }
 }
+
+/// A source file without its test code: a top-level `#[cfg(test)]` item (a module, a `mod x;`) is cut from its
+/// attribute to its closing `}` in the first column.
+pub(crate) fn strip_tests(text: &str) -> String {
+    let mut out = String::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        if line.trim_end() != "#[cfg(test)]" || line.starts_with(' ') {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        // The item: one line when it ends with `;` or closes itself, else up to a lone `}`.
+        let Some(first) = lines.next() else { break };
+        let first = first.trim_end();
+        if !(first.ends_with(';') || (first.contains('{') && first.ends_with('}'))) {
+            for l in lines.by_ref() {
+                if l.trim_end() == "}" {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}

@@ -589,30 +589,8 @@ mod tests {
         // Keys built at run time: the finder's month and weekday names; the ribbon's tips (`tip-<id>-title|desc`) and
         // their previews (`tip-preview-<id>-title|desc`), which must name an id the code spells as a literal.
         const BUILT: [&str; 2] = ["finder-month-", "finder-weekday-"];
-        /// The source without its test code: a file or a folder of tests (`…tests`) and the test kit are left out; a top-level
-        /// `#[cfg(test)]` item (a module, a `mod x;`) is cut from its attribute to its closing `}` in the first column.
-        fn strip_tests(text: &str) -> String {
-            let mut out = String::new();
-            let mut lines = text.lines();
-            while let Some(line) = lines.next() {
-                if line.trim_end() != "#[cfg(test)]" || line.starts_with(' ') {
-                    out.push_str(line);
-                    out.push('\n');
-                    continue;
-                }
-                // The item: one line when it ends with `;` or closes itself, else up to a lone `}`.
-                let Some(first) = lines.next() else { break };
-                let first = first.trim_end();
-                if !(first.ends_with(';') || (first.contains('{') && first.ends_with('}'))) {
-                    for l in lines.by_ref() {
-                        if l.trim_end() == "}" {
-                            break;
-                        }
-                    }
-                }
-            }
-            out
-        }
+        /// The source without its test code: a file or a folder of tests (`…tests`), the test kit and a test harness are
+        /// left out, and each file is read without its test items.
         fn sources(dir: &std::path::Path, out: &mut String) {
             for e in std::fs::read_dir(dir).unwrap() {
                 let p = e.unwrap().path();
@@ -620,8 +598,8 @@ mod tests {
                     if !p.file_name().unwrap().to_string_lossy().ends_with("tests") {
                         sources(&p, out);
                     }
-                } else if p.extension().is_some_and(|x| x == "rs") && !["tests", "testkit"].iter().any(|t| p.file_stem().unwrap().to_string_lossy().ends_with(t)) {
-                    out.push_str(&strip_tests(&std::fs::read_to_string(&p).unwrap()));
+                } else if p.extension().is_some_and(|x| x == "rs") && !["tests", "testkit", "harness"].iter().any(|t| p.file_stem().unwrap().to_string_lossy().ends_with(t)) {
+                    out.push_str(&crate::testkit::strip_tests(&std::fs::read_to_string(&p).unwrap()));
                 }
             }
         }

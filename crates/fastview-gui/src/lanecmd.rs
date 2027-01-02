@@ -840,7 +840,7 @@ mod tests {
     #[test]
     fn alt_wheel_follows_the_same_rule() {
         // The Alt+wheel handler emits `Command::ZoomY(up)` (lanes_ui), so the rule above is the wheel's too.
-        let src = include_str!("lanes.rs");
+        let src = include_str!("lanes/input.rs");
         assert!(src.contains("Act::Cmd(Command::ZoomY(up))"));
     }
 
@@ -1074,8 +1074,8 @@ mod tests {
         let rows = crate::lanes::lane_layout(doc(&app));
         assert!(rows.iter().filter(|r| matches!(r.key, ChanKey::Digital(_))).all(|r| r.h == digital_row_h()));
         // No other user reads the constants.
-        for (name, src) in [("lanes.rs", include_str!("lanes.rs")), ("printout.rs", include_str!("printout.rs")), ("main.rs", include_str!("main.rs")), ("merge_ui.rs", include_str!("merge_ui.rs")), ("app.rs", include_str!("app.rs"))] {
-            let code = src.split("#[cfg(test)]").next().unwrap();
+        for (name, src) in [("lanes.rs", include_str!("lanes.rs")), ("lanes/menu.rs", include_str!("lanes/menu.rs")), ("lanes/input.rs", include_str!("lanes/input.rs")), ("lanes/paint.rs", include_str!("lanes/paint.rs")), ("lanes/ruler.rs", include_str!("lanes/ruler.rs")), ("printout.rs", include_str!("printout.rs")), ("main.rs", include_str!("main.rs")), ("merge_ui.rs", include_str!("merge_ui.rs")), ("app.rs", include_str!("app.rs"))] {
+            let code = crate::testkit::strip_tests(src);
             assert!(!code.contains("DIGITAL_H"), "{name} reads the constant");
             assert!(!code.contains("top + 10.0"), "{name} has a literal middle");
         }
