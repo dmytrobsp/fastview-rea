@@ -224,11 +224,11 @@ tip-invert-title = Інвертувати
 # Tooltip sentence: Invert.
 tip-invert-desc = Інвертувати вибрані канали.
 
-# Tooltip title: Value range.
-tip-lim-title = Діапазон значень
+# Tooltip title: Display limits.
+tip-lim-title = Границі відображення
 
-# Tooltip sentence: Value range.
-tip-lim-desc = Рядок діапазону значень, що видно на графіку.
+# Tooltip sentence: Display limits.
+tip-lim-desc = Задати верхню й нижню границі, у яких намальовано вибрані канали.
 
 # Tooltip title: Vertical visor 1.
 tip-visor-v1-title = Вертикальний візир 1

@@ -223,11 +223,11 @@ tip-invert-title = Invert
 # Tooltip sentence: Invert.
 tip-invert-desc = Invert the selected channels.
 
-# Tooltip title: Value range.
-tip-lim-title = Value range
+# Tooltip title: Display limits.
+tip-lim-title = Display limits
 
-# Tooltip sentence: Value range.
-tip-lim-desc = A row with the range of values visible on the plot.
+# Tooltip sentence: Display limits.
+tip-lim-desc = Set the upper and the lower limit that the selected channels are drawn in.
 
 # Tooltip title: Vertical visor 1.
 tip-visor-v1-title = Vertical visor 1

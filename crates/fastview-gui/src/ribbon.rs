@@ -1215,8 +1215,8 @@ mod tests {
         }
         // All but File and the placeholders; Undo / Redo / Save / Paste join once the earlier clicks made something to
         // undo, copied lanes or (not here) a file.
-        // Off: Undo / Redo (nothing to undo yet) and the five placeholders; every other button but File fired.
-        assert_eq!(off, vec![2, 3, 17, 23, 32, 41, 42], "exactly these are disabled");
+        // Off: Undo / Redo (nothing to undo yet) and the four placeholders; every other button but File fired.
+        assert_eq!(off, vec![2, 3, 17, 32, 41, 42], "exactly these are disabled");
         assert_eq!(fired_buttons + off.len(), 42 - 1, "every other button fired");
     }
 
@@ -1228,7 +1228,7 @@ mod tests {
         let app = App::new();
         let groups = items::groups();
         let spec = |n: u8| groups.iter().flat_map(|g| g.items.iter()).find(|s| s.n == n).unwrap().clone();
-        for n in [17, 23, 32, 41, 42] {
+        for n in [17, 32, 41, 42] {
             assert!(!app.spec_state(&spec(n)).enabled, "{n} is a placeholder");
         }
         let on: Vec<u8> = groups.iter().flat_map(|g| g.items.iter()).filter(|s| app.spec_state(s).enabled).map(|s| s.n).collect();
@@ -1240,6 +1240,12 @@ mod tests {
         assert!(!on(&app, 15) && !on(&app, 16) && !on(&app, 21) && !on(&app, 22), "no analog selection");
         app.active_doc_mut().unwrap().selection.insert(crate::app::ChanKey::Analog(0));
         assert!(on(&app, 15) && on(&app, 16) && on(&app, 21) && on(&app, 22), "an analog selection");
+        // «Lim.» opens its window for the selected channels that can have limits.
+        assert!(on(&app, 23));
+        app.dispatch(Command::Limits);
+        assert!(app.dlg.limits.take().is_some());
+        app.active_doc_mut().unwrap().selection = [crate::app::ChanKey::Digital(0)].into();
+        assert!(!on(&app, 23), "a discrete channel has none");
         // Without discrete lanes -D is off; without analog lanes -A and -C are.
         let d = app.active_doc_mut().unwrap();
         d.osc.digital.clear();

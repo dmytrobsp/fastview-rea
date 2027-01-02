@@ -197,7 +197,7 @@ pub fn groups() -> Vec<Group> {
         text(20, "ribbon-h1", cmd(Command::StatsRow(2)), "h1", 213.0, 2),
         text(21, "ribbon-remove-dc", cmd(Command::ToggleFlag(ChanFlag::RemoveDc)), "remove-dc", 250.0, 0),
         text(22, "ribbon-invert", cmd(Command::ToggleFlag(ChanFlag::Invert)), "invert", 250.0, 1),
-        text(23, "ribbon-lim", Act::Later, "lim", 250.0, 2),
+        text(23, "ribbon-lim", cmd(Command::Limits), "lim", 250.0, 2),
         icon(24, I::VerticalVisor(1), cmd(Command::ToggleVizir(0)), "visor-v1", 303.0, 0),
         icon(25, I::VerticalVisor(2), cmd(Command::ToggleVizir(1)), "visor-v2", 303.0, 1),
         icon(26, I::VerticalVisor(3), cmd(Command::ToggleVizir(2)), "visor-v3", 303.0, 2),
@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn the_not_yet_built_buttons_are_placeholders() {
         let later: Vec<u8> = groups().iter().flat_map(|g| g.items.iter().filter(|s| s.is_later()).map(|s| s.n)).collect();
-        assert_eq!(later, [17, 23, 32, 41, 42]);
+        assert_eq!(later, [17, 32, 41, 42]);
     }
 
     #[test]

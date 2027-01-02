@@ -2558,6 +2558,8 @@ pub enum Command {
     /// The Max/Min, RMS or A1 stats rows (0, 1, 2) on
     /// every analog channel, toggle-all.
     StatsRow(usize),
+    /// «Lim.»: the window «Границі відображення» for the selected channels.
+    Limits,
     /// «Повернути до початкового розміру»: drop the selected channels' window
     /// zoom (with their groups).
     #[cfg_attr(not(test), allow(dead_code))] // the channel menu's own entry clears the zoom; kept as a command for the tests
@@ -3289,6 +3291,7 @@ impl App {
                 }
             }
             Command::BindVisors => self.toggle_bind_visors(),
+            Command::Limits => self.dlg.limits = self.active_doc().and_then(crate::limits_dlg::LimitsDlg::of),
             Command::ResetZoom => {
                 // The lane heights and the limits it clears are one undo step (#394, #533).
                 if let Some(serial) = self.active_doc().map(|d| d.serial) {

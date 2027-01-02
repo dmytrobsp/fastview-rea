@@ -504,6 +504,7 @@ impl App {
             Command::StatsRow(k) => d.stats_row_state(*k),
             Command::ToggleVizir(k) => ItemState { enabled: true, checked: if *k < 3 { d.v_shown[*k] } else { d.hviz[*k - 3].shown } },
             Command::BindVisors => ItemState { enabled: true, checked: self.bind_visors },
+            Command::Limits => ItemState { enabled: !d.limit_targets().is_empty(), checked: false },
             Command::CommentMode(m) => ItemState { enabled: d.comments_allowed(), checked: d.comment_mode == *m },
             Command::ZoomX(grow) => {
                 let [g, s] = d.zoom_x_enabled(self.client_width());
