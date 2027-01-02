@@ -474,7 +474,8 @@ vertical separators between the ribbon's groups, as drawn (§1).
   A name typed by hand that a computed channel has been given since stays that one's, and the channel is called «Bus_2».
 - 2027-01-01 (#674, #675): no computed channel gets a name that a channel of the record has in the file, renamed or deleted
   ones too (the settings keep both under it): the formula editor refuses it, everything else takes the next free one. When an undo or a redo brings such a
-  channel back, the computed one gives way. The status line says which channels an undo or a redo called otherwise.
+  channel back, the computed one gives way. The status line says which channel got another
+  name than the one it had or was asked for, until the next undo or redo.
 - 2027-01-01 (#692): a rename refuses the name of another channel, shown or in the file, as it reads in any code page that
   «Кодування» offers and in any letter case: formulas do not tell capital letters from small ones.
 - 2026-12-11, the maintainer: printing follows the user's on-screen choices (item 35, the time scale, the dragged lane

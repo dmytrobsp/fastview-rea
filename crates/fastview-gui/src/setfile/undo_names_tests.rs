@@ -682,6 +682,7 @@ fn a_new_name_is_told() {
     app.dispatch(Command::QuickAnalysis);
     app.analysis_tab = crate::app::AnalysisTab::Symmetric;
     app.quick_show_page();
+    app.quick[0].currents_off = true;
     app.quick_calc();
     assert!(!app.docs[0].computed.is_empty() && app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
     let first = app.docs[0].computed[0].name.clone();
@@ -689,6 +690,7 @@ fn a_new_name_is_told() {
     app.dispatch(Command::QuickAnalysis);
     app.analysis_tab = crate::app::AnalysisTab::Symmetric;
     app.quick_show_page();
+    app.quick[0].currents_off = true;
     app.quick_calc();
     assert!(told(&mut app).contains(&format!("«{first}» → «{first}_2»")));
 
@@ -845,15 +847,17 @@ fn a_computed_channel_gives_way_to_a_channel_that_comes_back() {
         app.docs[0].loose_defs = vec![("Row".into(), format!("\"{back}\"+1"))];
         app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some(back.clone());
         let new = format!("{back}_2");
+        let mut told = String::new();
         for _ in 0..2 {
             while !app.docs[0].redo.is_empty() {
                 app.redo();
+                told += &app.status;
                 let d = &app.docs[0];
                 assert_eq!((d.computed.iter().find(|c| c.formula == "Ua*7").unwrap().name.as_str(), d.rx_pairs[0].a.as_str(), d.loose_defs[0].1.as_str()), (new.as_str(), new.as_str(), format!("\"{new}\"+1").as_str()), "{how}");
                 assert_eq!((app.opts(PaneId::VECTOR).vec_angle_ref.as_deref(), computed(&app).contains(&format!("Z=\"{new}\"*2"))), (Some(new.as_str()), true), "{how}");
                 assert!(d.comments[0].kind.is_on(at(d, &new)), "{how}");
             }
-            assert!(app.status.contains(&format!("«{back}» → «{new}»")), "{how}: {}", app.status);
+            assert_eq!(told, renamed(&format!("«{back}» → «{new}»")), "{how}: once");
             assert_eq!((app.docs[0].osc.analog[2].id.as_str(), app.docs[0].original_name(Analog(2))), (back.as_str(), None), "{how}");
             fresh(&mut app, how);
             while !app.docs[0].undo.is_empty() {
