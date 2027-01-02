@@ -26,6 +26,7 @@ mod input;
 mod menu;
 mod paint;
 mod ruler;
+mod snapping;
 use input::*;
 use paint::*;
 pub use input::{visor_key_presses, ChanDrag, MOVE_DROP_CURSOR};
@@ -39,6 +40,7 @@ pub(crate) use menu::lane_menu_id;
 pub(crate) use menu::{AxisCmd, MenuCmd};
 pub use paint::OscView;
 pub use ruler::paint_hvizirs;
+pub use snapping::Snapped;
 pub(crate) use ruler::ruler_font;
 
 /// Stats-panel width before the first measurement: the header's minimum.
@@ -714,6 +716,13 @@ impl App {
         let (name_rects, cut_hover) = paint.paint_lanes();
         paint.paint_ruler_band();
         let hrows = paint.paint_visors(&mut actions);
+        if let Some(s) = self.drags.snapped.as_ref().filter(|s| s.doc == serial) {
+            if lv.holds(s) {
+                paint.paint_ring(s, hrows);
+            } else {
+                self.drags.snapped = None;
+            }
+        }
         // A pointer move over the client right of the stats panel with no
         // drag under way re-picks the element under it; it is
         // kept while the pointer is elsewhere (no mouse-leave handler).
@@ -764,6 +773,7 @@ impl App {
         let row_keys: Vec<ChanKey> = rows.iter().map(|r| r.key).collect();
         let at = ActFrame { rows, tops, row_keys, left, axis_top: plot_bottom, axis_bottom: ruler_bottom, vmin, hmax, now_t };
         self.apply_acts(ui, ai, actions, &at);
+        self.drop_ring(ui.ctx());
 
         // Hover popup over a cut name: the full text.
         if let Some(full) = cut_hover {
@@ -1068,3 +1078,6 @@ mod gap_tests;
 
 #[cfg(test)]
 mod skew_tests;
+
+#[cfg(test)]
+mod snapping_tests;

@@ -792,6 +792,68 @@ fn lanes_dump() {
     std::fs::write(path, util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
 }
 
+/// `FV_SNAP_DUMP=<folder>`: the lanes of the drawings of the visors that stand on something (#643, #351) at 100 and 150 %, the
+/// button held: `change` (В1 on a change of the selected discrete channel), `fall` (В2 on the change back to 0), `peak` and
+/// `low` (ГВ1 on a maximum, ГВ2 on a minimum), `alt` (ГВ1 at the same place, free).
+#[test]
+fn snap_dump() {
+    let Ok(dir) = std::env::var("FV_SNAP_DUMP") else { return };
+    let _lang = i18n::isolate();
+    let fonts = app_fonts();
+    // Five pixels a millisecond, of four samples: a small current, from 24 ms on a large one; a start at 36 ms.
+    let n = 420;
+    let cfg = format!("SYN,1,1999\n4,2A,2D\n1,IA Л-1,A,,А,0.001,0,0,-99999,99999,1,1,S\n2,IB Л-1,B,,А,0.001,0,0,-99999,99999,1,1,S\n1,Пуск ДЗ,,,0\n2,Вимкнення ВЛ,,,0\n50\n1\n4000,{n}\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
+    let mut dat = String::new();
+    for k in 0..n {
+        let t = k as f64 / 4.0;
+        let wave = |deg: f64| (std::f64::consts::TAU * t / 20.0 + deg.to_radians()).sin();
+        let ia = if t < 24.0 { 0.9 * wave(-50.0) } else { (4.6 + 2.0 * (-(t - 24.0) / 15.0).exp()) * wave(-40.0) };
+        dat += &format!("{},{},{},{},{},{}\n", k + 1, k * 250, (ia * 1e3).round(), (4.0 * wave(-170.0) * 1e3).round(), u8::from((36.0..86.0).contains(&t)), u8::from((66.0..94.0).contains(&t)));
+    }
+    for (pct, dpi) in [(100, 96), (150, 144)] {
+        for state in ["change", "fall", "peak", "low", "alt"] {
+            dpi::set(dpi);
+            let mut app = App::new();
+            app.add_doc(app::Doc::new(fvb_core::comtrade::parse(&cfg, dat.as_bytes()).expect("the synthetic record"), "snap".into()));
+            let level = state == "peak" || state == "low" || state == "alt";
+            app.bind_visors = level;
+            let d = app.active_doc_mut().unwrap();
+            (d.first, d.xscale, d.y_analog, d.diff_band) = (0, Some(0.05), 150.0, false);
+            (d.aux_cursor, d.v_shown) = (100, [false, state == "fall", false]);
+            d.hviz[usize::from(state == "low")] = app::HVizir { shown: level, chan: level.then_some(app::ChanKey::Analog(0)), value: if level { 0.0 } else { f64::NAN } };
+            if !level {
+                d.selection = [app::ChanKey::Digital(0)].into();
+            }
+            let size = Vec2::new(dpi::s(794.0), dpi::s(400.0));
+            let (d, rows) = (app.active_doc().unwrap(), lanes::lane_layout(app.active_doc().unwrap()));
+            let (left, h) = (laneheader::panel_width_in(d, size.x), rows[0].h);
+            let (lo, hi) = lanes::row_range(d, &rows[0]);
+            let ms = |t: f32, y: f32| Pos2::new(left + dpi::s(5.0 * t), y);
+            let (from, to) = match state {
+                "change" => (ms(34.6, 0.8 * h), ms(34.6, 0.8 * h)),
+                "fall" => (ms(25.0, 0.8 * h), ms(87.4, 0.8 * h)),
+                "low" => (ms(5.0, oscgeom::value_y(0.0, 0.0, h, lo, hi)), ms(62.0, 0.8 * h)),
+                _ => (ms(5.0, oscgeom::value_y(0.0, 0.0, h, lo, hi)), ms(54.0, 0.2 * h)),
+            };
+            let mut passes: Vec<Vec<egui::Event>> = vec![vec![], vec![], vec![egui::Event::PointerMoved(from), event::primary(from, true)], vec![]];
+            let alt = egui::Modifiers { alt: state == "alt", ..Default::default() };
+            passes.extend([vec![egui::Event::PointerMoved(to)], vec![], vec![]]);
+            let mut pass = 0;
+            let c = raster::render_input(size, 1.0, Some(&fonts), passes, |ctx| {
+                // (The rasteriser's input holds no modifier keys.)
+                if pass >= 4 {
+                    ctx.input_mut(|i| i.modifiers = alt);
+                }
+                pass += 1;
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.lanes_ui(ui));
+            });
+            dpi::set(96);
+            let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            std::fs::write(std::path::Path::new(&dir).join(format!("{state}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+        }
+    }
+}
+
 /// `FV_DIAGRAM_DUMP=<folder>`: the vector diagram's window (#530) in every state of its layout, at 100 % and 165 %, a
 /// synthetic record's channels in it: `<state>-<pct>.png`. `window…` its content in a window of its own, `docked…` the
 /// whole main window. `FV_DIAGRAM_ONLY=<text>`: the states with that in their name.

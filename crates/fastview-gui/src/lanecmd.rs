@@ -503,6 +503,7 @@ impl App {
             Command::ToggleFlag(f) => ItemState { enabled: analog_sel, checked: d.flag_state(*f).checked },
             Command::StatsRow(k) => d.stats_row_state(*k),
             Command::ToggleVizir(k) => ItemState { enabled: true, checked: if *k < 3 { d.v_shown[*k] } else { d.hviz[*k - 3].shown } },
+            Command::BindVisors => ItemState { enabled: true, checked: self.bind_visors },
             Command::RectZoom => ItemState { enabled: true, checked: self.drags.rect_zoom != crate::app::RectZoom::Off },
             Command::CommentMode(m) => ItemState { enabled: d.comments_allowed(), checked: d.comment_mode == *m },
             Command::ZoomX(grow) => {

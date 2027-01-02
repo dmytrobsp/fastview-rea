@@ -85,6 +85,7 @@ mod softrun;
 mod spool;
 mod statusbar;
 mod shell;
+mod snap;
 mod sysdlg;
 #[cfg(test)]
 mod testkit;
