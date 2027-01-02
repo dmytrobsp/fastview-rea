@@ -148,11 +148,13 @@ const SCENES: &[Scene] = &[
     scene!(
         "channel menu",
         |a| {
-            let doc = a.active_doc().map_or(0, |d| d.serial);
+            let doc = a.active_doc_mut().unwrap();
+            doc.selection = [app::ChanKey::Analog(0)].into();
+            let doc = doc.serial;
             a.lane_menu_serial += 1;
             a.lane_menu = Some(lanes::LaneMenu { serial: a.lane_menu_serial, doc, pos: Pos2::new(120.0, 230.0), kind: lanes::LaneMenuKind::Channels });
         },
-        |w| drawn(w, "Видалити постійну складову")
+        |w| drawn(w, "Назва і колір")
     ),
     scene!("application menu", |_| {}, click "Файл", |w| drawn(w, "Налаштування")),
     scene!(

@@ -90,7 +90,6 @@ pub(crate) type Glyph = Rc<dyn Fn(&egui::Painter, Rect, Color32)>;
 
 /// A command, and whether the panel stays open after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "what leaves its menu open comes with the channel's menu (#644)"))]
 pub(crate) enum Picked<C> {
     Keep(C),
     Close(C),
@@ -109,7 +108,6 @@ pub(crate) struct Item<C> {
     /// Grey at the right: the shortcut, a submenu's present choice; none: "".
     pub note: String,
     pub mark: Mark,
-    pub icon: Option<Glyph>,
     /// The one of a list that is in effect: framed, its text semibold.
     pub chosen: bool,
     pub on: bool,
@@ -128,7 +126,6 @@ pub(crate) enum State {
 
 /// The face of a button's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "the buttons of the name's format come with the channel's menu (#644)"))]
 pub(crate) enum Face {
     Plain,
     Bold,
@@ -154,7 +151,6 @@ pub(crate) struct Cell<C> {
 
 impl<C> Cell<C> {
     /// A button with a text alone, that is on and pressed for none.
-    #[cfg_attr(not(test), expect(dead_code, reason = "buttons come with the channel's menu (#644)"))]
     pub fn new(key: impl Hash, label: impl Into<String>, act: Act<C>) -> Cell<C> {
         Cell { key: Id::new(key), label: label.into(), face: Face::Plain, icon: None, swatch: None, state: State::None, on: true, tip: String::new(), act }
     }
@@ -180,7 +176,7 @@ pub(crate) struct Num<C> {
     pub set: Rc<dyn Fn(Told) -> Picked<C>>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "buttons, choices and fields come with the channel's menu and the time scale's (#644, #645)"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "choices and fields come with the time scale's menu and the harmonics' panel (#645, #349)"))]
 pub(crate) enum PanelRow<C> {
     Item(Item<C>),
     /// Buttons side by side under a grey caption; none: "".
@@ -209,7 +205,7 @@ impl<C> PanelRow<C> {
     }
 
     pub fn new(key: impl Hash, label: impl Into<String>, on: bool, act: Act<C>) -> PanelRow<C> {
-        PanelRow::Item(Item { key: Id::new(key), label: label.into(), note: String::new(), mark: Mark::None, icon: None, chosen: false, on, act, cross: None })
+        PanelRow::Item(Item { key: Id::new(key), label: label.into(), note: String::new(), mark: Mark::None, chosen: false, on, act, cross: None })
     }
 
     /// Changes a command's row; nothing of another.
@@ -227,10 +223,6 @@ impl<C> PanelRow<C> {
     /// Its grey text at the right.
     pub fn note(self, t: impl Into<String>) -> PanelRow<C> {
         self.with(|i| i.note = t.into())
-    }
-
-    pub fn icon(self, glyph: impl Fn(&egui::Painter, Rect, Color32) + 'static) -> PanelRow<C> {
-        self.with(|i| i.icon = Some(Rc::new(glyph)))
     }
 
     /// The one of a list that is in effect.
@@ -691,16 +683,8 @@ fn item<C>(p: &egui::Painter, r: Rect, i: &Item<C>, plan: &Plan, look: Look) {
         hot_fill(p, r, i.on, theme::SUNKEN);
     }
     let y = middle(r);
-    let marked = matches!(i.mark, Mark::Check(true) | Mark::Radio(true));
     let c = pos2(r.left() + plan.mark_x, y);
-    if let Some(paint) = &i.icon {
-        // A checked command with an image has it in a blue box.
-        let box_ = Rect::from_center_size(c.round(), Vec2::splat(2.0 * s(12.0)));
-        if marked {
-            p.boxed(box_, s(4.0), theme::CHECKED, Stroke::new(1.0f32, theme::ACCENT));
-        }
-        paint(p, Rect::from_center_size(box_.center(), Vec2::splat(crate::dpi::img(16.0))), if i.on { theme::ICON } else { off });
-    } else if let (Mark::Check(on), Act::Pick(Picked::Keep(_))) = (i.mark, &i.act) {
+    if let (Mark::Check(on), Act::Pick(Picked::Keep(_))) = (i.mark, &i.act) {
         tick_box(p, c, on, i.on);
     } else {
         mark(p, c, i.mark, if i.on { theme::ACCENT } else { off });

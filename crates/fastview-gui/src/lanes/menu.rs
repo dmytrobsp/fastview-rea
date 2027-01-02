@@ -1,7 +1,9 @@
 //! The lanes' context menus: what opens them, their rows and submenus, and the commands they run.
 
 use super::*;
-use crate::widgets::panel::{self, Mark, PanelRow};
+use crate::app::{NamePart, Pane, PaneId};
+use crate::widgets::panel::{self, Act as Press, Cell, Face, Mark, PanelRow, Picked, State};
+use std::rc::Rc;
 
 /// Which context menu the right-click opened (the button's release
 /// chooses it by the click's region).
@@ -33,14 +35,14 @@ pub struct LaneMenu {
 #[derive(Clone)]
 pub(crate) enum MenuCmd {
     Flag(ChanFlag),
-    /// «Відображати на … діаграмі» for a copy of a diagram type (#426): the selected channels in the copy's own choice.
-    CopyFlag(crate::app::PaneId),
+    /// The selected channels on a copy of a diagram type, or off it (#426): in the copy's own choice.
+    CopyFlag(PaneId),
+    /// «На всіх» and «На жодній»: on every diagram of the type, or off them all.
+    AllDiagrams(Pane, bool),
+    Rename(ChanKey),
     Hide,
     Mode(ValueMode),
     ResetZoom,
-    /// «Змінити границі відображення…» and «Скинути границі відображення» (#533).
-    Limits,
-    ResetLimits,
     CopyMerge,
     PasteMerge,
     Combine,
@@ -48,13 +50,11 @@ pub(crate) enum MenuCmd {
     Color,
     /// «Колір назви…»: the same dialog for the name's colour.
     NameColor,
-    /// «Назва» → «Жирний» / «Курсив» / «Підкреслений»: one part of the selected channels' name format (#453).
-    NameFormat(crate::app::NamePart),
-    /// «Дублювати канал» (#591) and «Видалити канал» (#584).
+    /// Ж / К / П: one part of the selected channels' name format (#453).
+    NameFormat(NamePart),
+    /// «Дублювати» (#591) and «Видалити» (#584).
     Duplicate,
     Delete,
-    /// «Прямокутне збільшення» and «Лінія рівня»: the commands of the same names.
-    Cmd(Command),
     TimeUnit(TimeUnit),
     Grid,
     DiffBand,
@@ -115,6 +115,10 @@ impl App {
         for c in given.cmds {
             self.run_menu_cmd(ai, c);
         }
+        // A command that leaves the menu open may have put up a box (a formula's error): the box has the keys then.
+        if !self.dlg.alerts.is_empty() {
+            self.lane_menu = None;
+        }
     }
 
     /// The rows of the menu `kind` of the record at `ai`.
@@ -132,36 +136,17 @@ impl App {
         }
     }
 
-    /// The three diagram types' lists for the channel menu's «Відображати на … діаграмі» items (frequency, vector,
-    /// circle): every diagram of the type with the check of the selected channels of the record at `ai` on it. The
-    /// menu shows a submenu where there are several, one item where there is one (#426).
-    fn channel_menu_diagrams(&self, ai: usize) -> [Vec<DiagRow>; 3] {
-        use crate::app::Pane;
-        let rows = |kind: Pane| -> Vec<DiagRow> {
-            let ids = self.pane_ids(kind);
-            if ids.len() < 2 {
-                return Vec::new();
-            }
-            let f = crate::diaginst::menu_flag(kind);
-            ids.into_iter()
-                .map(|p| DiagRow {
-                    pane: p,
-                    name: crate::views::pane_name(p),
-                    st: match (p.n, f, self.docs.get(ai)) {
-                        (0, Some(f), Some(d)) => d.flag_state(f),
-                        _ => self.copy_flag_state(ai, p).0,
-                    },
-                })
-                .collect()
-        };
-        [rows(Pane::Frequency), rows(Pane::Vector), rows(Pane::Circle)]
+    /// The diagrams of the channel menu's buttons, type by type (frequency, vector, circle), each with how many of the
+    /// selected channels of the record at `ai` it shows.
+    fn channel_menu_diagrams(&self, ai: usize) -> [Vec<(PaneId, State)>; 3] {
+        DIAGRAMS.map(|d| self.pane_ids(d.0).into_iter().map(|p| (p, self.diagram_share(ai, p))).collect())
     }
 
     pub(crate) fn run_menu_cmd(&mut self, ai: usize, cmd: MenuCmd) {
         // The picks whose handlers end in the refresh-all: the flags and value modes (the same
         // commands as the ribbon's, which `dispatch` refreshes), Split and DiffBand; Combine
         // too, once it has combined (below). «Колір графіка…» refreshes when its dialog is accepted.
-        let refresh = matches!(cmd, MenuCmd::Flag(_) | MenuCmd::Mode(_) | MenuCmd::Split | MenuCmd::DiffBand);
+        let refresh = matches!(cmd, MenuCmd::Flag(_) | MenuCmd::AllDiagrams(..) | MenuCmd::Mode(_) | MenuCmd::Split | MenuCmd::DiffBand);
         self.run_menu_cmd_inner(ai, cmd);
         if refresh {
             self.refresh_blocks();
@@ -171,6 +156,18 @@ impl App {
     fn run_menu_cmd_inner(&mut self, ai: usize, cmd: MenuCmd) {
         match cmd {
             MenuCmd::CopyFlag(p) => self.toggle_copy_flag(ai, p),
+            MenuCmd::AllDiagrams(kind, on) => {
+                // (A press puts all the channels on a diagram, when it has them all takes them off.)
+                for p in self.pane_ids(kind) {
+                    if (self.diagram_share(ai, p) == State::All) != on {
+                        self.run_menu_cmd_inner(ai, diagram_cmd(p));
+                    }
+                }
+            }
+            MenuCmd::Rename(k) => {
+                self.open_rename(ai, k);
+                self.drags.rename_scroll = true;
+            }
             MenuCmd::CopyMerge => self.copy_channels_for_merge(),
             MenuCmd::PasteMerge => self.paste_channels_for_merge(),
             // The time units and the grid: every pick —
@@ -216,13 +213,11 @@ impl App {
                 AxisCmd::Delete => d.delete_axis(id),
                 AxisCmd::Rename => {}
             }),
-            MenuCmd::Limits => self.dlg.limits = self.docs.get(ai).and_then(|d| crate::limits_dlg::LimitsDlg::of(d)),
             MenuCmd::NameFormat(part) => self.toggle_name_part(ai, part),
             MenuCmd::Duplicate | MenuCmd::Delete => {
                 let keys: Vec<ChanKey> = self.docs.get(ai).map(|d| d.selection.iter().copied().collect()).unwrap_or_default();
                 if matches!(cmd, MenuCmd::Delete) { self.ask_delete(ai, &keys) } else { self.duplicate_channels(ai, &keys) }
             }
-            MenuCmd::Cmd(c) => self.dispatch(c),
             MenuCmd::EditComment(i) => self.open_comment_editor(ai, i),
             MenuCmd::EditLevel(i) => {
                 if let Some(crate::comments::CommentKind::Level { value, .. }) = self.docs.get(ai).and_then(|d| d.comments.get(i)).map(|c| &c.kind) {
@@ -248,10 +243,6 @@ impl App {
                     MenuCmd::ResetZoom => {
                         let serial = d.serial;
                         self.lane_step(serial, |d| d.reset_zoom_selected());
-                    }
-                    MenuCmd::ResetLimits => {
-                        let serial = d.serial;
-                        self.lane_step(serial, |d| d.reset_limits_selected());
                     }
                     MenuCmd::Combine => {
                         let enabled = d.can_combine();
@@ -298,94 +289,124 @@ fn radio(key: impl std::hash::Hash, label: &str, st: ItemState, cmd: MenuCmd) ->
     PanelRow::marked(key, label, st.enabled, Mark::Radio(st.checked), cmd)
 }
 
-/// The images of the channel menu's items (our glyphs for the toolbar's).
-fn mini_icon(m: crate::icons::Mini) -> impl Fn(&egui::Painter, Rect, Color32) {
-    move |p, r, c| crate::icons::paint_mini(p, r, m, c)
+/// The three diagram types of the channel menu: the flag of the record's own diagram, the button's text and its tip.
+const DIAGRAMS: [(Pane, ChanFlag, &str, &str, crate::icons::Mini); 3] = [
+    (Pane::Frequency, ChanFlag::OnFreq, "cmenu-btn-freq", "cmenu-on-freq", crate::icons::Mini::Bars),
+    (Pane::Vector, ChanFlag::OnVector, "cmenu-btn-vector", "cmenu-on-vector", crate::icons::Mini::Arrow),
+    (Pane::Circle, ChanFlag::OnCircle, "cmenu-btn-circle", "cmenu-on-circle", crate::icons::Mini::Ring),
+];
+
+/// The press that puts the selected channels on diagram `p`, or takes them off it: №1 follows the record's own flag.
+fn diagram_cmd(p: PaneId) -> MenuCmd {
+    match crate::diaginst::menu_flag(p.kind) {
+        Some(f) if p.n == 0 => MenuCmd::Flag(f),
+        _ => MenuCmd::CopyFlag(p),
+    }
 }
 
-fn big_icon(i: crate::icons::Icon) -> impl Fn(&egui::Painter, Rect, Color32) {
-    move |p, r, c| crate::icons::paint(p, r, i, c)
+/// A button that leaves the menu open, its text and its tip.
+fn button(key: &str, tip: &str, state: State, cmd: MenuCmd) -> Cell<MenuCmd> {
+    Cell { state, tip: tr(tip), ..Cell::new(key, tr(key), Press::Pick(Picked::Keep(cmd))) }
 }
 
-/// The channel menu (stats panel), in its fixed order; every item acts on the selected channels.
-fn channel_menu(doc: &crate::app::Doc, can_paste: bool, diags: &[Vec<DiagRow>; 3]) -> Rows {
-    use crate::icons::{Icon, Mini};
-    // An item that would do nothing to what is selected is off (#628), as the ribbon's buttons are.
+/// The button of a diagram type; with several diagrams of it open their list, each with its tick (#426).
+fn diagram_button(doc: &crate::app::Doc, kind: usize, diagrams: &[(PaneId, State)]) -> Cell<MenuCmd> {
+    let (pane, flag, key, tip, glyph) = DIAGRAMS[kind];
+    // On all the diagrams are all the channels: on each.
+    let on = |s: State| diagrams.iter().all(|d| d.1 == s);
+    let state = if on(State::All) { State::All } else if on(State::None) { State::None } else { State::Some };
+    let mut b = button(key, tip, state, MenuCmd::Flag(flag));
+    b.on = doc.flag_state(flag).enabled;
+    b.icon = Some(Rc::new(move |p: &egui::Painter, r: Rect, c: Color32| crate::icons::paint_mini(p, r, glyph, c)));
+    if diagrams.len() > 1 {
+        let mut rows: Rows = diagrams
+            .iter()
+            .map(|&(p, s)| PanelRow::new(p, crate::views::pane_name(p), true, Press::Pick(Picked::Keep(diagram_cmd(p)))).mark(Mark::Check(s == State::All)))
+            .collect();
+        let all = state != State::All;
+        rows.push(PanelRow::Sep);
+        rows.push(PanelRow::new("cmenu-on-all", tr(if all { "cmenu-on-all" } else { "cmenu-on-none" }), true, Press::Pick(Picked::Keep(MenuCmd::AllDiagrams(pane, all)))));
+        b.act = Press::Open(rows);
+    }
+    b
+}
+
+/// The channel menu (stats panel): buttons above, which show how the selected channels are and leave the menu open, and
+/// what is done with the channels below. What is nothing to any of the selected channels is not there (#644).
+fn channel_menu(doc: &crate::app::Doc, can_paste: bool, diagrams: &[Vec<(PaneId, State)>; 3]) -> Rows {
     let curves = doc.curve_selected();
-    let curve_state = |st: ItemState| ItemState { enabled: st.enabled && curves, ..st };
-    let mut rows = Vec::new();
-    for ((key, f), diags) in [("cmenu-on-freq", ChanFlag::OnFreq), ("cmenu-on-vector", ChanFlag::OnVector), ("cmenu-on-circle", ChanFlag::OnCircle)].into_iter().zip(diags) {
-        let st = curve_state(doc.flag_state(f));
-        // With several diagrams of the type the item is a submenu listing each (#426); №1 is the record's own flag.
-        rows.push(if diags.len() > 1 {
-            let each = |d: &DiagRow| check(d.pane, &d.name, d.st, if d.pane.n == 0 { MenuCmd::Flag(f) } else { MenuCmd::CopyFlag(d.pane) });
-            PanelRow::sub(key, tr(key), st.enabled, diags.iter().map(each).collect())
-        } else {
-            radio(key, &tr(key), st, MenuCmd::Flag(f))
-        });
+    let row = |caption: &str, cells: Vec<Cell<MenuCmd>>| PanelRow::Buttons { caption: tr(caption), cells };
+    let flag = |key: &str, tip: &str, f: ChanFlag| button(key, tip, doc.flag_share(f), MenuCmd::Flag(f));
+    let mut values = Vec::new();
+    if curves {
+        for (key, tip, m) in [("cmenu-btn-instant", "cmenu-instant", ValueMode::Instant), ("cmenu-btn-rms", "cmenu-rms", ValueMode::Rms), ("cmenu-btn-dft", "cmenu-h1", ValueMode::FirstHarmonic)] {
+            values.push(button(key, tip, doc.mode_share(m), MenuCmd::Mode(m)));
+        }
+        values.push(flag("cmenu-btn-dc", "cmenu-remove-dc", ChanFlag::RemoveDc));
     }
-    let adc = doc.flag_state(ChanFlag::Adc);
-    rows.extend([
-        PanelRow::Sep,
-        check("cmenu-adc", &tr("cmenu-adc"), ItemState { enabled: adc.enabled && doc.adc_selected(), ..adc }, MenuCmd::Flag(ChanFlag::Adc)),
-        PanelRow::Sep,
-        cmd("cmenu-hide", true, MenuCmd::Hide),
-        PanelRow::Sep,
-    ]);
-    for (key, m, g) in [("cmenu-instant", ValueMode::Instant, Mini::Instant), ("cmenu-rms", ValueMode::Rms, Mini::RmsMode), ("cmenu-h1", ValueMode::FirstHarmonic, Mini::Harm1)] {
-        rows.push(check(key, &tr(key), curve_state(doc.mode_state(m)), MenuCmd::Mode(m)).icon(mini_icon(g)));
+    values.push(flag("cmenu-btn-invert", "cmenu-invert", ChanFlag::Invert));
+    if doc.adc_selected() {
+        values.push(flag("cmenu-btn-adc", "cmenu-adc", ChanFlag::Adc));
     }
-    rows.extend([
-        PanelRow::Sep,
-        check("cmenu-invert", &tr("cmenu-invert"), doc.flag_state(ChanFlag::Invert), MenuCmd::Flag(ChanFlag::Invert)).icon(big_icon(Icon::Invert)),
-        check("cmenu-remove-dc", &tr("cmenu-remove-dc"), curve_state(doc.flag_state(ChanFlag::RemoveDc)), MenuCmd::Flag(ChanFlag::RemoveDc)).icon(big_icon(Icon::RemoveDc)),
-        cmd("cmenu-reset-zoom", curves, MenuCmd::ResetZoom).icon(mini_icon(Mini::Reset)),
-        cmd("cmenu-limits", !doc.limit_targets().is_empty(), MenuCmd::Limits),
-    ]);
-    if doc.limits_selected() {
-        rows.push(cmd("cmenu-limits-reset", true, MenuCmd::ResetLimits));
+    // The name's format and the two colours. The colours' dialog closes the menu.
+    let mut name: Vec<Cell<MenuCmd>> = NamePart::ALL
+        .map(|p| {
+            let (key, face) = match p {
+                NamePart::Bold => ("cmenu-btn-bold", Face::Bold),
+                NamePart::Italic => ("cmenu-btn-italic", Face::Italic),
+                NamePart::Underline => ("cmenu-btn-underline", Face::Underline),
+            };
+            Cell { face, ..button(key, name_part_key(p), doc.name_part_share(p), MenuCmd::NameFormat(p)) }
+        })
+        .into();
+    for (key, tip, colour, cmd) in [
+        ("cmenu-btn-name-color", "cmenu-name-color", doc.first_selected_name_color(), MenuCmd::NameColor),
+        ("cmenu-btn-plot-color", "cmenu-plot-color", doc.first_selected_color(), MenuCmd::Color),
+    ] {
+        name.push(Cell { swatch: colour, tip: tr(tip), ..Cell::new(key, tr(key), Press::Pick(Picked::Close(cmd))) });
     }
-    // The name's format: three toggles over the selected channels (#453), beside its colour.
-    let parts = crate::app::NamePart::ALL.map(|p| check(name_part_key(p), &tr(name_part_key(p)), doc.name_part_state(p), MenuCmd::NameFormat(p)));
+    let (values, name) = (row("cmenu-group-values", values), row("cmenu-group-name", name));
+    let paste = cmd("cmenu-paste-merge", can_paste, MenuCmd::PasteMerge).note("Ctrl+V");
+    if !doc.channel_selected() {
+        return vec![paste];
+    }
+    let mut rows = match curves {
+        true => vec![values, row("cmenu-group-diagrams", (0..3).map(|k| diagram_button(doc, k, &diagrams[k])).collect()), name],
+        false => vec![name, values],
+    };
     let keys: Vec<ChanKey> = doc.selection.iter().copied().collect();
     let count = doc.channels_of(&keys).len();
+    rows.push(PanelRow::Sep);
+    rows.extend(doc.rename_target().map(|k| cmd("cmenu-rename", true, MenuCmd::Rename(k))));
+    if curves {
+        rows.push(if doc.split_offered() { cmd("cmenu-split", true, MenuCmd::Split) } else { cmd("cmenu-combine", doc.can_combine(), MenuCmd::Combine) });
+    }
+    rows.push(PanelRow::item("cmenu-duplicate", count_label("cmenu-duplicate", count), doc.can_duplicate(&keys), MenuCmd::Duplicate));
+    if doc.can_copy() {
+        rows.push(cmd("cmenu-copy-merge", true, MenuCmd::CopyMerge).note("Ctrl+C"));
+    }
+    rows.extend([paste, PanelRow::Sep]);
+    if curves {
+        rows.extend([cmd("cmenu-reset-zoom", doc.can_reset_zoom(), MenuCmd::ResetZoom), PanelRow::Sep]);
+    }
     rows.extend([
-        check("cmenu-level-line", &tr("cmenu-level-line"), ItemState { enabled: doc.comments_allowed(), checked: doc.comment_mode == 2 }, MenuCmd::Cmd(Command::CommentMode(2))),
-        PanelRow::Sep,
-        cmd("cmenu-copy-merge", doc.can_copy(), MenuCmd::CopyMerge).note("Ctrl+C").icon(big_icon(Icon::Copy)),
-        cmd("cmenu-paste-merge", can_paste, MenuCmd::PasteMerge).note("Ctrl+V").icon(big_icon(Icon::Paste)),
-        PanelRow::Sep,
-        cmd("cmenu-combine", doc.can_combine(), MenuCmd::Combine),
-        cmd("cmenu-split", doc.can_split(), MenuCmd::Split),
-        PanelRow::Sep,
-        PanelRow::sub("cmenu-name", tr("cmenu-name"), doc.channel_selected(), parts.into()),
-        cmd("cmenu-name-color", true, MenuCmd::NameColor),
-        cmd("cmenu-plot-color", true, MenuCmd::Color),
-        PanelRow::Sep,
-        PanelRow::item("cmenu-duplicate", count_label("cmenu-duplicate", count), doc.can_duplicate(&keys), MenuCmd::Duplicate),
-        PanelRow::item("cmenu-delete", count_label("cmenu-delete", count), doc.can_delete(&keys), MenuCmd::Delete),
+        cmd("cmenu-hide", true, MenuCmd::Hide),
+        PanelRow::item("cmenu-delete", count_label("cmenu-delete", count), doc.can_delete(&keys), MenuCmd::Delete).note(tr("key-delete")),
     ]);
     rows
 }
 
-/// «Видалити канал» or «Дублювати канал» (`key`); of several channels, with how many they are.
+/// «Видалити» or «Дублювати» (`key`); of several channels, with how many they are.
 pub(crate) fn count_label(key: &str, count: usize) -> String {
     crate::i18n::tr_args(key, &[("count", count.into())])
 }
 
-/// One diagram of a type in the channel menu's submenu: its name and the check of the selected channels on it.
-pub(crate) struct DiagRow {
-    pub pane: crate::app::PaneId,
-    pub name: String,
-    pub st: ItemState,
-}
-
-/// A toggle's text in «Назва».
-pub(crate) fn name_part_key(p: crate::app::NamePart) -> &'static str {
+/// The tip of a name-format button, and of a format column of «Канали».
+pub(crate) fn name_part_key(p: NamePart) -> &'static str {
     match p {
-        crate::app::NamePart::Bold => "cmenu-name-bold",
-        crate::app::NamePart::Italic => "cmenu-name-italic",
-        crate::app::NamePart::Underline => "cmenu-name-underline",
+        NamePart::Bold => "cmenu-name-bold",
+        NamePart::Italic => "cmenu-name-italic",
+        NamePart::Underline => "cmenu-name-underline",
     }
 }
 

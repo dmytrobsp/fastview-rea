@@ -531,7 +531,7 @@ mod tests {
         app.dispatch(Command::SetValueMode(ValueMode::Instant));
         app.dispatch(Command::ToggleFlag(ChanFlag::Invert));
         assert_eq!(lane(&app, 0), (-10.0, 30.0));
-        // «Повернути до початкового розміру» gives a formula channel its own range too, whose lane is then drawn in it.
+        // «Повернути до початкового стану» gives a formula channel its own range too, whose lane is then drawn in it.
         app.dispatch(Command::ResetZoom);
         assert_eq!([lane(&app, 0), lane(&app, 1)], [own[0], (-10.0, 30.0)], "the selected one only");
     }

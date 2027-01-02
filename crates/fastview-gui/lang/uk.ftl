@@ -875,45 +875,62 @@ limits-upper = Верхня границя
 
 limits-lower = Нижня границя
 
-# The channel context menu.
-cmenu-on-freq = Відображати на частотній діаграмі
+# The channel context menu: the captions of its three rows of buttons.
+cmenu-group-values = Значення
 
-cmenu-on-vector = Відображати на векторній діаграмі
+cmenu-group-diagrams = Діаграми
 
-cmenu-on-circle = Відображати на круговій діаграмі
+cmenu-group-name = Назва і колір
 
-cmenu-adc = Відображати у відліках АЦП
+# The buttons' texts, short: the values the channels are shown in.
+cmenu-btn-instant = Миттєві
 
-cmenu-hide = Приховати
+cmenu-btn-rms = RMS
 
+cmenu-btn-dft = DFT
+
+cmenu-btn-dc = -DC
+
+cmenu-btn-invert = −1
+
+cmenu-btn-adc = АЦП
+
+# The diagrams that the channels are on.
+cmenu-btn-freq = Частотна
+
+cmenu-btn-vector = Векторна
+
+cmenu-btn-circle = Кругова
+
+# The name's format, one letter each (bold, italic, underlined), its colour and the curve's.
+cmenu-btn-bold = Ж
+
+cmenu-btn-italic = К
+
+cmenu-btn-underline = П
+
+cmenu-btn-name-color = Назва
+
+cmenu-btn-plot-color = Графік
+
+# The buttons' tips.
 cmenu-instant = Миттєві значення
 
 cmenu-rms = Середньоквадратичні значення
 
 cmenu-h1 = Перша гармоніка
 
-cmenu-invert = Інвертувати
-
 cmenu-remove-dc = Видалити постійну складову
 
-cmenu-reset-zoom = Повернути до початкового розміру
+cmenu-invert = Інвертувати
 
-cmenu-limits = Змінити границі відображення…
+cmenu-adc = Відображати у відліках АЦП
 
-cmenu-limits-reset = Скинути границі відображення
+cmenu-on-freq = Відображати на частотній діаграмі
 
-cmenu-level-line = Лінія рівня
+cmenu-on-vector = Відображати на векторній діаграмі
 
-cmenu-copy-merge = Копіювати канали для об’єднання осцилограм
-
-cmenu-paste-merge = Вставити канали для об’єднання осцилограм
-
-cmenu-combine = Сумістити канали
-
-cmenu-split = Роз’єднати канали
-
-# The channel menu's submenu: the format of the selected channels' names (three toggles).
-cmenu-name = Назва
+cmenu-on-circle = Відображати на круговій діаграмі
 
 cmenu-name-bold = Жирний
 
@@ -925,18 +942,42 @@ cmenu-name-color = Колір назви…
 
 cmenu-plot-color = Колір графіка…
 
+# The last row of the list of several diagrams of one type: the channels on all of them; when they are, off them all.
+cmenu-on-all = На всіх
+
+cmenu-on-none = На жодній
+
+# What is done with the channels.
+cmenu-rename = Перейменувати…
+
+cmenu-combine = Сумістити канали
+
+cmenu-split = Роз’єднати канали
+
+cmenu-copy-merge = Копіювати
+
+cmenu-paste-merge = Вставити
+
+# The lane's height and its display limits go.
+cmenu-reset-zoom = Повернути до початкового стану
+
+cmenu-hide = Приховати
+
+# The Delete key, beside a command in a menu.
+key-delete = Delete
+
 # The channel menu, and the menu of a row of the channels' window: a copy of each selected channel, below it; $count is how many they are.
 cmenu-duplicate =
     { $count ->
-        [1] Дублювати канал
-       *[other] Дублювати канали ({ $count })
+        [1] Дублювати
+       *[other] Дублювати ({ $count })
     }
 
 # The channel menu, and the menu of a row of the channels' window: deletes the selected channels; $count is how many they are.
 cmenu-delete =
     { $count ->
-        [1] Видалити канал
-       *[other] Видалити канали ({ $count })
+        [1] Видалити
+       *[other] Видалити ({ $count })
     }
 
 # The question before channels are deleted that others are computed from or are copies of. $gone: the names of the channels to be deleted, $over: of those that depend on them (each up to a few lines). The buttons: btn-keep, btn-delete-too, btn-cancel.

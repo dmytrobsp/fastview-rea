@@ -1275,7 +1275,7 @@ mod tests {
         assert_eq!(formula(&app), vec![x, Some(1.5)]);
     }
 
-    /// #394, #533: «Повернути до початкового розміру» (the ribbon's and the lane menu's) is one undo step for the
+    /// #394, #533: «Повернути до початкового стану» (the ribbon's and the lane menu's) is one undo step for the
     /// lane heights and the display limits it clears.
     #[test]
     fn the_reset_zoom_is_one_undo_step_for_the_lane_heights_and_the_limits() {

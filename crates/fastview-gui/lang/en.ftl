@@ -873,45 +873,62 @@ limits-upper = Upper limit
 
 limits-lower = Lower limit
 
-# The channel context menu.
-cmenu-on-freq = Show on the frequency diagram
+# The channel context menu: the captions of its three rows of buttons.
+cmenu-group-values = Values
 
-cmenu-on-vector = Show on the vector diagram
+cmenu-group-diagrams = Diagrams
 
-cmenu-on-circle = Show on the circle diagram
+cmenu-group-name = Name and colour
 
-cmenu-adc = Show in ADC counts
+# The buttons' texts, short: the values the channels are shown in.
+cmenu-btn-instant = Instant
 
-cmenu-hide = Hide
+cmenu-btn-rms = RMS
 
+cmenu-btn-dft = DFT
+
+cmenu-btn-dc = -DC
+
+cmenu-btn-invert = −1
+
+cmenu-btn-adc = ADC
+
+# The diagrams that the channels are on.
+cmenu-btn-freq = Frequency
+
+cmenu-btn-vector = Vector
+
+cmenu-btn-circle = Circle
+
+# The name's format, one letter each (bold, italic, underlined), its colour and the curve's.
+cmenu-btn-bold = B
+
+cmenu-btn-italic = I
+
+cmenu-btn-underline = U
+
+cmenu-btn-name-color = Name
+
+cmenu-btn-plot-color = Plot
+
+# The buttons' tips.
 cmenu-instant = Instantaneous values
 
 cmenu-rms = RMS values
 
 cmenu-h1 = Fundamental
 
-cmenu-invert = Invert
-
 cmenu-remove-dc = Remove the DC component
 
-cmenu-reset-zoom = Restore the original size
+cmenu-invert = Invert
 
-cmenu-limits = Change the display limits…
+cmenu-adc = Show in ADC counts
 
-cmenu-limits-reset = Reset the display limits
+cmenu-on-freq = Show on the frequency diagram
 
-cmenu-level-line = Level line
+cmenu-on-vector = Show on the vector diagram
 
-cmenu-copy-merge = Copy channels to merge records
-
-cmenu-paste-merge = Paste channels to merge records
-
-cmenu-combine = Combine channels
-
-cmenu-split = Separate channels
-
-# The channel menu's submenu: the format of the selected channels' names (three toggles).
-cmenu-name = Name
+cmenu-on-circle = Show on the circle diagram
 
 cmenu-name-bold = Bold
 
@@ -923,18 +940,42 @@ cmenu-name-color = Name colour…
 
 cmenu-plot-color = Plot colour…
 
+# The last row of the list of several diagrams of one type: the channels on all of them; when they are, off them all.
+cmenu-on-all = On all
+
+cmenu-on-none = On none
+
+# What is done with the channels.
+cmenu-rename = Rename…
+
+cmenu-combine = Combine channels
+
+cmenu-split = Separate channels
+
+cmenu-copy-merge = Copy
+
+cmenu-paste-merge = Paste
+
+# The lane's height and its display limits go.
+cmenu-reset-zoom = Back to the initial state
+
+cmenu-hide = Hide
+
+# The Delete key, beside a command in a menu.
+key-delete = Delete
+
 # The channel menu, and the menu of a row of the channels' window: a copy of each selected channel, below it; $count is how many they are.
 cmenu-duplicate =
     { $count ->
-        [1] Duplicate channel
-       *[other] Duplicate channels ({ $count })
+        [1] Duplicate
+       *[other] Duplicate ({ $count })
     }
 
 # The channel menu, and the menu of a row of the channels' window: deletes the selected channels; $count is how many they are.
 cmenu-delete =
     { $count ->
-        [1] Delete channel
-       *[other] Delete channels ({ $count })
+        [1] Delete
+       *[other] Delete ({ $count })
     }
 
 # The question before channels are deleted that others are computed from or are copies of. $gone: the names of the channels to be deleted, $over: of those that depend on them (each up to a few lines). The buttons: btn-keep, btn-delete-too, btn-cancel.
