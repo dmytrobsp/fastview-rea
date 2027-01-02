@@ -462,8 +462,9 @@ name after that, and the status line says so (#704). The formulas and pairs of t
 | `Locked`, `Visible` | |
 | `Run1`, `Run2`… | the text in pieces: `Text`, or a live value, `Field`: `Shown`, `Level`, or `Time`, `Instant`, `Rms`, `Harmonic N` of the `Start`, the `End` or their `Diff`; with `Bold`, `Italic`, `Underline`, `Size`, `Color` |
 
-An attribute that is missing or damaged is as in a new mark. A mark of an unknown kind or with an unknown live value, or whose
-channel is not there (a formula that fails), is not shown and is written back as it was.
+An attribute that is missing or damaged is as in a new mark; a sample past the record's end stands on the last one. A mark of an unknown kind or with an unknown live value, or whose
+channel is not there (a formula that fails), is not shown and is written back as it was. So are the attributes of `Marks`
+itself and its children whose names are no numbers: a newer version's. «Завантажити набір параметрів» takes none of it from the other file.
 
 The moments, level lines and areas of a version before 0.12 (`Comments/Moments`, `Levels`, `Areas`) are read beside them as marks: a
 moment of the first analog lane shown, a level, an interval over the area's first and last lane, each in the mode the channel opens

@@ -1460,6 +1460,7 @@ impl App {
             return;
         }
         complex::keep_groups(&mut tree, &d.set.tree);
+        crate::marks::set::keep_marks(&mut tree, &d.set.tree);
         let mut before = d.settings_snapshot();
         before.record.own = d.formula_seqs();
         let (names, visors) = (d.names_without_copies(), d.hviz.map(|h| Some((d.chan_of(h.chan?), h))));

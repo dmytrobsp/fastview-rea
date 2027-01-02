@@ -8,7 +8,7 @@
 use super::model::{End, Field, Kept, Mark, MarkKind, Place, Side, Text, Which, PLAIN};
 use crate::app::{ChanKey, Doc, ValueMode};
 use crate::widgets::richedit::model::{Fmt, Piece};
-use fvb_core::recset::{self, CommentKindRec, CommentRec, SetNode};
+use fvb_core::recset::{self, CommentKindRec, CommentRec, SetNode, SetTree};
 use std::collections::HashMap;
 
 /// The child of `Comments` with the marks.
@@ -200,11 +200,24 @@ fn write_mark(m: &Mark, name: &dyn Fn(ChanKey) -> Option<FileRef>) -> Option<Set
     Some(n)
 }
 
-/// The mark of the node `n`; `find` gives the channel with such a name. One of an unknown kind, with a live value that is not
+/// Whether a child of `Marks` is a mark: its name is a number.
+fn numbered(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// What the settings `now` of another file say of marks is not the document's: they have what its own, `was`, say.
+pub(crate) fn keep_marks(now: &mut SetTree, was: &SetTree) {
+    match was.section("Comments").and_then(|c| c.child(MARKS)) {
+        Some(m) => _ = now.section_mut("Comments").children.insert(MARKS.to_string(), m.clone()),
+        None => _ = now.sections.get_mut("Comments").and_then(|c| c.children.remove(MARKS)),
+    }
+}
+
+/// The mark of the node `n`; `last`: the record's last sample, where one past the end stands; `find` gives the channel with such a name. One of an unknown kind, with a live value that is not
 /// known, or on a channel that is not there, is kept. Any other attribute that is unknown or damaged is as in a new mark.
-fn read_mark(n: &SetNode, find: &dyn Fn(&FileRef) -> Option<(ChanKey, ValueMode)>) -> Mark {
+fn read_mark(n: &SetNode, last: usize, find: &dyn Fn(&FileRef) -> Option<(ChanKey, ValueMode)>) -> Mark {
     let of = || -> Option<Mark> {
-        let sample = |key: &str| n.get_int(key, 0).max(0) as usize;
+        let sample = |key: &str| (n.get_int(key, 0).max(0) as usize).min(last);
         let chan = |at: usize| find(&(n.attrs.get(CHANNELS[at].0)?.clone(), n.get_int(CHANNELS[at].1, 0)));
         let end = |at: usize, k: &str, mode: &str| {
             let (chan, now) = chan(at)?;
@@ -222,7 +235,7 @@ fn read_mark(n: &SetNode, find: &dyn Fn(&FileRef) -> Option<(ChanKey, ValueMode)
         };
         let mut m = Mark::new(kind);
         m.text = read_text(n)?;
-        let px = |key: &str| num(n, key).unwrap_or(0.0) as f32;
+        let px = |key: &str| num(n, key).map(|v| v as f32).filter(|v| v.is_finite()).unwrap_or(0.0);
         m.place = Place {
             line: num(n, "Line").filter(|y| (0.0..=1.0).contains(y)).map(|y| y as f32),
             side: if n.get_str("Side", "") == "Second" { Side::Second } else { Side::First },
@@ -284,12 +297,17 @@ impl Doc {
     }
 
     /// Writes `marks` into the settings' `Comments`; `names`: [`Doc::mark_refs`]. One on a channel without a name is left out.
+    /// What `Marks` has beside the numbered ones, and its attributes, are a newer version's and stay.
     pub(crate) fn write_marks(sec: &mut SetNode, marks: &[Mark], names: &HashMap<ChanKey, FileRef>) {
         let old: Vec<CommentRec> = marks.iter().filter_map(|m| if let MarkKind::Kept(k) = &m.kind { Some(&**k) } else { None }).filter_map(|k| if let Kept::Old(r) = k { Some(r.clone()) } else { None }).collect();
         recset::write_comments(sec, &old);
-        sec.children.remove(MARKS);
+        let mut node = sec.children.remove(MARKS).unwrap_or_default();
+        node.children.retain(|name, _| !numbered(name));
         for (i, n) in marks.iter().filter_map(|m| write_mark(m, &|k| names.get(&k).cloned())).enumerate() {
-            *sec.child_mut(MARKS).child_mut(&(i + 1).to_string()) = n;
+            *node.child_mut(&(i + 1).to_string()) = n;
+        }
+        if !node.children.is_empty() || node.attrs.keys().any(|a| a != "name") {
+            sec.children.insert(MARKS.to_string(), node);
         }
     }
 
@@ -297,9 +315,10 @@ impl Doc {
     pub(crate) fn read_marks(&mut self, sec: &SetNode) -> Vec<Mark> {
         let names: HashMap<FileRef, ChanKey> = self.mark_refs().into_iter().map(|(k, r)| (r, k)).collect();
         let find = |r: &FileRef| names.get(r).map(|&k| (k, self.mark_mode(k)));
-        let mut nodes: Vec<(u32, &SetNode)> = sec.child(MARKS).into_iter().flat_map(|m| &m.children).filter_map(|(n, node)| Some((n.parse().ok()?, node))).collect();
+        let mut nodes: Vec<(u128, &SetNode)> = sec.child(MARKS).into_iter().flat_map(|m| &m.children).filter(|(n, _)| numbered(n)).map(|(n, node)| (n.parse().unwrap_or(u128::MAX), node)).collect();
         nodes.sort_by_key(|n| n.0);
-        let mut out: Vec<Mark> = nodes.into_iter().map(|(_, n)| read_mark(n, &find)).collect();
+        let last = self.osc.sample_count().saturating_sub(1);
+        let mut out: Vec<Mark> = nodes.into_iter().map(|(_, n)| read_mark(n, last, &find)).collect();
         out.extend(recset::read_comments(sec).iter().map(|r| self.mark_of(r)));
         out
     }
@@ -308,7 +327,8 @@ impl Doc {
     /// its first and its last lane, and each has its live value under its own words, but for a moment that has words. They mean
     /// the channels as these are shown now, with their names as shown.
     pub(crate) fn mark_of(&mut self, r: &CommentRec) -> Mark {
-        let s = |v: i32| v.max(0) as usize;
+        let last = self.osc.sample_count().saturating_sub(1);
+        let s = |v: i32| (v.max(0) as usize).min(last);
         let kind = match &r.kind {
             CommentKindRec::Moment { position } => self.first_mark_channel().map(|k| MarkKind::Time { at: self.end_at(k, s(*position)) }),
             CommentKindRec::Level { channel, y, from, to } => self.key_by_name(channel).map(|chan| {

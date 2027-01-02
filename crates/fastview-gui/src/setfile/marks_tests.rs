@@ -173,7 +173,8 @@ fn what_is_unknown_is_kept_and_what_is_damaged_is_as_new() {
     save(&mut app);
     let back = tree(&set);
     let n = back.section("Comments").unwrap().child("Marks").unwrap();
-    assert_eq!(n.children.len(), 8);
+    // (And what is no mark stays as it is.)
+    assert_eq!((n.children.len(), n.child("x").map(|x| x.get_str("Kind", ""))), (9, Some("Time".to_string())));
     assert_eq!(n.child("1").unwrap().get_str("Points", ""), "5");
     assert_eq!(n.child("6").unwrap().child("Run1").unwrap().get_str("Field", ""), "Phase Start");
     assert_eq!(told(&again(&cfg)), was);
@@ -307,6 +308,83 @@ fn a_mark_that_gets_a_value_takes_the_modes_of_now() {
         app.undo();
         app.undo();
         assert_eq!(app.docs[0].marks, was);
+    }
+}
+
+/// Numbers that are none: a place past what the program counts in is as in a new mark, a sample past the record's end stands on
+/// the last one, in an older version's element too.
+#[test]
+fn damaged_numbers_of_a_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = record(dir.path(), "own");
+    let set = dir.path().join("own.set");
+    let mut t = SetTree::default();
+    let old = |kind| CommentRec { kind, text: String::new(), locked: false, visible: true };
+    recset::write_comments(t.section_mut("Comments"), &[old(CommentKindRec::Moment { position: 99_999 }), old(CommentKindRec::Level { channel: "Ua".into(), y: 1.0, from: 5, to: 400 })]);
+    let marks = t.section_mut("Comments").child_mut("Marks");
+    for (n, attrs) in [
+        ("1", vec![("Kind", "Interval"), ("ChannelTo", "Ub"), ("From", "400"), ("To", "4000000000"), ("TextX", "1e39"), ("TextY", "-1e300")]),
+        ("2", vec![("Kind", "Text"), ("From", "399"), ("Arrow", "1"), ("ArrowAt", "77777777777777"), ("TextX", "12.5"), ("TextY", "1e38")]),
+        ("3", vec![("Kind", "Level"), ("Value", "1e400"), ("From", "-3"), ("To", "400")]),
+    ] {
+        let m = marks.child_mut(n);
+        m.set_str("Channel", "Ua");
+        attrs.iter().for_each(|(a, v)| m.set_str(a, v));
+    }
+    std::fs::write(&set, t.to_file_bytes()).unwrap();
+    let mut app = again(&cfg);
+    let d = &app.docs[0];
+    assert_eq!(d.marks.iter().map(|m| m.samples()).collect::<Vec<_>>(), [vec![399, 399], vec![399, 399], vec![0, 399], vec![5, 399], vec![399]]);
+    assert_eq!(d.marks.iter().map(|m| m.place.text).collect::<Vec<_>>(), [[0.0; 2], [12.5, 1e38], [0.0; 2], [0.0; 2], [0.0; 2]]);
+    let was = told(&app);
+    save(&mut app);
+    assert_eq!(told(&again(&cfg)), was);
+}
+
+/// What a newer version says of all the marks, in the node itself, and what it has beside the numbered ones come back at a save, at a
+/// Save As too, also when there is no mark; a settings load does not take them from the other file.
+#[test]
+fn what_a_newer_version_has_beside_the_marks_stays() {
+    for any in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = record(dir.path(), "own");
+        let set = dir.path().join("own.set");
+        let mut t = SetTree::default();
+        let marks = t.section_mut("Comments").child_mut("Marks");
+        marks.set_str("Version", "9");
+        marks.child_mut("Groups").child_mut("1").set_str("Of", "2 3");
+        if any {
+            for n in ["1", "02", "99999999999999999999999"] {
+                let m = marks.child_mut(n);
+                for (a, v) in [("Kind", "Time"), ("Channel", "Ua"), ("From", "7")] { m.set_str(a, v) }
+            }
+        }
+        std::fs::write(&set, t.to_file_bytes()).unwrap();
+        let node = |p: &Path| tree(p).section("Comments").unwrap().child("Marks").cloned().unwrap();
+        let check = |p: &Path, what: &str| {
+            let n = node(p);
+            assert_eq!((n.get_str("Version", ""), n.child("Groups").and_then(|g| g.child("1")).map(|g| g.get_str("Of", ""))), ("9".into(), Some("2 3".into())), "{what}, {any}");
+            let numbers: Vec<&String> = n.children.keys().filter(|k| *k != "Groups").collect();
+            assert_eq!(numbers, if any { vec!["1", "2", "3"] } else { vec![] }, "{what}");
+        };
+        let mut app = again(&cfg);
+        assert_eq!(app.docs[0].marks.len(), if any { 3 } else { 0 });
+        save(&mut app);
+        check(&set, "a save");
+        save(&mut app);
+        check(&set, "another one");
+        let other = other_set(dir.path(), false);
+        app.load_settings_from(0, &other);
+        save(&mut app);
+        check(&set, "after a load");
+        let to = dir.path().join("as.cfg");
+        app.save_doc_to(0, &to).unwrap();
+        check(&to.with_extension("set"), "a Save As");
+        // And none of them goes to a record that loads these settings.
+        let (mut app, dir) = opened();
+        app.load_settings_from(0, &set);
+        save(&mut app);
+        assert!(tree(&dir.path().join("own.set")).section("Comments").unwrap().child("Marks").is_none());
     }
 }
 
