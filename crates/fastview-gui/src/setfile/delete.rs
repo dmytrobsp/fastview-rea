@@ -756,7 +756,7 @@ impl Doc {
         let keys: Vec<ChanKey> = keys.chain(names_back.iter().filter_map(|&seq| self.key_of_chan(Chan::Computed(seq)))).collect();
         let was: Vec<(String, Option<Chan>)> = r.names.iter().map(|(n, c)| (n.clone(), Some(*c))).collect();
         // (Also those shown now: one may get another name below.)
-        let hidden = [self.names_in_file(), self.record_channels().map(|k| self.key_name(k)).collect()].concat();
+        let hidden = [self.hidden_file_names(), self.record_channels().map(|k| self.key_name(k)).collect()].concat();
         for k in keys {
             let id = Some(self.chan_of(k));
             let others: Vec<(String, Option<Chan>)> = self.called().into_iter().map(|(n, c)| (n, Some(c))).chain(self.loose_defs.iter().map(|l| (l.0.clone(), None))).collect();

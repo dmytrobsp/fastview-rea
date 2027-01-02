@@ -86,7 +86,7 @@ impl App {
         if let Some(n) = of_record.chain(computed.filter(|c| Some(c.1) != own).map(|c| c.0)).chain(rows).find(|n| crate::setfile::same_name(n, name)) {
             return Some((crate::setfile::MSG_NAME_ALIKE, n.to_string()));
         }
-        d.names_in_file().iter().any(|n| crate::setfile::same_name(n, name)).then(|| (crate::setfile::MSG_NAME_IN_FILE, String::new()))
+        d.hidden_file_names().iter().any(|n| crate::setfile::same_name(n, name)).then(|| (crate::setfile::MSG_NAME_IN_FILE, String::new()))
     }
 
     /// End the in-place edit: the text goes into the cell (a
@@ -209,7 +209,7 @@ impl App {
         let Some(d) = self.active_doc_mut() else { return };
         d.sync_flagged_names();
         let before = d.computed.clone();
-        let hidden = d.names_in_file();
+        let hidden = d.hidden_file_names();
         let mut named: Vec<(String, String)> = Vec::new();
         for (ri, (name, formula)) in rows.iter().enumerate() {
             let found = d.computed.iter().position(|c| c.def_name() == *name).or_else(|| {

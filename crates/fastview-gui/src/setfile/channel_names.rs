@@ -27,7 +27,7 @@ pub(crate) fn refusal(msg: &str, alike: &str) -> String {
 
 #[cfg(test)]
 thread_local! {
-    /// How many times [`Doc::names_in_file`] has run on this thread.
+    /// How many times [`Doc::hidden_file_names`] has run on this thread.
     pub static NAMES_GATHERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -151,7 +151,7 @@ impl Doc {
 
     /// The names that channels of the record have in the file and are not shown by, those of the channels deleted from the
     /// document too: the file has them still.
-    pub(crate) fn names_in_file(&self) -> Vec<String> {
+    pub(crate) fn hidden_file_names(&self) -> Vec<String> {
         #[cfg(test)]
         NAMES_GATHERED.with(|n| n.set(n.get() + 1));
         let pasted = (0..self.computed.len()).filter(|&j| self.computed[j].formula == PENDING).map(ChanKey::Computed);
@@ -165,7 +165,7 @@ impl Doc {
 
     /// The names the definitions `batch` get ([`fvb_core::quick::batch_names`]).
     pub(crate) fn batch_names(&self, batch: &[(String, String)]) -> Vec<String> {
-        let hidden = self.names_in_file();
+        let hidden = self.hidden_file_names();
         let there = self.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(self.loose_defs.iter().map(|l| l.0.as_str()));
         fvb_core::quick::batch_names(&self.osc, there.chain(hidden.iter().map(String::as_str)), batch)
     }
@@ -173,7 +173,7 @@ impl Doc {
     /// The definitions `rows` about to come in: one called as a channel of the record is in the file, and not on the screen,
     /// gets the first free name, and the formulas over it say that one.
     pub(crate) fn beside_the_file(&self, mut rows: Vec<(String, String)>) -> Vec<(String, String)> {
-        let hidden = self.names_in_file();
+        let hidden = self.hidden_file_names();
         let shown: Vec<String> = self.osc.analog.iter().map(|c| c.id.clone()).chain(self.osc.digital.iter().map(|c| c.id.clone())).collect();
         for i in 0..rows.len() {
             let name = rows[i].0.clone();
@@ -194,7 +194,7 @@ impl Doc {
     /// or an earlier row in another letter case, gets the first free name. The formulas mean the other one, as they did.
     pub(crate) fn rows_beside_channels(&self, rows: Vec<(String, String)>) -> Vec<(String, String)> {
         let mut rows = self.beside_the_file(rows);
-        let hidden = self.names_in_file();
+        let hidden = self.hidden_file_names();
         let shown: Vec<String> = self.channel_names().into_iter().map(|n| n.0).collect();
         for i in 0..rows.len() {
             let name = rows[i].0.clone();
@@ -206,7 +206,7 @@ impl Doc {
         rows
     }
 
-    /// `name` for a new computed channel: as it is, unless it is one of `hidden` ([`Doc::names_in_file`]).
+    /// `name` for a new computed channel: as it is, unless it is one of `hidden` ([`Doc::hidden_file_names`]).
     pub(crate) fn beside_file_names(&self, name: String, hidden: &[String]) -> String {
         if hidden.iter().any(|n| same_name(n, &name)) { self.free_beside(&name, hidden, &[]) } else { name }
     }
@@ -331,7 +331,7 @@ impl Doc {
             self.raw_of(k).map_or_else(|| side.name.clone(), |r| r.seen.clone())
         } else {
             let was: Vec<_> = side.beside.iter().map(|c| (side.name.clone(), *c)).collect();
-            free_name(&side.name, &Some(s.chan), &self.all_names(), &was, &self.names_in_file()).unwrap_or_else(|| side.name.clone())
+            free_name(&side.name, &Some(s.chan), &self.all_names(), &was, &self.hidden_file_names()).unwrap_or_else(|| side.name.clone())
         };
         let (old, alias) = (self.key_name(k), side.alias);
         if name == old {
@@ -380,7 +380,7 @@ impl Doc {
         if !clash {
             return Vec::new();
         }
-        let hidden = [self.names_in_file(), coming.to_vec()].concat();
+        let hidden = [self.hidden_file_names(), coming.to_vec()].concat();
         let mut out = Vec::new();
         for j in 0..self.computed.len() {
             let c = &self.computed[j];

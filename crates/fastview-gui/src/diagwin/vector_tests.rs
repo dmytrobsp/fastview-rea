@@ -483,11 +483,12 @@ fn the_arrangement_is_kept_until_it_must_change() {
     let was = still(&mut r);
     assert_eq!(plans(&mut r, &|r| { r.frame(vec![Event::PointerMoved(pos2(500.0, 400.0))]); }), 0, "the pointer");
     assert_eq!(plans(&mut r, &|r| r.app.docs[0].main_cursor = 700), 0, "the visor");
-    // Every current a hundred times as large, the voltages in primary values; no voltage at all, and hardly one.
+    // Every current a hundred times as large, the voltages in primary values; no voltage at all, and hardly one (which,
+    // against the size of its samples, is only rounding, #695).
     let voltages = |r: &mut Rig, by: f64| r.app.docs[0].analysis.phasors.iter_mut().skip(10).flatten().for_each(|z| *z *= by);
     assert_eq!(plans(&mut r, &|r| r.app.docs[0].analysis.phasors.iter_mut().take(10).flatten().for_each(|z| *z *= 100.0)), 0, "the scale");
     assert_eq!(framed(&mut r), ["I макс 400.0 А", "U макс 150.0 В"]);
-    for (by, want) in [(1e3, "U макс 150.0 кВ"), (1e-9, "U макс 150.0 мкВ"), (1e-9, "U макс 0.0 нВ"), (1e18, "U макс 150.0 кВ"), (0.0, "U макс 0.0 В")] {
+    for (by, want) in [(1e3, "U макс 150.0 кВ"), (1e-9, "U макс 150.0 мкВ"), (1e-9, "U макс 0.0 В"), (1e18, "U макс 150.0 кВ"), (0.0, "U макс 0.0 В")] {
         assert_eq!(plans(&mut r, &|r| voltages(r, by)), 0, "{want}");
         assert_eq!(framed(&mut r)[1], want);
         assert_eq!(still(&mut r), was, "{want}");

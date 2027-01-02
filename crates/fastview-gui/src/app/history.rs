@@ -259,7 +259,7 @@ impl Doc {
         // channels that stay have given way to them, [`Doc::make_room_for`].)
         let mut names: Vec<(String, Ident)> = live.names.iter().filter(|(_, id)| matches!(id, Ident::Computed(seq) if now(*seq).is_some_and(|c| stays(&c)))).cloned().collect();
         names.extend(self.record_idents(by_place).into_iter().map(|(k, id)| (self.key_name(k), id)));
-        let hidden = self.names_in_file();
+        let hidden = self.hidden_file_names();
         names.extend(side_names.iter().filter(|(_, id)| matches!(id, Ident::Computed(seq) if own.contains(seq) || now(*seq).is_none())).cloned());
         if !load {
             for (k, id) in self.record_idents(by_place).into_iter().filter(|(_, id)| !live.record.contains_key(id)) {

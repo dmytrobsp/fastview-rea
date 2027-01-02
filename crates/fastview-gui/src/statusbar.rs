@@ -175,7 +175,9 @@ impl App {
             h.chan.filter(|&k| unit(k).is_some())?;
             // Infinite values show ("-1.#INF"); NaN is the never-placed sentinel.
             (h.shown && !h.value.is_nan()).then_some(())?;
-            Some((h.chan?, h.value))
+            // (A level on the zero line may be what the rounding of the pointer's place leaves.)
+            let chan = h.chan?;
+            Some((chan, fvb_core::views::quiet(h.value, crate::lanes::level_scale(d, chan))))
         };
         // The stored value as it is, the plain unit; none in ADC mode.
         let adc = |ch: ChanKey| matches!(ch, ChanKey::Analog(i) if d.chans.get(i).is_some_and(|c| c.adc_counts));
@@ -191,7 +193,7 @@ impl App {
         // The difference, SI-prefixed; in ADC mode rounded half up with neither prefix nor unit.
         if let (Some((c1, a)), Some((c2, b))) = (hval(0), hval(1)) {
             if c1 == c2 {
-                let dv = (a - b).abs();
+                let dv = fvb_core::views::quiet((a - b).abs(), crate::lanes::level_scale(d, c1));
                 let value = if empty(c1) {
                     crate::laneheader::NONE.into()
                 } else if adc(c1) {

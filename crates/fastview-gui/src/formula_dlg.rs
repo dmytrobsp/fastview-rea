@@ -161,7 +161,7 @@ impl App {
         // while the first is only a row).
         let taken = channels.iter().cloned().chain(d.osc.digital.iter().map(|c| c.id.clone())).chain(rows.iter().map(|r| r.to_string())).collect();
         let name = af::default_name(&rows, &crate::i18n::tr("formula-default-name"));
-        let in_file = d.names_in_file();
+        let in_file = d.hidden_file_names();
         self.slots.formula_dlg = Some(AddFormulaDlg { in_file, ..AddFormulaDlg::new(name, channels, taken, d.osc.int_rate_hz(), d.osc.line_freq) });
     }
 

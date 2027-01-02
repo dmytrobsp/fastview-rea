@@ -709,3 +709,119 @@ fn names_that_read_alike_keep_their_settings_apart() {
         }
     }
 }
+
+/// So with a rename of one of them in the history of the document: its undo and redo give the names shown, and a computed
+/// channel does not get the name the channel has in the new file (#655, #674).
+#[test]
+fn a_rename_of_a_name_that_reads_alike_is_undone_after_a_save_as() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = again(&record_of(dir.path(), ["S", "Фаз", "Фаза", "D1"], Encoding::Cp866));
+    app.apply_codepage(0, Encoding::Cp1251);
+    let shown = names_of(&app);
+    assert_eq!(shown[2], shown[3], "they read alike");
+    rename(&mut app, ChanKey::Analog(1), "Шина");
+    app.undo();
+    save(&mut app, &dir.path().join("out.cfg"));
+    let in_file = format!("{}_2", shown[3]);
+    assert_eq!((names_of(&app), app.docs[0].original_name(ChanKey::Analog(1))), (shown.clone(), Some(in_file.clone())));
+    for _ in 0..2 {
+        app.redo();
+        assert_eq!(names_of(&app)[3], "Шина");
+        app.undo();
+        assert_eq!((names_of(&app), app.docs[0].original_name(ChanKey::Analog(1))), (shown.clone(), Some(in_file.clone())));
+    }
+    assert_eq!(app.append_computed(&[(in_file.clone(), "F*2".into())]).unwrap(), [format!("{in_file}_2")]);
+}
+
+/// #667: the settings of a KOI8-R record that an older version wrote, which read its signs as «?», are found, with the formulas
+/// and the marks that call the channel so; not where two channels would fit.
+#[test]
+fn older_settings_of_a_koi8_record_are_found() {
+    // (As bytes of KOI8-U: «Uі», «Uє», «Ґрунт», which KOI8-R has signs for.)
+    let name = |b: &[u8]| comtrade::decode_bytes(b, Encoding::Koi8r);
+    let (ui, ue, ground) = (name(b"U\xA6"), name(b"U\xA4"), name(&[&[0xBD][..], &comtrade::encode_text("рунт", Encoding::Koi8r)].concat()));
+    let koi8 = |rec: &Path| {
+        let mut app = super::own_set_tests::new_app();
+        app.encoding = Encoding::Koi8r;
+        super::own_set_tests::open(&mut app, rec);
+        app
+    };
+    for (first, second, found) in [(&ui, "Ia", [true, true]), (&ui, ue.as_str(), [false, false]), (&ground, "Ia", [true, true])] {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = record_of(dir.path(), ["S", first, second, "D1"], Encoding::Koi8r);
+        let mut app = koi8(&rec);
+        app.append_computed(&[("K".into(), format!("\"{first}\"*2"))]).unwrap();
+        app.docs[0].comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 1, to: 5 }));
+        app.docs[0].chans.iter_mut().for_each(|c| c.invert = true);
+        app.docs[0].set.modified = true;
+        app.dispatch(Command::Save);
+        // As it was written then: the names and the keys with «?».
+        let mut t = set(dir.path(), "rec");
+        for n in [first.as_str(), second] {
+            let old: String = n.chars().map(|c| if c.is_ascii() || "рунт".contains(c) { c } else { '?' }).collect();
+            let key = |n: &str| comtrade::decode_bytes(&comtrade::encode_text(n, Encoding::Koi8r), Encoding::Cp1251);
+            let mut section = t.sections.remove(&key(n)).unwrap();
+            section.set_str("name", &key(&old));
+            t.sections.insert(key(&old), section);
+        }
+        let old: String = first.chars().map(|c| if c.is_ascii() || "рунт".contains(c) { c } else { '?' }).collect();
+        let xml = t.to_xml().replace(first.as_str(), &old);
+        std::fs::write(rec.with_extension("set"), fvb_core::settree::utf16le_crlf(&xml)).unwrap();
+        let app = koi8(&rec);
+        let d = &app.docs[0];
+        assert_eq!([0, 1].map(|i| d.chans[i].invert), found, "{first}, {second}");
+        if found[0] {
+            assert_eq!(d.computed.iter().map(|c| c.formula.clone()).collect::<Vec<_>>(), [format!("\"{first}\"*2")], "{:?}", d.open_alerts);
+            assert!(matches!(d.comments[0].kind, crate::comments::CommentKind::Level { chan: ChanKey::Analog(0), .. }), "{:?}", d.comments);
+            assert_eq!(d.original_name(ChanKey::Analog(0)), None);
+        }
+    }
+}
+
+/// #573: with other tabs open from shares that do not answer, a Save As to this PC's disk waits for them all together once, and
+/// a tab on this disk is known all the same.
+#[test]
+fn a_save_as_does_not_stand_for_a_share_that_is_gone() {
+    use crate::samefile::{tests::on_a_share, GONE};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    for n in ["a", "b", "there"] {
+        for e in ["cfg", "dat"] {
+            std::fs::copy(dir.path().join("rec").with_extension(e), dir.path().join(n).with_extension(e)).unwrap();
+        }
+        super::own_set_tests::open(&mut app, &dir.path().join(n).with_extension("cfg"));
+    }
+    for (i, host) in [(1, "gone-save-a"), (2, "gone-save-b")] {
+        GONE.lock().unwrap().push(if cfg!(windows) { format!(r"\\{host}\share") } else { format!("/{host}") });
+        let path = on_a_share(host, "rec.cfg");
+        (app.docs[i].path, app.docs[i].rec_path) = (Some(path.clone()), Some(path));
+    }
+    let (mine, there) = (app.docs[0].serial, dir.path().join("there.cfg"));
+    let ask = |to: &Path, most: f64, what: &str| {
+        let start = std::time::Instant::now();
+        let tab = app.open_in_another_tab(mine, to);
+        assert!(start.elapsed().as_secs_f64() < most, "{what}: {:?}", start.elapsed());
+        tab
+    };
+    assert_eq!(ask(&dir.path().join("new.cfg"), 6.0, "the first"), None);
+    for _ in 0..20 {
+        assert_eq!(ask(&dir.path().join("new.cfg"), 1.0, "after it"), None);
+    }
+    assert_eq!(ask(&there, 1.0, "a tab on this disk").as_deref(), Some("there.cfg"));
+}
+
+/// The Save As window says which channels get another name in the file for reading alike in the page shown.
+#[test]
+fn the_save_window_says_which_names_read_alike() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Фаз", "Фаза", "D1"], Encoding::Cp866);
+    for page in [Encoding::Cp866, Encoding::Cp1251] {
+        let mut app = again(&rec);
+        app.apply_codepage(0, page);
+        let name = names_of(&app)[2].clone();
+        app.ask_save_as(0, |_, _, _| {});
+        let notes = app.setfile.window.as_ref().unwrap().notes();
+        let want = crate::i18n::tr_args("save-note-alike", &[("names", format!("{name} → {name}_2").into())]);
+        assert_eq!(notes.contains(&want), page == Encoding::Cp1251, "{page:?}: {notes:?}");
+    }
+}

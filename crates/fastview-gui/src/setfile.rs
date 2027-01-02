@@ -1095,14 +1095,17 @@ fn write_codepage(o: &mut SetNode, number: i32, page: Encoding, read: Encoding) 
     }
 }
 
-/// The key a channel with the key `key` had in the settings of older versions when its record was taken for an 866 one at the
-/// open: the bytes of the name as 866 shows it, where a letter it shows by another one is lost (#667).
+/// The key a channel with the key `key` had in the settings of older versions, where that had lost letters (#667): of a record
+/// taken for an 866 one at the open the bytes of the name as 866 shows it, which shows some letters by others; of one read in
+/// KOI8-R «?» for every sign, as older versions knew its letters only.
 fn lossy_key(key: &str, read: Encoding) -> String {
-    if !matches!(read, Encoding::Cp1251 | Encoding::Cp866) {
-        return key.to_string();
-    }
-    let shown = crate::recdlg::decode_name(&comtrade::encode_text(key, Encoding::Cp1251), read, Encoding::Cp866);
-    comtrade::decode_bytes(&crate::recdlg::name_bytes_of(&shown, read, Encoding::Cp866), Encoding::Cp1251)
+    let bytes = comtrade::encode_text(key, Encoding::Cp1251);
+    let old = match read {
+        Encoding::Cp1251 | Encoding::Cp866 => crate::recdlg::name_bytes_of(&crate::recdlg::decode_name(&bytes, read, Encoding::Cp866), read, Encoding::Cp866),
+        Encoding::Koi8r => bytes.into_iter().map(|b| if matches!(b, 0x80..=0xBF) && !matches!(b, 0xA3 | 0xB3) { b'?' } else { b }).collect(),
+        Encoding::Utf8 | Encoding::Auto => bytes,
+    };
+    comtrade::decode_bytes(&old, Encoding::Cp1251)
 }
 
 /// The sections of the settings that are no channel's.
@@ -1200,8 +1203,8 @@ pub(crate) struct SettingsPass {
 
 impl Doc {
     /// A channel's section is found under an older key too: with or without the byte 0xA0 at an end (#652: a `.set` written
-    /// before «а» was kept cuts it, one written while the name showed without a blank has it not either), or without the
-    /// letters that 866 has not (#667: a key was the name as shown in the guessed page, [`lossy_key`]). Such a section moves
+    /// before «а» was kept cuts it, one written while the name showed without a blank has it not either), or without some
+    /// of its letters (#667, [`lossy_key`]). Such a section moves
     /// to the channel's key, and what else names the channel there follows. Never another channel's section, nor one that
     /// two channels would fit.
     fn adopt_sections(&mut self) {
@@ -1225,10 +1228,12 @@ impl Doc {
             if (0..file.len()).any(|j| j != i && fits(j, old)) {
                 continue;
             }
-            // The name the settings call it by, and the one it shows now. (They have the letters the key has not.)
+            // The name the settings call it by, and the one it shows now. (Of a name in 866 they have the letters the key has
+            // not; of one in KOI8-R they lack them too.)
             if let Some(raw) = self.name_raw.get(2 + i) {
                 let cut = bare(&file[i]);
-                let called = if bare(old) == cut { old } else if *old == lossy[i] { key } else { &cut };
+                let koi8 = self.read_enc == Encoding::Koi8r;
+                let called = if bare(old) == cut || koi8 { old } else if *old == lossy[i] { key } else { &cut };
                 let was = crate::recdlg::decode_name(&comtrade::encode_text(called, Encoding::Cp1251), self.read_enc, self.codepage);
                 if was != raw.seen {
                     names.push((was, raw.seen.clone()));
@@ -1928,18 +1933,13 @@ impl App {
     /// The title of another tab than the one of the document with `serial` whose record a save to `target` would write over
     /// (#573): one open from that file, or from the `.cfg` or `.dat` that go with it, or being opened from it.
     fn open_in_another_tab(&self, serial: u64, target: &std::path::Path) -> Option<String> {
-        let whole = |p: &std::path::Path| -> Vec<std::path::PathBuf> {
-            let two = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cfg") || e.eq_ignore_ascii_case("dat"));
-            let there = two.then(|| comtrade::sibling_paths(p).ok()).flatten().map(|(cfg, dat)| [cfg, dat]);
-            let named = two.then(|| [p.with_extension("cfg"), p.with_extension("dat")]);
-            std::iter::once(p.to_path_buf()).chain(there.into_iter().chain(named).flatten()).collect()
-        };
-        let places = |p: &std::path::Path| whole(p).iter().map(|p| crate::samefile::Place::of(p)).collect::<Vec<_>>();
-        let ours = places(target);
-        let is = |p: &std::path::Path| places(p).iter().any(|a| ours.iter().any(|b| a.is(b)));
-        let other = self.docs.iter().filter(|d| d.serial != serial).find(|d| d.rec_path.as_ref().or(d.path.as_ref()).is_some_and(|p| is(p)));
-        let opening = || self.loading.iter().find(|l| is(&l.path)).and_then(|l| l.path.file_name()).map(|n| n.to_string_lossy().into_owned());
-        other.map(|d| d.title()).or_else(opening)
+        // (All the tabs' paths are asked about together: one of them may be on a share that is gone.)
+        let docs = self.docs.iter().filter(|d| d.serial != serial).filter_map(|d| Some((d.rec_path.as_ref().or(d.path.as_ref())?.clone(), d.title())));
+        let name = |p: &std::path::Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let (paths, titles): (Vec<_>, Vec<_>) = docs.chain(self.loading.iter().map(|l| (l.path.clone(), name(&l.path)))).unzip();
+        let mut places = crate::samefile::places_of_records(&std::iter::once(target.to_path_buf()).chain(paths).collect::<Vec<_>>()).into_iter();
+        let ours = places.next()?;
+        places.zip(titles).find(|(p, _)| p.iter().any(|a| ours.iter().any(|b| a.is(b)))).map(|(_, title)| title)
     }
 
     /// The save of the document with `serial` to the file picked for it; `then` gets whether it was saved.

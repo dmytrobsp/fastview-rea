@@ -220,7 +220,7 @@ fn sane(app: &mut App, di: usize) -> Result<(), String> {
     for g in groups(d) { if g.len() < 2 { return Err(format!("group {g:?}")); } }
     for &k in &d.selection { if !d.key_resolves(k) { return Err(format!("selection {k:?}")); } }
     let low = |n: &str| n.trim_end().to_lowercase();
-    let file: Vec<String> = d.names_in_file().into_iter().chain(d.record_idents(false).into_iter().map(|(k, _)| d.original_name(k).unwrap_or_else(|| name(d, k)))).map(|n| low(&n)).collect();
+    let file: Vec<String> = d.hidden_file_names().into_iter().chain(d.record_idents(false).into_iter().map(|(k, _)| d.original_name(k).unwrap_or_else(|| name(d, k)))).map(|n| low(&n)).collect();
     for n in d.computed.iter().filter(|c| super::is_formula(c)).flat_map(|c| [&c.name, c.def_name()].map(String::from)).chain(d.loose_defs.iter().map(|l| l.0.clone())) {
         if file.contains(&low(&n)) { return Err(format!("{n} is a name in the file")); }
     }

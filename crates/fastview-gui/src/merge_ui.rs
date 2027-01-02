@@ -974,7 +974,7 @@ impl App {
         for mut c in clip {
             // A channel of the file that is shown under another name keeps its own in the settings; a formula channel has the
             // one of its definition there.
-            let hidden = d.names_in_file();
+            let hidden = d.hidden_file_names();
             let taken = |n: &str, d: &Doc| {
                 hidden.iter().any(|o| o == n) || d.osc.analog.iter().any(|a| a.id == n) || d.osc.digital.iter().any(|x| x.id == n) || d.computed.iter().any(|x| x.name == n || x.def_name() == n) || d.loose_defs.iter().any(|l| l.0 == n)
             };
