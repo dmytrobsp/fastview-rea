@@ -4,7 +4,8 @@
 //! the record has in the file, and nothing names a channel that is not there.
 //!
 //! Hiding, showing again and renaming are steps (#655). Half of the new names are some the document has had before, in any
-//! letter case: names the history holds (#674).
+//! letter case: names the history holds (#674). Every other record has Cyrillic names in UTF-8 or KOI8-R, which «Кодування», no
+//! step, shows in another page.
 //!
 //! A run of some seconds is part of the suite. A long one: `FV_HISTORY_RUNS=1000 cargo test -p fastview-gui history_model`,
 //! each kind in `FV_HISTORY_PARTS` side by side (one without it); `FV_HISTORY_SEED=33` repeats one run.
@@ -17,6 +18,7 @@ use crate::lanecmd::HideKind;
 use crate::lanes::{AxisCmd, MenuCmd};
 use crate::timeaxis::AxisZero;
 use eframe::egui::Color32;
+use fvb_core::comtrade::{decode_bytes, encode_text, Encoding};
 use std::collections::{BTreeMap, BTreeSet};
 use ChanKey::{Analog, Computed, Digital};
 
@@ -266,20 +268,46 @@ fn d_has(d: &Doc, n: &str) -> bool {
     d.channel_names().iter().any(|c| c.0.to_lowercase() == n.to_lowercase())
 }
 
+/// [`opened`] with Cyrillic names in `e`.
+fn cyrillic(e: Encoding) -> (App, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = record(dir.path(), "own");
+    let mut cfg = decode_bytes(&std::fs::read(&path).unwrap(), Encoding::Cp1251);
+    for (latin, name) in [("Ua", "Ша"), ("Ub", "Шб"), ("Uc", "Шв"), ("Ia", "Струм ф"), ("D0", "Пуск"), ("D1", "Д√"), ("D2", "ДБ")] {
+        cfg = cfg.replace(&format!(",{latin},"), &format!(",{name},"));
+    }
+    // (A mark at the beginning says UTF-8; KOI8-R is the program's setting.)
+    let mut bytes = if e == Encoding::Utf8 { b"\xEF\xBB\xBF".to_vec() } else { Vec::new() };
+    bytes.extend(encode_text(&cfg, e));
+    std::fs::write(&path, bytes).unwrap();
+    let mut app = App::new();
+    app.persist = false;
+    let was = std::mem::replace(&mut app.encoding, e);
+    open(&mut app, &path);
+    app.encoding = was;
+    assert_eq!((app.docs[0].read_enc, app.docs[0].osc.analog[1].id.as_str()), (e, "Шб"));
+    (app, dir)
+}
+
 struct Opt { merges: bool, loads: bool, saves: bool, nonsteps: bool, ops: usize }
 
 fn run(seed: u64, o: &Opt) -> Result<(), String> {
     TOLD.with_borrow_mut(Vec::clear);
     UNREAD.set(false);
     let mut r = Rnd(777u64.wrapping_add(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)));
-    let (mut app, dir) = opened();
+    let encoding = [None, None, Some(Encoding::Utf8), Some(Encoding::Koi8r)][(seed % 4) as usize];
+    let (mut app, dir) = match encoding {
+        None => opened(),
+        Some(e) => cyrillic(e),
+    };
+    let [ub, uc] = [1, 2].map(|i| app.docs[0].osc.analog[i].id.clone());
     let other = tempfile::tempdir().unwrap();
     let p2 = record(other.path(), "second");
     open(&mut app, &p2);
     app.active = Some(0);
     app.track_settings();
     let set = dir.path().join("other.set");
-    app.append_computed(&[("L".into(), "Ub*3".into())]).unwrap();
+    app.append_computed(&[("L".into(), format!("\"{ub}\"*3"))]).unwrap();
     // (The load calls a channel otherwise.)
     crate::chandlg::rename(&mut app.docs[0], Analog(2), "Bus").unwrap();
     let mut t = app.docs[0].set.tree.clone();
@@ -287,7 +315,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
     std::fs::write(&set, t.to_file_bytes()).unwrap();
     crate::chandlg::rename(&mut app.docs[0], Analog(2), "").unwrap();
     app.docs[0].undo.clear();
-    let mut had: Vec<String> = ["Bus", "Uc", "Ub"].map(String::from).to_vec();
+    let mut had: Vec<String> = vec!["Bus".into(), uc, ub];
     let begin = all(&app.docs[0]);
     let mut log: Vec<String> = Vec::new();
     let mut made = 0;
@@ -306,7 +334,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
         let serial = d.serial;
         let mut nonstep = false;
         if !n.contains('"') && !had.contains(&n) { had.push(n.clone()) }
-        let what = match r.n(44) {
+        let what = match r.n(45) {
             0..=2 => {
                 let rs = crate::lanes::lane_layout(d);
                 if rs.is_empty() { continue }
@@ -398,6 +426,12 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
                 txt
             }
             41 | 42 => { let all = r.n(5) == 0; crate::chandlg::undoable(&mut app.docs[di], |d| if all { crate::chandlg::toggle_column(d, 1) } else { crate::chandlg::toggle_cell(d, k, 1) }); format!("the window's box of {n}, all {all}") }
+            44 if o.nonsteps && encoding.is_some() && di == 0 => {
+                nonstep = true;
+                let page = [Encoding::Cp866, Encoding::Cp1251, d.read_enc][r.n(3)];
+                app.apply_codepage(0, page);
+                format!("page {page:?}")
+            }
             43 if o.nonsteps => {
                 // (By the quick analysis' way.)
                 nonstep = true;
