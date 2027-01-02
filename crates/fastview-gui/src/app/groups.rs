@@ -137,6 +137,10 @@ pub struct ViewDrags {
     pub comment_drag: Option<(crate::marks::Mark, crate::marks::Part)>,
     /// The visor being dragged.
     pub vizir_drag: Option<crate::lanes::VizDrag>,
+    /// Where the visor being dragged was taken, until the pointer has left that place.
+    pub vizir_from: Option<egui::Pos2>,
+    /// What the visor just put or moved by the mouse stands on, while the button is down.
+    pub snapped: Option<crate::lanes::Snapped>,
     /// A lane-height drag under way (`lanesize`).
     pub lane_resize: Option<crate::lanesize::LaneResize>,
     /// A panel-width drag under way (`lanesize`).
@@ -200,6 +204,8 @@ impl ViewDrags {
             stats_drag_arm,
             // A press, which the drag's arming follows; what goes with a drag, the scrolling of a channel drag under way (egui's own drag), the in-place edits.
             pressed_row: _,
+            vizir_from: _,
+            snapped: _,
             drag_doc: _,
             drag_scroll: _,
             last_grip: _,

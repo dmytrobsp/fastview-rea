@@ -14,7 +14,8 @@ views fault records (COMTRADE), computes and analyses channels, and plots protec
 **Oscillogram.** Records open in tabs (Ctrl+Tab goes to the next one, a dot marks unsaved changes), each with lanes of analog and discrete channels: per-channel scaling, every
 sample drawn, value modes per channel (instantaneous, RMS, first harmonic), invert / remove DC / ADC counts, channel
 groups, display limits (the range a channel is drawn in, set for all the selected ones at once), five visors with
-their readouts in the status bar, marks (a moment, a level line, an area), rectangle zoom, and added time axes that
+their readouts in the status bar (a vertical one jumps to the changes of a selected discrete channel, a horizontal one, if
+so chosen, to the peaks of a curve; Alt frees them), marks (a moment, a level line, an area), rectangle zoom, and added time axes that
 count from the record's start, the trigger or a visor. Channels and axes are dragged by their names into any order,
 several selected ones together, the discrete ones among the analog ones too. Ctrl+A selects the channels of a kind (analog or discrete),
 Ctrl+Shift+A those of the selected quantity. Channels can be deleted, with the ones computed from them or with these left
@@ -136,7 +137,8 @@ crates/
     i18n/ langs.rs   language files (lang/*.ftl), user languages
     lanes.rs oscgeom.rs chansel.rs   oscillogram view
     marks/         the marks on it: what they are, their values, their form in the `.set`, their look
-    lanes/         its context menus, input, painting and ruler, and its tests
+    lanes/         its context menus, input, painting and ruler, what a visor stands on (snapping.rs), and its tests
+    snap.rs        the nearest change of a discrete channel, the nearest peak of a curve
     limits.rs limits_dlg.rs selkeys.rs   display limits, selecting channels by kind and quantity
     timeaxis.rs axis_page.rs   the added time axes, the page that adds one
     diagram.rs diagram_ui.rs   the diagrams' model, their printed pages and copied pictures

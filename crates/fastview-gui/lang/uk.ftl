@@ -264,7 +264,7 @@ tip-visor-h2-desc = Показати або сховати горизонтал�
 tip-bind-title = Прив'язка візирів
 
 # Tooltip sentence: Bind visors.
-tip-bind-desc = Прив'язати горизонтальні візири до каналу.
+tip-bind-desc = Горизонтальні візири стають на найближчий пік каналу, максимум або мінімум (Alt: без прив'язки).
 
 # Tooltip title: Interval mark.
 tip-interval-title = Мітка інтервалу
