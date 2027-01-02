@@ -11,7 +11,7 @@
 //! The settings: [`Hidden`] (seven kinds) is saved as `Workspace/StatusBar/HiddenFields`; the older
 //! `Workspace/StatusBar/Hidden` (one command id for the six old panes, one for the extended element) is still read.
 
-use crate::app::{App, ChanKey, TimeUnit};
+use crate::app::{App, ChanKey, Doc, TimeUnit};
 use crate::i18n::tr_args;
 use crate::oscgeom as g;
 
@@ -128,6 +128,44 @@ pub fn place_fields(widths: &[f32], left: f32, right: f32, gap: f32) -> Vec<(usi
     out
 }
 
+/// The channel's shown unit; none for a key that names no channel.
+fn unit_of(d: &Doc, ch: ChanKey) -> Option<fvb_core::units::Shown> {
+    match ch {
+        _ if d.shows_percent(ch) => Some(d.shown_unit_of(ch)),
+        ChanKey::Analog(i) => d.osc.analog.get(i).map(|a| a.shown_unit()),
+        ChanKey::Computed(j) => d.computed.get(j).map(|c| fvb_core::units::Shown::computed(&c.unit)),
+        ChanKey::Digital(_) | ChanKey::Axis(_) => None,
+    }
+}
+
+/// The channel and the value of horizontal visor `j`, when it is shown and placed.
+fn level_of(d: &Doc, j: usize) -> Option<(ChanKey, f64)> {
+    let h = &d.hviz[j];
+    // A key that names no channel (stale after a change of the lists) shows no field.
+    let chan = h.chan.filter(|&k| unit_of(d, k).is_some())?;
+    // Infinite values show ("-1.#INF"); NaN is the never-placed sentinel.
+    (h.shown && !h.value.is_nan()).then_some(())?;
+    // (A level on the zero line may be what the rounding of the pointer's place leaves.)
+    Some((chan, fvb_core::views::quiet(h.value, crate::lanes::level_scale(d, chan))))
+}
+
+/// In ADC mode: a value has no unit.
+fn in_adc(d: &Doc, ch: ChanKey) -> bool {
+    matches!(ch, ChanKey::Analog(i) if d.chans.get(i).is_some_and(|c| c.adc_counts) && !d.shows_percent(ch))
+}
+
+/// A lane without a single sample has no scale to read a value from.
+fn no_scale(d: &Doc, ch: ChanKey) -> bool {
+    !d.gaps_of(ch).is_empty() && !d.lane_has_values(ch)
+}
+
+/// What horizontal visor `j` reads, when it is shown and placed: the stored value as it is, the plain unit; none in ADC mode.
+pub fn level_text(d: &Doc, j: usize) -> Option<String> {
+    let (ch, v) = level_of(d, j)?;
+    let unit = if in_adc(d, ch) { String::new() } else { unit_of(d, ch).map(|u| u.text(&crate::i18n::tr)).unwrap_or_default() };
+    Some(if no_scale(d, ch) { crate::laneheader::NONE.into() } else { format!("{:>4} {unit}", fvb_core::views::fmt_g(v)) })
+}
+
 impl App {
     /// The fields of the active document (`None` with no document: the bar keeps what it last showed).
     pub fn cursor_status(&self) -> Option<Vec<StatusField>> {
@@ -163,31 +201,9 @@ impl App {
             let v = if no_tod { String::new() } else { time((t(cb) - t(ca)).abs(), (cb as i64 - ca as i64).abs(), true) };
             out.push(StatusField { kind: FieldKind::VInterval, label: FieldKind::VInterval.label(false), value: v });
         }
-        // The channel's shown unit; none for a key that names no channel.
-        let unit = |ch: ChanKey| match ch {
-            _ if d.shows_percent(ch) => Some(d.shown_unit_of(ch)),
-            ChanKey::Analog(i) => d.osc.analog.get(i).map(|a| a.shown_unit()),
-            ChanKey::Computed(j) => d.computed.get(j).map(|c| fvb_core::units::Shown::computed(&c.unit)),
-            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
-        };
-        let hval = |j: usize| -> Option<(ChanKey, f64)> {
-            let h = &d.hviz[j];
-            // A key that names no channel (stale after a change of the lists) shows no field.
-            h.chan.filter(|&k| unit(k).is_some())?;
-            // Infinite values show ("-1.#INF"); NaN is the never-placed sentinel.
-            (h.shown && !h.value.is_nan()).then_some(())?;
-            // (A level on the zero line may be what the rounding of the pointer's place leaves.)
-            let chan = h.chan?;
-            Some((chan, fvb_core::views::quiet(h.value, crate::lanes::level_scale(d, chan))))
-        };
-        // The stored value as it is, the plain unit; none in ADC mode.
-        let adc = |ch: ChanKey| matches!(ch, ChanKey::Analog(i) if d.chans.get(i).is_some_and(|c| c.adc_counts) && !d.shows_percent(ch));
-        let plain = |ch: ChanKey| if adc(ch) { String::new() } else { unit(ch).map(|u| u.text(&crate::i18n::tr)).unwrap_or_default() };
-        // A lane without a single sample has no scale to read a value from.
-        let empty = |ch: ChanKey| !d.gaps_of(ch).is_empty() && !d.lane_has_values(ch);
+        let (unit, hval, adc, empty) = (|ch| unit_of(d, ch), |j| level_of(d, j), |ch| in_adc(d, ch), |ch| no_scale(d, ch));
         for j in 0..2 {
-            if let Some((ch, v)) = hval(j) {
-                let value = if empty(ch) { crate::laneheader::NONE.into() } else { format!("{:>4} {}", fvb_core::views::fmt_g(v), plain(ch)) };
+            if let Some(value) = level_text(d, j) {
                 out.push(StatusField { kind: FieldKind::H(j), label: FieldKind::H(j).label(false), value });
             }
         }

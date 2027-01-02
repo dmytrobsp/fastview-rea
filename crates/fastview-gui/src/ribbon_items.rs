@@ -203,7 +203,7 @@ pub fn groups() -> Vec<Group> {
         icon(26, I::VerticalVisor(3), cmd(Command::ToggleVizir(2)), "visor-v3", 303.0, 2),
         icon(27, I::HorizontalVisor(1), cmd(Command::ToggleVizir(3)), "visor-h1", 339.0, 0),
         icon(28, I::HorizontalVisor(2), cmd(Command::ToggleVizir(4)), "visor-h2", 339.0, 1),
-        icon(29, I::BindVisors, Act::Later, "bind", 339.0, 2),
+        icon(29, I::BindVisors, cmd(Command::BindVisors), "bind", 339.0, 2),
         icon(30, I::IntervalMark, cmd(Command::CommentMode(3)), "interval", 379.0, 0),
         icon(31, I::TimeMark, cmd(Command::CommentMode(1)), "time-mark", 379.0, 1),
         icon(32, I::TextMark, Act::Later, "text-mark", 379.0, 2),
@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn the_not_yet_built_buttons_are_placeholders() {
         let later: Vec<u8> = groups().iter().flat_map(|g| g.items.iter().filter(|s| s.is_later()).map(|s| s.n)).collect();
-        assert_eq!(later, [17, 23, 29, 32, 41, 42]);
+        assert_eq!(later, [17, 23, 32, 41, 42]);
     }
 
     #[test]

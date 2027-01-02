@@ -120,7 +120,7 @@ buttons, 20 between columns of a group.
 | 23 | Lim. | small text, toggle | visible value range row | missing | **disabled** |
 | 24–26 | vertical visor 1–3 | small icon, toggle | show / hide | `ToggleVizir(0..2)` | icons in the visor colour |
 | 27–28 | horizontal visor 1–2 | small icon, toggle | show / hide | `ToggleVizir(3/4)` | icons in the visor colour |
-| 29 | bind | small icon | bind horizontal visors to a channel | implicit | **disabled** |
+| 29 | bind | small icon, toggle | a horizontal visor moved by the mouse stands on the nearest peak (0.12.0) | `BindVisors` | the program's, `View/BindVisors` |
 | 30 | interval mark | small icon | today's «Область» | `CommentMode(3)` | until described |
 | 31 | time mark | small icon | today's «Момент времени» | `CommentMode(1)` | until described |
 | 32 | T | small icon | text mark | missing | **disabled** |

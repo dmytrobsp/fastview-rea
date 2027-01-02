@@ -45,7 +45,7 @@ pub(super) struct LanePaint<'a> {
     pub(super) ov: OscView<'a>,
     /// The painters: the view without its horizontal bar, its lanes, and the lanes' plots.
     pub(super) painter: egui::Painter,
-    lp: egui::Painter,
+    pub(super) lp: egui::Painter,
     pp: egui::Painter,
     /// The pointer over the view; a menu is open (nothing is hovered under it).
     pub(super) hover: Option<Pos2>,

@@ -2543,6 +2543,8 @@ pub enum Command {
     CommentMode(u8),
     /// Show or hide В1 / В2 / В3 / ГВ1 / ГВ2 (index 0..5).
     ToggleVizir(usize),
+    /// «Прив'язка візирів»: whether the horizontal visors moved by the mouse stand on the curves' peaks (#351).
+    BindVisors,
     /// The Max/Min, RMS or A1 stats rows (0, 1, 2) on
     /// every analog channel, toggle-all.
     StatsRow(usize),
@@ -2656,6 +2658,8 @@ pub struct App {
     pub area_zoom: f32,
     /// Last horizontal scale set by a zoom, `View/XScale` (persisted).
     pub xscale_pref: Option<f64>,
+    /// «Прив'язка візирів» pressed ([`App::toggle_bind_visors`]), `View/BindVisors` (persisted).
+    pub bind_visors: bool,
     /// The pointer over the view's client area at the last frame it was
     /// there: a change counts as a mouse move.
     pub view_pointer: Option<egui::Pos2>,
@@ -2888,6 +2892,7 @@ impl App {
             clip: Default::default(),
             area_zoom: 1.0,
             xscale_pref: None,
+            bind_visors: false,
             view_pointer: None,
             drag_cursor: None,
             next_serial: 1,
@@ -3279,6 +3284,7 @@ impl App {
                     d.toggle_vizir(k, w, left);
                 }
             }
+            Command::BindVisors => self.toggle_bind_visors(),
             Command::RectZoom => {
                 if let Some(d) = self.active_doc_mut() {
                     d.comment_mode = 0;
@@ -3536,6 +3542,7 @@ impl App {
         self.load_program_settings();
         self.apply_stored_area_scale();
         self.apply_stored_chars();
+        self.apply_stored_bind();
         self.restore_workspace();
         for p in self.plane_panes() {
             let c = self.plane_mut(p);
