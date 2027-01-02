@@ -128,6 +128,7 @@ pub(crate) fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu
         }
     }
 
+    menu.track(ctx);
     // The keys are the list's while it is open, as a menu's.
     let (up, down, home, end, page_up, page_down, enter, space, esc) = ctx.input_mut(|i| {
         let mut k = |key| i.consume_key(egui::Modifiers::NONE, key);
@@ -147,7 +148,7 @@ pub(crate) fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu
             _ => None,
         };
         if let Some(h) = to {
-            menu.hot = Some(h);
+            (menu.hot, menu.keyed) = (Some(h), true);
             // It scrolls into view.
             if h >= fixed {
                 first = first.min(h - fixed).max((h - fixed + 1).saturating_sub(shown));
@@ -179,7 +180,11 @@ pub(crate) fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu
             let y = if k < fixed { r.top() + s(PAD) + k as f32 * s(ROW) } else { rows_top + (k - fixed - first) as f32 * s(ROW) };
             let cell = Rect::from_min_max(pos2(r.left() + s(3.0), y), pos2(right, y + s(ROW)));
             let resp = ui.interact(cell, id.with(("row", k)), Sense::click());
-            if resp.hovered() || menu.hot == Some(k) {
+            if resp.hovered() && !menu.keyed {
+                // The pointer's row, from which the keys go on.
+                menu.hot = Some(k);
+            }
+            if menu.hot == Some(k) && (menu.keyed || resp.hovered()) {
                 p.rect_filled(cell, s(4.0), theme::SUNKEN);
             }
             let cy = (y + s(ROW) / 2.0).floor();
@@ -249,13 +254,14 @@ mod tests {
         open: bool,
         eat: bool,
         rect: Rect,
+        shapes: Vec<egui::epaint::ClippedShape>,
     }
 
     impl Rig {
         fn new(n: usize, stay: bool, size: Vec2) -> Rig {
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::app_fonts());
-            let mut r = Rig { ctx, menu: PopMenu::new(1, BUTTON.left_bottom()), size, n, stay, on: vec![false; n], open: true, eat: false, rect: Rect::NOTHING };
+            let mut r = Rig { ctx, menu: PopMenu::new(1, BUTTON.left_bottom()), size, n, stay, on: vec![false; n], open: true, eat: false, rect: Rect::NOTHING, shapes: vec![] };
             r.run(vec![]);
             r.run(vec![]);
             r
@@ -273,7 +279,7 @@ mod tests {
         fn run(&mut self, events: Vec<egui::Event>) {
             let raw = next_input(&self.ctx, self.size, events);
             let (list, mut menu, mut out) = (self.list(), self.menu, None);
-            let _ = self.ctx.run(raw, |ctx| out = Some(show(ctx, "t", &mut menu, BUTTON, &list)));
+            self.shapes = self.ctx.run(raw, |ctx| out = Some(show(ctx, "t", &mut menu, BUTTON, &list))).shapes;
             self.menu = menu;
             let out = out.unwrap();
             self.rect = self.ctx.memory(|m| m.area_rect(popmenu::area_id("t", 1))).unwrap();
@@ -332,6 +338,25 @@ mod tests {
         let mut r = Rig::new(3, false, ROOM);
         r.click(r.row(2), false);
         assert_eq!((r.on.clone(), r.open), (vec![false, false, true], false));
+    }
+
+    /// One row is hot: the pointer's when it moved last, the keys' after a key, from the pointer's.
+    #[test]
+    fn one_row_of_a_list_is_hot() {
+        let mut r = Rig::new(5, true, ROOM);
+        let hot = |r: &Rig| -> Vec<usize> {
+            let of = |c: &egui::epaint::ClippedShape| if let egui::Shape::Rect(x) = &c.shape { (x.fill == theme::SUNKEN && x.rect.height() == ROW).then(|| ((x.rect.center().y - r.row(0).y) / ROW).round() as usize) } else { None };
+            r.shapes.iter().filter_map(of).collect()
+        };
+        r.run(vec![egui::Event::PointerMoved(r.row(1))]);
+        r.run(vec![]);
+        assert_eq!(hot(&r), [1]);
+        r.run(vec![event::key(egui::Key::ArrowDown)]);
+        r.run(vec![]);
+        assert_eq!(hot(&r), [2]);
+        r.run(vec![egui::Event::PointerMoved(r.row(4))]);
+        r.run(vec![]);
+        assert_eq!(hot(&r), [4]);
     }
 
     /// The keys walk every row, tick with Enter or the space bar and keep the row in view.

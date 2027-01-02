@@ -4,7 +4,7 @@ use super::*;
 use super::harness::*;
 use crate::app::Command;
 use crate::testkit::{demo_app, event};
-use crate::widgets::panel::{keys::Spot, Act, PanelRow};
+use crate::widgets::panel::{Act, PanelRow};
 
 /// The menu rows: a checked item without an image has its tick or dot, one with an image that image in the `checked` box;
 /// an unchecked one neither.
@@ -338,20 +338,20 @@ fn the_submenu_takes_the_popup_keys() {
     // ↓ ↓: the vector item, the menu's second row; its list stays closed until a key opens it.
     key(&mut h, ArrowDown);
     key(&mut h, ArrowDown);
-    assert_eq!((keys(&h).hot, keys(&h).in_sub), (Some(Spot::row(1)), false));
+    assert_eq!((keys(&h).hot, keys(&h).in_sub), (Some(egui::Id::new("cmenu-on-vector")), false));
     assert!(text_at(&h, &second).is_none());
     key(&mut h, ArrowRight);
-    assert_eq!((keys(&h).in_sub, keys(&h).sub_hot), (true, Some(Spot::row(0))), "→: in, the first row hot");
+    assert_eq!((keys(&h).in_sub, keys(&h).sub_hot), (true, Some(egui::Id::new(crate::app::PaneId::VECTOR))), "→: in, the first row hot");
     assert!(text_at(&h, &second).is_some(), "the list shows");
     key(&mut h, ArrowDown);
-    assert_eq!((keys(&h).sub_hot, keys(&h).hot), (Some(Spot::row(1)), Some(Spot::row(1))), "↓ in the list; the item stays hot");
+    assert_eq!((keys(&h).sub_hot, keys(&h).hot), (Some(egui::Id::new(copy)), Some(egui::Id::new("cmenu-on-vector"))), "↓ in the list; the item stays hot");
     key(&mut h, ArrowLeft);
     assert!(!keys(&h).in_sub && text_at(&h, &second).is_none(), "←: out, closed");
     key(&mut h, ArrowDown);
-    assert_eq!(keys(&h).hot, Some(Spot::row(2)), "the menu's rows as before");
+    assert_eq!(keys(&h).hot, Some(egui::Id::new("cmenu-on-circle")), "the menu's rows as before");
     key(&mut h, ArrowUp);
     key(&mut h, Enter);
-    assert_eq!((keys(&h).in_sub, keys(&h).sub_hot), (true, Some(Spot::row(0))), "Enter on the item: in");
+    assert_eq!((keys(&h).in_sub, keys(&h).sub_hot), (true, Some(egui::Id::new(crate::app::PaneId::VECTOR))), "Enter on the item: in");
     key(&mut h, Escape);
     assert!(!keys(&h).in_sub && text_at(&h, &second).is_none() && h.app.lane_menu.is_some(), "Esc: out of the list, the menu stays");
     key(&mut h, Escape);

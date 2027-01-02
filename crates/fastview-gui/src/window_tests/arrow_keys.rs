@@ -793,7 +793,22 @@ fn the_tab_lists_popup_is_walked_by_the_arrows() {
     w.key(egui::Key::Escape);
     w.key(egui::Key::Space);
     assert!(w.app.mdi.doc_list_open);
+    // One row is hot: the pointer's when it moved last, the keys' after a key.
+    let bars = |w: &Win| -> Vec<f32> {
+        let of = |c: &egui::epaint::ClippedShape| if let egui::Shape::Rect(r) = &c.shape { (r.fill == theme::SUNKEN && r.rect.height() == popmenu::row_pitch()).then(|| r.rect.center().y) } else { None };
+        w.shapes.iter().filter_map(of).collect()
+    };
+    w.idle(1);
+    let rows: Vec<Pos2> = w.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { (t.pos.y > strip.bottom() && w.app.docs.iter().any(|d| d.title() == t.galley.text())).then(|| t.pos + t.galley.size() / 2.0) } else { None }).collect();
+    let [_, second] = rows[..] else { panic!("two rows: {rows:?}") };
+    w.run(vec![egui::Event::PointerMoved(second)]);
+    w.idle(1);
+    let under = bars(&w);
+    assert!(under.len() == 1 && (under[0] - second.y).abs() < popmenu::row_pitch(), "{under:?}");
     w.key(egui::Key::ArrowDown);
+    w.idle(1);
+    let first = bars(&w);
+    assert!(first.len() == 1 && first[0] < under[0], "{first:?}, was {under:?}");
     w.key(egui::Key::Enter);
     w.idle(2);
     assert!(!w.app.mdi.doc_list_open, "Enter picked and closed it");

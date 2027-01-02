@@ -242,7 +242,9 @@ impl App {
         // The list is a popup menu: with it open the arrows walk it and Enter
         // picks the row (an Enter is no click on the button then).
         let hot_id = list_id.with("hot");
-        let mut hot: Option<usize> = ui.data(|d| d.get_temp(hot_id));
+        // (The keys' row, until the pointer moves from where it was then.)
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let mut hot: Option<usize> = ui.data(|d| d.get_temp::<(usize, Option<egui::Pos2>)>(hot_id)).filter(|h| h.1 == pointer).map(|h| h.0);
         let list_keys = if open.is_some() && btn.has_focus() { ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown), i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))) } else { (false, false, false) };
         if btn.clicked() && !list_keys.2 {
             open = if open.is_some() { None } else { Some(ui.ctx().cumulative_pass_nr()) };
@@ -272,7 +274,7 @@ impl App {
                 crate::popmenu::menu_frame(ui, |ui| {
                     crate::popmenu::cut_to_screen(ui, list_id.with(serial), hit.left_bottom(), Some(hit.top()), |ui| {
                         for (k, i) in order.iter().copied().enumerate() {
-                            let row = crate::popmenu::mark_item_keys(ui, &self.docs[i].title(), None, true, None, hot == Some(k));
+                            let row = crate::popmenu::mark_item_keys(ui, &self.docs[i].title(), None, true, None, (hot == Some(k), hot.is_none()));
                             if needs_save_prompt(&self.docs[i]) {
                                 let at = egui::pos2(crate::popmenu::label_left(row.rect) - dpi::s(NAME_AFTER_DOT - DOT_MID), row.rect.center().y);
                                 ui.painter().circle_filled(at, DOT_R * dpi::k(), pal.accent);
@@ -291,8 +293,8 @@ impl App {
         }
         self.mdi.doc_list_open |= open.is_some();
         ui.data_mut(|d| match hot.filter(|_| open.is_some()) {
-            Some(h) => d.insert_temp(hot_id, h),
-            None => d.remove::<usize>(hot_id),
+            Some(h) => d.insert_temp(hot_id, (h, pointer)),
+            None => d.remove::<(usize, Option<egui::Pos2>)>(hot_id),
         });
         ui.data_mut(|d| match open {
             Some(o) => d.insert_temp(list_id, o),

@@ -285,12 +285,17 @@ pub(crate) fn lane_menu_id(serial: u64) -> egui::Id {
 
 type Rows = Vec<PanelRow<MenuCmd>>;
 
-fn check(label: &str, st: ItemState, cmd: MenuCmd) -> PanelRow<MenuCmd> {
-    PanelRow::marked(label, st.enabled, Mark::Check(st.checked), cmd)
+/// The command whose text is the language key `key`, by which the menu knows it.
+fn cmd(key: &str, on: bool, cmd: MenuCmd) -> PanelRow<MenuCmd> {
+    PanelRow::item(key, tr(key), on, cmd)
 }
 
-fn radio(label: &str, st: ItemState, cmd: MenuCmd) -> PanelRow<MenuCmd> {
-    PanelRow::marked(label, st.enabled, Mark::Radio(st.checked), cmd)
+fn check(key: impl std::hash::Hash, label: &str, st: ItemState, cmd: MenuCmd) -> PanelRow<MenuCmd> {
+    PanelRow::marked(key, label, st.enabled, Mark::Check(st.checked), cmd)
+}
+
+fn radio(key: impl std::hash::Hash, label: &str, st: ItemState, cmd: MenuCmd) -> PanelRow<MenuCmd> {
+    PanelRow::marked(key, label, st.enabled, Mark::Radio(st.checked), cmd)
 }
 
 /// The images of the channel menu's items (our glyphs for the toolbar's).
@@ -313,53 +318,53 @@ fn channel_menu(doc: &crate::app::Doc, can_paste: bool, diags: &[Vec<DiagRow>; 3
         let st = curve_state(doc.flag_state(f));
         // With several diagrams of the type the item is a submenu listing each (#426); №1 is the record's own flag.
         rows.push(if diags.len() > 1 {
-            let each = |d: &DiagRow| check(&d.name, d.st, if d.pane.n == 0 { MenuCmd::Flag(f) } else { MenuCmd::CopyFlag(d.pane) });
-            PanelRow::sub(tr(key), st.enabled, diags.iter().map(each).collect())
+            let each = |d: &DiagRow| check(d.pane, &d.name, d.st, if d.pane.n == 0 { MenuCmd::Flag(f) } else { MenuCmd::CopyFlag(d.pane) });
+            PanelRow::sub(key, tr(key), st.enabled, diags.iter().map(each).collect())
         } else {
-            radio(&tr(key), st, MenuCmd::Flag(f))
+            radio(key, &tr(key), st, MenuCmd::Flag(f))
         });
     }
     let adc = doc.flag_state(ChanFlag::Adc);
     rows.extend([
         PanelRow::Sep,
-        check(&tr("cmenu-adc"), ItemState { enabled: adc.enabled && doc.adc_selected(), ..adc }, MenuCmd::Flag(ChanFlag::Adc)),
+        check("cmenu-adc", &tr("cmenu-adc"), ItemState { enabled: adc.enabled && doc.adc_selected(), ..adc }, MenuCmd::Flag(ChanFlag::Adc)),
         PanelRow::Sep,
-        PanelRow::item(tr("cmenu-hide"), true, MenuCmd::Hide),
+        cmd("cmenu-hide", true, MenuCmd::Hide),
         PanelRow::Sep,
     ]);
     for (key, m, g) in [("cmenu-instant", ValueMode::Instant, Mini::Instant), ("cmenu-rms", ValueMode::Rms, Mini::RmsMode), ("cmenu-h1", ValueMode::FirstHarmonic, Mini::Harm1)] {
-        rows.push(check(&tr(key), curve_state(doc.mode_state(m)), MenuCmd::Mode(m)).icon(mini_icon(g)));
+        rows.push(check(key, &tr(key), curve_state(doc.mode_state(m)), MenuCmd::Mode(m)).icon(mini_icon(g)));
     }
     rows.extend([
         PanelRow::Sep,
-        check(&tr("cmenu-invert"), doc.flag_state(ChanFlag::Invert), MenuCmd::Flag(ChanFlag::Invert)).icon(big_icon(Icon::Invert)),
-        check(&tr("cmenu-remove-dc"), curve_state(doc.flag_state(ChanFlag::RemoveDc)), MenuCmd::Flag(ChanFlag::RemoveDc)).icon(big_icon(Icon::RemoveDc)),
-        PanelRow::item(tr("cmenu-reset-zoom"), curves, MenuCmd::ResetZoom).icon(mini_icon(Mini::Reset)),
-        PanelRow::item(tr("cmenu-rect-zoom"), true, MenuCmd::Cmd(Command::RectZoom)),
-        PanelRow::item(tr("cmenu-limits"), !doc.limit_targets().is_empty(), MenuCmd::Limits),
+        check("cmenu-invert", &tr("cmenu-invert"), doc.flag_state(ChanFlag::Invert), MenuCmd::Flag(ChanFlag::Invert)).icon(big_icon(Icon::Invert)),
+        check("cmenu-remove-dc", &tr("cmenu-remove-dc"), curve_state(doc.flag_state(ChanFlag::RemoveDc)), MenuCmd::Flag(ChanFlag::RemoveDc)).icon(big_icon(Icon::RemoveDc)),
+        cmd("cmenu-reset-zoom", curves, MenuCmd::ResetZoom).icon(mini_icon(Mini::Reset)),
+        cmd("cmenu-rect-zoom", true, MenuCmd::Cmd(Command::RectZoom)),
+        cmd("cmenu-limits", !doc.limit_targets().is_empty(), MenuCmd::Limits),
     ]);
     if doc.limits_selected() {
-        rows.push(PanelRow::item(tr("cmenu-limits-reset"), true, MenuCmd::ResetLimits));
+        rows.push(cmd("cmenu-limits-reset", true, MenuCmd::ResetLimits));
     }
     // The name's format: three toggles over the selected channels (#453), beside its colour.
-    let parts = crate::app::NamePart::ALL.map(|p| check(&tr(name_part_key(p)), doc.name_part_state(p), MenuCmd::NameFormat(p)));
+    let parts = crate::app::NamePart::ALL.map(|p| check(name_part_key(p), &tr(name_part_key(p)), doc.name_part_state(p), MenuCmd::NameFormat(p)));
     let keys: Vec<ChanKey> = doc.selection.iter().copied().collect();
     let count = doc.channels_of(&keys).len();
     rows.extend([
-        check(&tr("cmenu-level-line"), ItemState { enabled: doc.comments_allowed(), checked: doc.comment_mode == 2 }, MenuCmd::Cmd(Command::CommentMode(2))),
+        check("cmenu-level-line", &tr("cmenu-level-line"), ItemState { enabled: doc.comments_allowed(), checked: doc.comment_mode == 2 }, MenuCmd::Cmd(Command::CommentMode(2))),
         PanelRow::Sep,
-        PanelRow::item(tr("cmenu-copy-merge"), doc.can_copy(), MenuCmd::CopyMerge).note("Ctrl+C").icon(big_icon(Icon::Copy)),
-        PanelRow::item(tr("cmenu-paste-merge"), can_paste, MenuCmd::PasteMerge).note("Ctrl+V").icon(big_icon(Icon::Paste)),
+        cmd("cmenu-copy-merge", doc.can_copy(), MenuCmd::CopyMerge).note("Ctrl+C").icon(big_icon(Icon::Copy)),
+        cmd("cmenu-paste-merge", can_paste, MenuCmd::PasteMerge).note("Ctrl+V").icon(big_icon(Icon::Paste)),
         PanelRow::Sep,
-        PanelRow::item(tr("cmenu-combine"), doc.can_combine(), MenuCmd::Combine),
-        PanelRow::item(tr("cmenu-split"), doc.can_split(), MenuCmd::Split),
+        cmd("cmenu-combine", doc.can_combine(), MenuCmd::Combine),
+        cmd("cmenu-split", doc.can_split(), MenuCmd::Split),
         PanelRow::Sep,
-        PanelRow::sub(tr("cmenu-name"), doc.channel_selected(), parts.into()),
-        PanelRow::item(tr("cmenu-name-color"), true, MenuCmd::NameColor),
-        PanelRow::item(tr("cmenu-plot-color"), true, MenuCmd::Color),
+        PanelRow::sub("cmenu-name", tr("cmenu-name"), doc.channel_selected(), parts.into()),
+        cmd("cmenu-name-color", true, MenuCmd::NameColor),
+        cmd("cmenu-plot-color", true, MenuCmd::Color),
         PanelRow::Sep,
-        PanelRow::item(count_label("cmenu-duplicate", count), doc.can_duplicate(&keys), MenuCmd::Duplicate),
-        PanelRow::item(count_label("cmenu-delete", count), doc.can_delete(&keys), MenuCmd::Delete),
+        PanelRow::item("cmenu-duplicate", count_label("cmenu-duplicate", count), doc.can_duplicate(&keys), MenuCmd::Duplicate),
+        PanelRow::item("cmenu-delete", count_label("cmenu-delete", count), doc.can_delete(&keys), MenuCmd::Delete),
     ]);
     rows
 }
@@ -386,8 +391,8 @@ pub(crate) fn name_part_key(p: crate::app::NamePart) -> &'static str {
 }
 
 /// The units of a time axis, the one it has marked.
-fn unit_radios(unit: TimeUnit, cmd: impl Fn(TimeUnit) -> MenuCmd) -> Rows {
-    crate::timeaxis::UNITS.iter().map(|&(u, key)| radio(&tr(key), ItemState { enabled: true, checked: unit == u }, cmd(u))).collect()
+fn unit_radios(unit: TimeUnit, pick: impl Fn(TimeUnit) -> MenuCmd) -> Rows {
+    crate::timeaxis::UNITS.iter().map(|&(u, key)| radio(key, &tr(key), ItemState { enabled: true, checked: unit == u }, pick(u))).collect()
 }
 
 /// The menu of the added time axis `id`: its unit, its zero (a submenu, off with absolute time, which has none), and what
@@ -395,11 +400,11 @@ fn unit_radios(unit: TimeUnit, cmd: impl Fn(TimeUnit) -> MenuCmd) -> Rows {
 fn axis_menu(doc: &crate::app::Doc, id: u32) -> Rows {
     use crate::timeaxis::AxisZero;
     let Some(a) = doc.axis(id) else { return Vec::new() };
-    let zeros = AxisZero::ALL.map(|z| radio(&z.name(), ItemState { enabled: doc.zero_known(z), checked: a.zero == z }, MenuCmd::Axis(id, AxisCmd::Zero(z))));
+    let zeros = AxisZero::ALL.map(|z| radio(z.code(), &z.name(), ItemState { enabled: doc.zero_known(z), checked: a.zero == z }, MenuCmd::Axis(id, AxisCmd::Zero(z))));
     let mut rows = unit_radios(a.unit, |u| MenuCmd::Axis(id, AxisCmd::Unit(u)));
-    rows.extend([PanelRow::Sep, PanelRow::sub(tr("axis-zero"), a.unit != TimeUnit::Absolute, zeros.into()), PanelRow::Sep]);
+    rows.extend([PanelRow::Sep, PanelRow::sub("axis-zero", tr("axis-zero"), a.unit != TimeUnit::Absolute, zeros.into()), PanelRow::Sep]);
     for (key, c) in [("axis-rename", AxisCmd::Rename), ("cmenu-hide", AxisCmd::Hide), ("axis-delete", AxisCmd::Delete)] {
-        rows.push(PanelRow::item(tr(key), true, MenuCmd::Axis(id, c)));
+        rows.push(cmd(key, true, MenuCmd::Axis(id, c)));
     }
     rows
 }
@@ -409,7 +414,7 @@ fn axis_menu(doc: &crate::app::Doc, id: u32) -> Rows {
 fn time_axis_menu(doc: &crate::app::Doc) -> Rows {
     let on = |checked| ItemState { enabled: true, checked };
     let mut rows = unit_radios(doc.time_unit, MenuCmd::TimeUnit);
-    rows.extend([PanelRow::Sep, check(&tr("rmenu-grid"), on(doc.show_grid), MenuCmd::Grid), PanelRow::Sep, check(&tr("rmenu-diff-band"), on(doc.diff_band), MenuCmd::DiffBand)]);
+    rows.extend([PanelRow::Sep, check("rmenu-grid", &tr("rmenu-grid"), on(doc.show_grid), MenuCmd::Grid), PanelRow::Sep, check("rmenu-diff-band", &tr("rmenu-diff-band"), on(doc.diff_band), MenuCmd::DiffBand)]);
     rows
 }
 
@@ -424,15 +429,15 @@ fn comment_menu(c: &crate::app::Comment, i: usize) -> Rows {
     };
     let on = |checked| ItemState { enabled: true, checked };
     let mut rows = vec![
-        PanelRow::item(tr("kmenu-edit"), true, MenuCmd::EditComment(i)),
-        check(&tr_args(if c.locked { "kmenu-unlock" } else { "kmenu-lock" }, &[("kind", kind.into())]), on(c.locked), MenuCmd::LockComment(i)),
-        PanelRow::item(tr_args("kmenu-delete", &[("kind", kind.into())]), true, MenuCmd::DeleteComment(i)),
+        cmd("kmenu-edit", true, MenuCmd::EditComment(i)),
+        check("lock", &tr_args(if c.locked { "kmenu-unlock" } else { "kmenu-lock" }, &[("kind", kind.into())]), on(c.locked), MenuCmd::LockComment(i)),
+        PanelRow::item("kmenu-delete", tr_args("kmenu-delete", &[("kind", kind.into())]), true, MenuCmd::DeleteComment(i)),
         // Checked while the comment is shown, «Приховати коментар» (`kmenu-hide`) then, «Відображати коментар»
         // (`kmenu-show`) when hidden.
-        check(&tr(if c.hidden { "kmenu-show" } else { "kmenu-hide" }), on(!c.hidden), MenuCmd::HideComment(i)),
+        check("hide", &tr(if c.hidden { "kmenu-show" } else { "kmenu-hide" }), on(!c.hidden), MenuCmd::HideComment(i)),
     ];
     if c.kind_no() == 2 {
-        rows.push(PanelRow::item(tr("kmenu-edit-level"), true, MenuCmd::EditLevel(i)));
+        rows.push(cmd("kmenu-edit-level", true, MenuCmd::EditLevel(i)));
     }
     rows
 }

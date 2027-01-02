@@ -366,7 +366,7 @@ impl App {
         for (k, (title, tip, value)) in texts.into_iter().enumerate() {
             let tip = if doc.is_some() { tr_args("dw-field-range", &[("tip", tr(tip).into()), ("max", (most[k] as i64).into())]) } else { tr(tip) };
             let field = NumberField { enabled: doc.is_some(), tip: (&tr(title), &tip), ..NumberField::whole(&labels[k], value, most[k]) };
-            set[k] = numfield::show(&mut ui.new_child(egui::UiBuilder::new().max_rect(bar_rect)), field_id(uid, doc, k), bar.fields[k], &field).map(|v| v as usize);
+            set[k] = numfield::show(&mut ui.new_child(egui::UiBuilder::new().max_rect(bar_rect)), field_id(uid, doc, k), bar.fields[k], &field).and_then(|v| v.change(value));
             typed = typed.or_else(|| numfield::typed(&ctx, field_id(uid, doc, k), &field).map(|v| cmds[k](v as usize)));
         }
         self.diag_frame(ui, p, bar_rect, content, a.diagram);

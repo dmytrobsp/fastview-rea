@@ -5,7 +5,7 @@
 
 use crate::outline::Outline;
 use crate::widgets::panel::cut::{arrow_band, scroll_to_show};
-use crate::widgets::panel::keys::{self, split_mnemonic, Did, Keys, Spot, Stop, Way};
+use crate::widgets::panel::keys::{self, split_mnemonic, Did, Keys, Stop, Way};
 use crate::widgets::panel::{self, menu_place, opening_click_last};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
@@ -31,6 +31,9 @@ pub struct PopMenu {
     /// The keyboard's item (none until
     /// an arrow key is pressed, as a popup opened by the mouse).
     pub hot: Option<usize>,
+    /// A key made it hot. The pointer takes it from the keys when it moves ([`PopMenu::track`]).
+    pub keyed: bool,
+    pointer: Option<Pos2>,
     /// A context menu's pixel pads above and below its rows; a ribbon
     /// button's menu has none (e.g. the scale drop-down's).
     pub pad: bool,
@@ -55,7 +58,20 @@ pub struct PopMenu {
 
 impl PopMenu {
     pub fn new(serial: u64, pos: Pos2) -> Self {
-        PopMenu { serial, pos, hot: None, pad: true, tall: false, scroll: 0.0, anchor_top: None, opened: None, shown: false }
+        PopMenu { serial, pos, hot: None, keyed: false, pointer: None, pad: true, tall: false, scroll: 0.0, anchor_top: None, opened: None, shown: false }
+    }
+
+    /// Opened on its row `hot`, as the keys would have gone there.
+    pub fn on(mut self, hot: usize) -> Self {
+        (self.hot, self.keyed) = (Some(hot), true);
+        self
+    }
+
+    /// Follows the pointer: when it has moved since the last pass, the row under it is the hot one again.
+    pub fn track(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.pointer.hover_pos());
+        let moved = now.is_some() && std::mem::replace(&mut self.pointer, now) != now;
+        self.keyed &= !(moved && self.shown);
     }
 
     /// Opened by a click in pass `pass` (its window's `cumulative_pass_nr`) at its point ([`PopMenu::shown`]).
@@ -79,11 +95,16 @@ impl PopMenu {
 
 /// The rows as the keys see them.
 fn stops<C>(entries: &[Entry<C>]) -> Vec<Stop> {
-    let stop = |e: &Entry<C>| match e {
-        Entry::Item { label, enabled, .. } => Stop::Item { on: *enabled, way: Way::Press, letter: keys::letter(label) },
+    let stop = |(k, e): (usize, &Entry<C>)| match e {
+        Entry::Item { label, enabled, .. } => Stop::Item { key: row_key(k), on: *enabled, way: Way::Press, letter: keys::letter(label) },
         Entry::Sep => Stop::Skip,
     };
-    entries.iter().map(stop).collect()
+    entries.iter().enumerate().map(stop).collect()
+}
+
+/// The key of row `k`: a menu's rows are the same while it is open.
+fn row_key(k: usize) -> egui::Id {
+    egui::Id::new(k)
 }
 
 /// What one frame of an open menu produced.
@@ -193,8 +214,8 @@ pub fn large_item_h(ctx: &egui::Context, desc: &str, width: f32) -> f32 {
 }
 
 /// A large item: its 32 px image, a bold title and the description under
-/// it (a ribbon menu's entries); `hot`: the keys are on it.
-pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, hot: bool, icon: RowIcon) -> egui::Response {
+/// it (a ribbon menu's entries); `hot`: the keys are on it, and whether the pointer on it makes it hot.
+pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, hot: (bool, bool), icon: RowIcon) -> egui::Response {
     use crate::dpi::{img, s};
     let side = img(32.0);
     let font = egui::FontId::proportional(crate::dpi::font(12.0));
@@ -202,7 +223,7 @@ pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, hot
     let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, h), egui::Sense::hover());
     let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), rect.y_range());
     let resp = ui.interact(row, ui.id().with(("fv_large_item", label)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-    if hot || enabled && ui.rect_contains_pointer(row) {
+    if hot.0 || hot.1 && enabled && ui.rect_contains_pointer(row) {
         hot_bar(ui.painter(), row);
     }
     icon(ui.painter(), Rect::from_min_size(Pos2::new(row.left() + 6.0, row.top() + 3.0), Vec2::splat(side)), if enabled { ROW_ICON } else { crate::theme::palette().disabled() });
@@ -263,29 +284,20 @@ pub fn menu_style(style: &mut egui::Style) {
 /// An item's image in the menu's column, painted into a 16 px square.
 pub type RowIcon<'a> = &'a dyn Fn(&egui::Painter, Rect, Color32);
 
-/// A menu row as Win32 draws it: a check-mark column (a tick for a
-/// checked SetCheck item, a bullet for a SetRadio one, nothing otherwise),
-/// then the label; the accelerator's text right-aligned (e.g.
-/// «Ctrl+C» beside an item).
-/// Highlighted as the keyboard's item when `hot`.
-pub fn mark_item_keys(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, hot: bool) -> egui::Response {
-    mark_item_icon(ui, label, keys, enabled, mark, hot, None)
+/// A menu row as Win32 draws it: a check-mark column (a tick for a checked item, a bullet for a radio one, nothing
+/// otherwise), then the label; the accelerator's text right-aligned (e.g. «Ctrl+C» beside an item). `hot`: it is the
+/// keyboard's item, and whether the pointer makes the one under it so (not while a key has made another).
+pub fn mark_item_keys(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, hot: (bool, bool)) -> egui::Response {
+    // The label 31 px in from the menu's edge; the column and the row grow at > 100 %.
+    item_row(ui, label_x(), label, keys, enabled, mark, hot)
 }
 
-/// [`mark_item_keys`] with the item's image in the column: a checked item
-/// shows its image in the amber box instead of a tick.
-pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, hot: bool, icon: Option<RowIcon>) -> egui::Response {
-    // The check / image column: the label 31 px in from the menu's edge;
-    // the column, the row and the image grow at > 100 %.
-    item_row(ui, label_x(), label, keys, enabled, mark, hot, icon)
-}
-
-/// How far in from its row's left end the label of [`mark_item_icon`] stands.
+/// How far in from its row's left end the label of [`mark_item_keys`] stands.
 fn label_x() -> f32 {
     col_w() + 5.0
 }
 
-/// Where the label of a [`mark_item_icon`] begins, its row drawn in `row`.
+/// Where the label of a [`mark_item_keys`] begins, its row drawn in `row`.
 pub fn label_left(row: Rect) -> f32 {
     row.left() + label_x()
 }
@@ -293,11 +305,9 @@ pub fn label_left(row: Rect) -> f32 {
 /// The room after a menu's longest label, and before the labels of a menu that has no marks and images.
 const LABEL_ROOM: f32 = 10.0;
 
-/// [`mark_item_icon`] with the label `col_x` in from the row's left end.
-#[allow(clippy::too_many_arguments)]
-fn item_row(ui: &mut egui::Ui, col_x: f32, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, hot: bool, icon: Option<RowIcon>) -> egui::Response {
+/// [`mark_item_keys`] with the label `col_x` in from the row's left end.
+fn item_row(ui: &mut egui::Ui, col_x: f32, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, (hot, hover): (bool, bool)) -> egui::Response {
     let pitch = row_pitch();
-    let side = crate::dpi::img(16.0);
     let font = egui::TextStyle::Button.resolve(ui.style());
     // «&» marks the mnemonic: shown underlined always, in a menu opened
     // by the mouse too (e.g. the pane menu).
@@ -311,7 +321,7 @@ fn item_row(ui: &mut egui::Ui, col_x: f32, label: &str, keys: Option<&str>, enab
     // A disabled row: the grey bar under the keyboard only, nothing under
     // the pointer.
     let bar = Rect::from_min_max(row.min, Pos2::new(row.right(), row.top() + pitch));
-    if enabled && (resp.hovered() || hot) {
+    if enabled && (hover && resp.hovered() || hot) {
         hot_bar(ui.painter(), bar);
     } else if !enabled && hot {
         grey_bar(ui.painter(), bar);
@@ -319,14 +329,9 @@ fn item_row(ui: &mut egui::Ui, col_x: f32, label: &str, keys: Option<&str>, enab
     let col = if enabled { MENU_TEXT } else { crate::theme::palette().disabled() };
     let bx = Rect::from_min_size(Pos2::new(row.left() + 2.0, rect.top() + 1.0), Vec2::splat(pitch - 2.0));
     if let Some(m) = mark {
-        // A checked item: its mark (or image) in a `checked` box with an `accent` outline; the mark in `accent`.
+        // A checked item: its mark in a `checked` box with an `accent` outline; the mark in `accent`.
         ui.painter().boxed(bx, crate::dpi::s(4.0), crate::theme::CHECKED, Stroke::new(1.0f32, crate::theme::ACCENT));
-        if icon.is_none() {
-            ui.painter().text(bx.center(), egui::Align2::CENTER_CENTER, m, font.clone(), if enabled { crate::theme::ACCENT } else { crate::theme::palette().disabled() });
-        }
-    }
-    if let Some(paint) = icon {
-        paint(ui.painter(), Rect::from_center_size(bx.center(), Vec2::splat(side)), if enabled { ROW_ICON } else { crate::theme::palette().disabled() });
+        ui.painter().text(bx.center(), egui::Align2::CENTER_CENTER, m, font.clone(), if enabled { crate::theme::ACCENT } else { crate::theme::palette().disabled() });
     }
     let at = Pos2::new(rect.left() + col_x, rect.center().y - galley.size().y / 2.0);
     if let Some(i) = ul {
@@ -337,16 +342,8 @@ fn item_row(ui: &mut egui::Ui, col_x: f32, label: &str, keys: Option<&str>, enab
         ui.painter().rect_filled(Rect::from_min_max(Pos2::new(x0.round(), y), Pos2::new(x1.round(), y + 1.0)), 0.0, col);
     }
     ui.painter().galley(at, galley, col);
-    match keys {
-        // A submenu's arrow: a solid triangle.
-        Some("▸") => {
-            let c = Pos2::new(row.right() - crate::dpi::s(12.0), rect.center().y);
-            ui.painter().add(egui::Shape::convex_polygon(vec![c + Vec2::new(-2.0, -4.0), c + Vec2::new(2.0, 0.0), c + Vec2::new(-2.0, 4.0)], col, Stroke::NONE));
-        }
-        Some(k) => {
-            ui.painter().text(Pos2::new(row.right() - crate::dpi::s(14.0), rect.center().y), egui::Align2::RIGHT_CENTER, k, font, col);
-        }
-        None => {}
+    if let Some(k) = keys {
+        ui.painter().text(Pos2::new(row.right() - crate::dpi::s(14.0), rect.center().y), egui::Align2::RIGHT_CENTER, k, font, col);
     }
     resp
 }
@@ -381,8 +378,9 @@ pub fn shown_seps<C>(entries: &[Entry<C>]) -> Vec<bool> {
         .collect()
 }
 
-/// Lay out `entries`; returns the picked command.
-fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], hot: Option<usize>, pad: bool) -> Option<C> {
+/// Lay out `entries`; returns the picked command. `under`: the row the pointer is on, which is the hot one unless a key
+/// has made another so (`keyed`).
+fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], hot: Option<usize>, keyed: bool, pad: bool, under: &mut Option<usize>) -> Option<C> {
     let mut chosen = None;
     let shown = shown_seps(entries);
     // No room for marks where no row can have one.
@@ -399,7 +397,10 @@ fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], hot: Option<usize>, 
                 }
             }
             Entry::Item { label, enabled, check, cmd } => {
-                let r = item_row(ui, col_x, label, None, *enabled, glyph(*check), hot == Some(i), None);
+                let r = item_row(ui, col_x, label, None, *enabled, glyph(*check), (hot == Some(i), !keyed));
+                if r.hovered() {
+                    *under = Some(i);
+                }
                 if r.clicked() {
                     chosen = Some(cmd.clone());
                 }
@@ -626,11 +627,13 @@ pub fn reveal(ctx: &egui::Context, id: egui::Id, at: Pos2, anchor: Option<f32>, 
 pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entries: &[Entry<C>]) -> Outcome<C> {
     // The keys are the menu's while it is open: taken from the input, so a dialog the chosen item opens in this pass does
     // not see the Enter that chose it.
-    let mut keys = Keys::at(menu.hot.map(Spot::row));
-    let did = keys.run(ctx, &stops(entries), &|_| Vec::new());
-    menu.hot = keys.hot.map(|h| h.row);
+    menu.track(ctx);
+    let (mut keys, stops) = (Keys::at(menu.hot.map(row_key)), stops(entries));
+    let did = keys.run(ctx, &stops, &|_| Vec::new());
+    menu.hot = keys.hot.and_then(|h| keys::find(&stops, h)).map(|h| h.0);
+    menu.keyed |= did == Did::Moved;
     let mut chosen = match did {
-        Did::Press { at, .. } => entries.get(at.row).and_then(|e| if let Entry::Item { cmd, .. } = e { Some(cmd.clone()) } else { None }),
+        Did::Press { at, .. } => keys::find(&stops, at).and_then(|(row, _)| entries.get(row)).and_then(|e| if let Entry::Item { cmd, .. } = e { Some(cmd.clone()) } else { None }),
         _ => None,
     };
     // The highlight stays in view in a cut menu (the keys move it, the scroll follows).
@@ -653,7 +656,8 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
     if ctx.memory(|m| m.area_rect(root_id)).is_some_and(|r| r.height() > avail) {
         menu.tall = true;
     }
-    let (tall, hot, mut scroll) = (menu.tall, menu.hot, menu.scroll);
+    let (tall, hot, mut scroll) = (menu.tall, menu.hot.filter(|_| menu.keyed), menu.scroll);
+    let (keyed, mut under) = (menu.keyed, None);
     let root = egui::Area::new(root_id)
         .kind(egui::UiKind::Menu)
         .order(egui::Order::Foreground)
@@ -662,7 +666,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
         .show(ctx, |ui| {
             frame_ui(ui, &mut |ui| {
                 let mut rows = |ui: &mut egui::Ui| {
-                    if let Some(c) = items(ui, entries, hot, pad) {
+                    if let Some(c) = items(ui, entries, hot, keyed, pad, &mut under) {
                         chosen = Some(c);
                     }
                 };
@@ -674,6 +678,10 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
             })
         });
     menu.scroll = scroll;
+    if !keyed {
+        // The keys go on from the pointer's row.
+        menu.hot = under;
+    }
     let rect = root.response.rect;
     // The press of the click that opened it, in this very pass, is not a press outside it.
     let first = !std::mem::replace(&mut menu.shown, true);
@@ -758,6 +766,30 @@ mod tests {
         assert_eq!((o.chosen, o.close), (Some(8), true), "Enter picks");
         let o = frame(&mut m, &[egui::Key::Escape]);
         assert!(o.close && o.chosen.is_none(), "Esc closes");
+    }
+
+    /// One row is hot: the pointer's when it moved last, the keys' after a key; the keys go on from the pointer's row.
+    #[test]
+    fn one_row_of_a_menu_is_hot() {
+        let e: Vec<Entry<u8>> = (0..5).map(|n| Entry::item(format!("item {n}"), true, Mark::None, n)).collect();
+        let ctx = egui::Context::default();
+        let mut m = PopMenu::new(1, Pos2::new(10.0, 10.0));
+        let bars = |m: &mut PopMenu, events: Vec<egui::Event>| {
+            let mut out = Default::default();
+            for events in [events, vec![], vec![]] {
+                out = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                    show(ctx, "t", m, &e);
+                });
+            }
+            let shapes: &Vec<egui::epaint::ClippedShape> = &out.shapes;
+            let bar = |c: &egui::epaint::ClippedShape| if let egui::Shape::Rect(r) = &c.shape { (r.fill == crate::theme::SUNKEN).then(|| ((r.rect.center().y - 10.0) / row_pitch()) as usize) } else { None };
+            shapes.iter().filter_map(bar).collect::<Vec<_>>()
+        };
+        let row = |k: usize| vec![egui::Event::PointerMoved(Pos2::new(40.0, 26.0 + k as f32 * row_pitch()))];
+        bars(&mut m, vec![]);
+        assert_eq!(bars(&mut m, row(1)), [1]);
+        assert_eq!(bars(&mut m, vec![event::key(egui::Key::ArrowDown)]), [2], "from the pointer's row, which rests there");
+        assert_eq!(bars(&mut m, row(4)), [4]);
     }
 
     /// A menu that does not fit below its point opens upward from it, its bottom edge at the point and
@@ -930,7 +962,7 @@ mod tests {
                     menu_frame(ui, |ui| {
                         cut_to_screen(ui, id, Pos2::new(100.0, 0.0), None, |ui| {
                             for n in 0..50 {
-                                mark_item_keys(ui, &format!("row {n}"), None, true, None, false);
+                                mark_item_keys(ui, &format!("row {n}"), None, true, None, (false, true));
                             }
                         })
                     })

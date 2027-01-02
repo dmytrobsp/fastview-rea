@@ -861,7 +861,7 @@ impl App {
                         let label = kind.label(true);
                         let value = fields.iter().find(|f| f.kind == kind).map(|f| f.value.as_str()).filter(|v| !v.is_empty());
                         let shown = !self.chrome.status_hidden[kind.index()];
-                        if crate::popmenu::mark_item_keys(ui, &label, value, true, shown.then_some("✓"), false).clicked() {
+                        if crate::popmenu::mark_item_keys(ui, &label, value, true, shown.then_some("✓"), (false, true)).clicked() {
                             toggle = Some(kind.index());
                         }
                     }

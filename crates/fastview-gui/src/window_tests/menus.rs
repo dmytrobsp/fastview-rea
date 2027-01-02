@@ -310,6 +310,38 @@ fn the_file_menu_follows_the_keyboard() {
     assert!(w.app.slots.show_settings && !open(&w), "«Налаштування»");
 }
 
+/// One row of the File menu is hot: the pointer's when it moved last, the keys' after a key, in both columns.
+#[test]
+fn one_row_of_the_file_menu_is_hot() {
+    let _lang = i18n::isolate();
+    let mut app = demo(&[]);
+    app.mru = vec!["/data/first.cfg".into(), "/data/second.cfg".into()];
+    let mut w = Win::over(app);
+    w.idle(2);
+    let ctx = w.ctx.clone();
+    w.app.kt_menu(&ctx, true);
+    w.idle(2);
+    let menu = file_menu(&w);
+    // (The right column's own ground has the same grey.)
+    let hot = |w: &Win| -> Vec<Pos2> {
+        let of = |c: &egui::epaint::ClippedShape| if let egui::Shape::Rect(r) = &c.shape { (r.fill == theme::SUNKEN && r.rect.height() < 60.0 && menu.contains_rect(r.rect)).then(|| r.rect.center()) } else { None };
+        w.shapes.iter().filter_map(of).collect()
+    };
+    let only = |w: &Win, label: &str| {
+        let (at, hot) = (shown_at(w, label).expect("the row"), hot(w));
+        assert!(hot.len() == 1 && (hot[0].y - at.y).abs() < 6.0, "{label} at {at:?}: {hot:?}");
+    };
+    let save = shown_at(&w, "Зберегти").unwrap();
+    w.run(vec![egui::Event::PointerMoved(save)]);
+    w.idle(1);
+    only(&w, "Зберегти");
+    w.key(egui::Key::ArrowDown);
+    only(&w, "Зберегти як…");
+    w.run(vec![egui::Event::PointerMoved(save + Vec2::new(3.0, 0.0))]);
+    w.idle(1);
+    only(&w, "Зберегти");
+}
+
 /// The accelerators as egui-winit delivers them: Ctrl+C arrives as `Event::Copy`
 /// and Ctrl+V as `Event::Paste` (only with text on the OS clipboard) or
 /// nothing but its key-up; Ctrl+Shift does not match; a disabled

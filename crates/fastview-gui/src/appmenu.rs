@@ -9,7 +9,7 @@ use crate::icons::{self, Icon};
 use crate::keytips::Target;
 use crate::tips;
 use crate::widgets::panel::cut;
-use crate::widgets::panel::keys::{Did, Keys, Spot, Stop, Way};
+use crate::widgets::panel::keys::{Did, Keys, Stop, Way};
 use eframe::egui::{self, Color32};
 
 /// Where the application menu keeps what its right column shows, with the pass number it was last drawn in.
@@ -42,9 +42,18 @@ enum SideFace {
     Plain(String, String),
 }
 
+impl SideRow {
+    fn key(&self) -> egui::Id {
+        match &self.face {
+            SideFace::Large(label, ..) => egui::Id::new(label),
+            SideFace::Plain(text, tip) => egui::Id::new((text, tip)),
+        }
+    }
+}
+
 /// What the open menu keeps from pass to pass: the keys' place, how far its columns are scrolled and whose rows the right
 /// one shows. Forgotten when a pass goes by without the menu.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Kept {
     keys: Keys,
     left: f32,
@@ -115,12 +124,12 @@ fn hover_ground(painter: &egui::Painter, rect: egui::Rect) {
 }
 
 /// One item of the main panel's column: the icon at the left, the text from the icon's right, a chevron at the right
-/// for one with sub-items.
-fn main_entry(ui: &mut egui::Ui, icon: Option<Icon>, key: &str, enabled: bool, selected: bool, arrow: bool) -> egui::Response {
+/// for one with sub-items. `lit`: it is hot, or its sub-items show; and whether the pointer on it makes it so.
+fn main_entry(ui: &mut egui::Ui, icon: Option<Icon>, key: &str, enabled: bool, lit: (bool, bool), arrow: bool) -> egui::Response {
     let p = crate::theme::palette();
     let side = img(32.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(main_left_w(), side + s(12.0)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-    if selected || (enabled && resp.hovered()) {
+    if lit.0 || lit.1 && enabled && resp.hovered() {
         hover_ground(ui.painter(), rect);
     }
     let ink = if enabled { p.text } else { p.disabled() };
@@ -154,10 +163,10 @@ fn main_header(ui: &mut egui::Ui, key: &str) {
 }
 
 /// A row of the right column (a recent document, a «More» entry): the text from the left, the hover ground.
-fn plain_row(ui: &mut egui::Ui, text: &str, hot: bool) -> egui::Response {
+fn plain_row(ui: &mut egui::Ui, text: &str, lit: (bool, bool)) -> egui::Response {
     let p = crate::theme::palette();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(main_right_w(), side_row_h()), egui::Sense::click());
-    if hot || resp.hovered() {
+    if lit.0 || lit.1 && resp.hovered() {
         hover_ground(ui.painter(), rect);
     }
     let room = rect.width() - s(16.0);
@@ -238,14 +247,18 @@ impl App {
         }
     }
 
-    /// The keys of the pass in the open menu: what they ask for, and the right column they have brought up, if any.
+    /// The keys of the pass in the open menu: what they ask for. The right column they have brought up is in `kept`.
     fn app_menu_keys(&self, ctx: &egui::Context, kept: &mut Kept) -> Did {
         let items: Vec<MainItem> = self.main_rows().collect();
         // → goes to the right column from every row.
         let way = |i: &MainItem| if i.2.is_none() && i.3.is_some() { Way::Open } else { Way::Both };
-        let rows: Vec<Stop> = items.iter().map(|i| Stop::Item { on: i.1, way: way(i), letter: None }).collect();
-        let opens = |at: Spot| items.get(at.row).and_then(|i| i.3);
-        let beside = |at: Spot| self.side_rows(opens(at)).iter().map(|r| Stop::Item { on: r.on, way: Way::Press, letter: None }).collect();
+        let rows: Vec<Stop> = items.iter().map(|i| Stop::Item { key: egui::Id::new(i.0), on: i.1, way: way(i), letter: None }).collect();
+        let opens = |at: egui::Id| items.iter().find(|i| egui::Id::new(i.0) == at).and_then(|i| i.3);
+        let beside = |at: egui::Id| self.side_rows(opens(at)).iter().map(|r| Stop::Item { key: r.key(), on: r.on, way: Way::Press, letter: None }).collect();
+        // The right column is no submenu to the pointer: Esc closes the menu from it.
+        if kept.keys.pointer && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            kept.keys.close_sub();
+        }
         let did = kept.keys.run(ctx, &rows, &beside);
         if let (Did::Moved, Some(at)) = (did, kept.keys.hot) {
             kept.show(opens(at));
@@ -350,16 +363,18 @@ impl App {
                 let rows = egui::Rect::from_min_max(whole.min + egui::vec2(s(7.0), s(6.0)), whole.max - egui::vec2(0.0, s(6.0)));
                 let moved = did == Did::Moved;
                 let mut chosen = match did {
-                    Did::Press { sub: false, at } => items[at.row].2.clone(),
-                    Did::Press { sub: true, at } => side.get(at.row).map(|r| r.cmd.clone()),
+                    Did::Press { sub: false, at } => items.iter().find(|i| egui::Id::new(i.0) == at).and_then(|i| i.2.clone()),
+                    Did::Press { sub: true, at } => side.iter().find(|r| r.key() == at).map(|r| r.cmd.clone()),
                     _ => None,
                 };
-                // The pointer coming on a row takes the right column from the keys.
-                let pointing = kept.keys.hot.is_none() || ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+                // One row is hot: the pointer's, when it moved after the last key.
+                let pointing = kept.keys.pointer || kept.keys.hot.is_none() || ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
                 // A keytip stands on a row that shows.
                 let tip_at = |ui: &egui::Ui, r: egui::Rect| if ui.clip_rect().expand(0.5).contains_rect(r) { r } else { egui::Rect::NOTHING };
-                let (now, mut left) = (kept, kept.left);
-                let hot = now.keys.hot.map(|h| h.row);
+                let (now, mut left) = (kept.clone(), kept.left);
+                let hot = now.keys.hot.and_then(|h| items.iter().position(|i| egui::Id::new(i.0) == h));
+                // What the right column is beside, for the keys to come back to: its item, or the row they were on.
+                let beside = items.iter().find(|i| i.3.is_some() && i.3 == now.of).map(|i| egui::Id::new(i.0)).or(now.keys.hot).unwrap_or(egui::Id::new(items[0].0));
                 column(ui, sub_id.with("left"), rows.with_max_x(rows.left() + main_left_w()), left_h, &mut left, hot.filter(|_| moved && !now.keys.in_sub).map(main_row), |ui| {
                     for (k, (label, enabled, cmd, opens)) in items.into_iter().enumerate() {
                         // A separator after «Save as» and after every later item.
@@ -368,7 +383,7 @@ impl App {
                             ui.painter().hline(egui::Rangef::new(r.left() + img(32.0) + s(12.0), r.right() - s(8.0)), r.top() + 1.5, egui::Stroke::new(1.0f32, p.line));
                         }
                         let icon = [Icon::Open, Icon::Save, Icon::Save, Icon::Explorer, Icon::Print, Icon::Params, Icon::Comments, Icon::LoadSettings, Icon::Settings, Icon::CloseDoc].get(k).copied();
-                        let r = main_entry(ui, icon, label, enabled || opens.is_some(), hot == Some(k) || opens.is_some() && now.of == opens, opens.is_some());
+                        let r = main_entry(ui, icon, label, enabled || opens.is_some(), (hot == Some(k) && !pointing && !now.keys.in_sub || opens.is_some() && now.of == opens, pointing), opens.is_some());
                         let at = tip_at(ui, r.rect);
                         if k == 4 {
                             menu_rects.extend([(Target::PrintMain, at, enabled), (Target::PrintMenu, at, true)]);
@@ -381,7 +396,8 @@ impl App {
                             crate::tips::pointer_tip(ui, &r, &tr(title), &tr(desc), true);
                         }
                         if r.hovered() && pointing {
-                            kept.keys = Keys::default();
+                            kept.keys.close_sub();
+                            kept.keys.point(false, Some(egui::Id::new(label)));
                             kept.show(opens);
                         }
                         if r.clicked() && enabled {
@@ -397,7 +413,7 @@ impl App {
                     None => "menu-recent-title",
                 };
                 main_header(&mut ui.new_child(egui::UiBuilder::new().max_rect(right)), title);
-                let in_side = now.keys.sub_hot.filter(|_| now.keys.in_sub).map(|h| h.row);
+                let in_side = now.keys.sub_hot.filter(|_| now.keys.in_sub).and_then(|h| side.iter().position(|r| r.key() == h));
                 let reveal = in_side.filter(|_| moved).map(|h| (side[..h].iter().map(&side_h).sum(), side_h(&side[h])));
                 let mut scroll = kept.right;
                 column(ui, sub_id.with("right"), right.with_min_y(right.top() + side_row_h()), right_h, &mut scroll, reveal, |ui| {
@@ -406,10 +422,10 @@ impl App {
                             SideFace::Large(label, desc, icon) => {
                                 let icon = *icon;
                                 let paint = move |p: &egui::Painter, r: egui::Rect, c: Color32| icons::paint(p, r, icon, c);
-                                crate::popmenu::large_item(ui, &tr(label), &tr(desc), row.on, in_side == Some(k), &paint)
+                                crate::popmenu::large_item(ui, &tr(label), &tr(desc), row.on, (in_side == Some(k) && !pointing, pointing), &paint)
                             }
                             SideFace::Plain(text, tip) => {
-                                let r = plain_row(ui, text, in_side == Some(k));
+                                let r = plain_row(ui, text, (in_side == Some(k) && !pointing, pointing));
                                 if !tip.is_empty() {
                                     tips::pointer_tip(ui, &r, "", tip, false);
                                 }
@@ -418,6 +434,10 @@ impl App {
                         };
                         if let Some(t) = row.target {
                             menu_rects.push((t, tip_at(ui, r.rect), true));
+                        }
+                        if r.hovered() && pointing {
+                            kept.keys.open_sub(beside);
+                            kept.keys.point(true, Some(row.key()));
                         }
                         if r.clicked() && row.on {
                             chosen = Some(row.cmd);

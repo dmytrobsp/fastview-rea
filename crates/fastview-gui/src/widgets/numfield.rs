@@ -44,13 +44,39 @@ pub(crate) struct NumberField<'a> {
     pub tip: (&'a str, &'a str),
 }
 
+/// A number a field gives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Told {
+    /// Another one than the field had: typed and left, or stepped to.
+    Changed(f64),
+    /// By Enter: also the one the field had, when that is what stands in it.
+    Entered(f64),
+}
+
+impl Told {
+    pub fn value(self) -> f64 {
+        match self {
+            Told::Changed(v) | Told::Entered(v) => v,
+        }
+    }
+
+    /// The number, when it is another than `was`.
+    pub fn change(self, was: usize) -> Option<usize> {
+        Some(self.value() as usize).filter(|&v| v != was)
+    }
+}
+
 impl<'a> NumberField<'a> {
     /// A whole number from 1 to `most`, with arrows.
     pub fn whole(label: &'a str, value: usize, most: usize) -> NumberField<'a> {
         NumberField { label, value: Some(value as f64), least: 1.0, most: most as f64, decimals: 0, unit: "", arrows: true, enabled: true, tip: ("", "") }
     }
 
+    /// The good number `text` stands for: the field's own where it is what the field shows, which may have fewer decimals.
     fn parse(&self, text: &str) -> Option<f64> {
+        if let Some(own) = self.value.filter(|v| (self.least..=self.most).contains(v) && self.text(*v) == text) {
+            return Some(own);
+        }
         text.replace(',', ".").parse().ok().filter(|v| (self.least..=self.most).contains(v))
     }
 
@@ -96,7 +122,7 @@ impl<'a> NumberField<'a> {
     }
 }
 
-/// The good number typed in field `id` and not applied yet, as [`show`] left it in this pass.
+/// The good number typed in field `id` and not applied yet, as [`show`] left it in this pass; the field's own is none.
 pub(crate) fn typed(ctx: &egui::Context, id: egui::Id, f: &NumberField) -> Option<f64> {
     ctx.data(|d| d.get_temp::<String>(id.with("typed"))).and_then(|t| f.parse(&t)).filter(|v| Some(*v) != f.value)
 }
@@ -107,8 +133,8 @@ pub(crate) fn focus(ctx: &egui::Context, id: egui::Id) {
     ctx.data_mut(|d| d.insert_temp(id.with("select"), true));
 }
 
-/// Paints the field in `r` and follows it; the new number, once there is one.
-pub(crate) fn show(ui: &mut egui::Ui, id: egui::Id, r: Rect, f: &NumberField) -> Option<f64> {
+/// Paints the field in `r` and follows it; the number it is given, once there is one.
+pub(crate) fn show(ui: &mut egui::Ui, id: egui::Id, r: Rect, f: &NumberField) -> Option<Told> {
     let (ctx, p) = (&ui.ctx().clone(), ui.painter_at(r.expand(1.0)));
     let size = font(12.5);
     let (words, mono) = (FontId::proportional(size), mono_bold(ctx, size));
@@ -151,6 +177,13 @@ pub(crate) fn show(ui: &mut egui::Ui, id: egui::Id, r: Rect, f: &NumberField) ->
     }
     let select = ctx.data_mut(|d| d.remove_temp::<bool>(id.with("select"))).is_some();
     let mut text = ctx.data(|d| d.get_temp::<String>(typed_id)).unwrap_or(shown);
+    let all = |text: &str| egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()));
+    if select {
+        // Before the edit takes this pass's keys: the first digit replaces the number.
+        let mut st = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        st.cursor.set_char_range(Some(all(&text)));
+        st.store(ctx, id);
+    }
     let (before, state) = (text.clone(), egui::TextEdit::load_state(ctx, id));
     let edit = Rect::from_min_max(pos2(from, r.top() + 1.0), pos2(to, r.bottom() - 1.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(edit));
@@ -167,17 +200,18 @@ pub(crate) fn show(ui: &mut egui::Ui, id: egui::Id, r: Rect, f: &NumberField) ->
         if let Some(st) = state {
             st.store(ctx, id);
         }
-    } else if select || resp.gained_focus() && !ui.input(|i| i.pointer.any_pressed()) {
+    } else if !select && resp.gained_focus() && !ui.input(|i| i.pointer.any_pressed()) {
         let mut st = out.state;
-        st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()))));
+        st.cursor.set_char_range(Some(all(&text)));
         st.store(ctx, id);
     }
 
     // Enter, or the focus gone elsewhere: applied when it is good.
     let focused = resp.has_focus();
-    let mut now = f.value;
+    let (mut now, mut entered) = (f.value, None);
     if resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         now = f.parse(&text).or(now);
+        entered = f.parse(&text).filter(|_| ui.input(|i| i.key_pressed(egui::Key::Enter)));
     }
 
     // The arrows and the wheel.
@@ -210,7 +244,7 @@ pub(crate) fn show(ui: &mut egui::Ui, id: egui::Id, r: Rect, f: &NumberField) ->
         // What it shows is drawn with the next frame.
         ctx.request_repaint();
     }
-    now.filter(|_| now != f.value)
+    entered.map(Told::Entered).or(now.filter(|_| now != f.value).map(Told::Changed))
 }
 
 fn outline(ppp: f32, r: Rect, c: egui::Color32) -> egui::Shape {
@@ -316,8 +350,8 @@ mod tests {
                     for k in 0..2 {
                         let f = NumberField { tip: ("Title", "Sentence"), ..NumberField::whole("Label", values[k], MAX[k]) };
                         if let Some(v) = show(ui, id(k), place(k), &f) {
-                            values[k] = v as usize;
-                            given[k] += 1;
+                            given[k] += v.change(values[k]).is_some() as usize;
+                            values[k] = v.value() as usize;
                         }
                     }
                 });
@@ -534,8 +568,8 @@ mod tests {
             let out = self.ctx.run(raw, |ctx| {
                 egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
                     if let Some(v) = show(ui, id(0), place(0), &NumberField { value: self.value, ..*f }) {
-                        self.value = Some(v);
-                        self.given.push(v);
+                        self.value = Some(v.value());
+                        self.given.push(v.value());
                     }
                 });
             });
@@ -603,6 +637,34 @@ mod tests {
         o.enter(&f, "");
         o.run(&f, vec![event::key(Key::ArrowUp)]);
         assert_eq!(o.value, Some(50.0), "the number nearest to 1");
+    }
+
+    /// Enter tells a good number even when it is the one the field has; a number shown rounded keeps its own value, and
+    /// leaving it alone tells nothing.
+    #[test]
+    fn enter_tells_the_number_there_is_and_leaving_it_alone_nothing() {
+        let f = NumberField { least: 0.0, most: 100.0, decimals: 2, ..NumberField::whole("", 1, 1) };
+        for v in [20.0, 100.0 / 3.0] {
+            let mut o = One::new(Some(v));
+            o.enter(&f, "");
+            o.run(&f, vec![event::key(Key::Enter)]);
+            o.run(&f, vec![]);
+            assert_eq!(o.given, [v], "Enter");
+            let mut o = One::new(Some(v));
+            o.enter(&f, "");
+            for e in [Event::PointerMoved(pos2(300.0, 150.0)), event::primary(pos2(300.0, 150.0), true), event::primary(pos2(300.0, 150.0), false)] {
+                o.run(&f, vec![e]);
+            }
+            o.run(&f, vec![]);
+            assert!(!o.ctx.memory(|m| m.has_focus(id(0))));
+            assert!(o.given.is_empty(), "left alone: {:?}", o.given);
+        }
+        // A number out of the limits is not told.
+        let mut o = One::new(Some(20.0));
+        o.enter(&f, "101");
+        o.run(&f, vec![event::key(Key::Enter)]);
+        o.run(&f, vec![]);
+        assert!(o.given.is_empty(), "{:?}", o.given);
     }
 
     /// Out of the limits: red, and the limits in a tooltip that does not lie over the field.
