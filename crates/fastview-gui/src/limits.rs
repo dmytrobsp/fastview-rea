@@ -369,6 +369,12 @@ impl Doc {
         }
     }
 
+    /// Whether the lane of the channels `members` has no range yet: one of its curves is still being worked out, and it is in no
+    /// limits, which it would have already.
+    pub fn range_waits(&self, members: &[ChanKey]) -> bool {
+        !self.limited(members) && members.iter().any(|&k| self.values_of(k).working())
+    }
+
     /// Whether the lane of the channels `members` is drawn in limits of its own.
     pub fn limited(&self, members: &[ChanKey]) -> bool {
         members.iter().any(|&k| self.shown_window(k).is_some())

@@ -131,7 +131,7 @@ impl LimitsDlg {
                 with.clone_from(&channels);
             }
             // (A lane in limits has its range already.)
-            let waits = channels.iter().map(|&k| doc.with_groups(&[k])).any(|lane| !doc.limited(&lane) && lane.iter().any(|&k| doc.values_of(k).working()));
+            let waits = channels.iter().any(|&k| doc.range_waits(&doc.with_groups(&[k])));
             let range = |k: ChanKey| if waits { (f64::NAN, f64::NAN) } else { doc.range_in_effect(k) };
             let ranges: Vec<(ChanKey, f64, (f64, f64))> = with.iter().map(|&k| (k, doc.quantity_scale(k), range(k))).collect();
             let farthest = |out: f64| {

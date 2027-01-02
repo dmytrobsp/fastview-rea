@@ -269,6 +269,9 @@ impl<'a> LaneFrame<'a> {
     pub fn level_y(&self, k: ChanKey, mode: ValueMode, v: f64) -> Option<g::LevelY> {
         let mut v = self.doc.shown_level(k, mode, v);
         if let Some(li) = self.rows.iter().position(|r| r.has(k)).filter(|&li| analog_kind(self.doc, k) && !self.doc.limited(&self.rows[li].members)) {
+            if self.doc.range_waits(&self.rows[li].members) {
+                return None;
+            }
             let (lo, hi) = self.ranges[li];
             v = v.max(lo).min(hi);
         }
@@ -639,11 +642,11 @@ fn analog_kind(doc: &crate::app::Doc, k: Lane) -> bool {
 }
 
 /// The lane a level line is placed on (a visible analog-kind
-/// lane) and the value under `y`.
+/// lane, whose range is there) and the value under `y`.
 fn level_lane_at(doc: &crate::app::Doc, y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(Lane, f64)> {
     let li = geo.tops.iter().zip(geo.rows).position(|(&t, r)| y >= t && y < t + r.h)?;
     let r = &geo.rows[li];
-    analog_kind(doc, r.key).then(|| (r.key, g::y_value(y, geo.tops[li], r.h, ranges[li].0, ranges[li].1)))
+    (analog_kind(doc, r.key) && !doc.range_waits(&r.members)).then(|| (r.key, g::y_value(y, geo.tops[li], r.h, ranges[li].0, ranges[li].1)))
 }
 
 /// The analog-kind lane under `y` a horizontal visor can sit on (a record channel's or a settled computed one's; a

@@ -881,7 +881,7 @@ impl App {
             if ui.input(|i| i.pointer.primary_down()) {
                 let k = lv.sample_at(pos.x.clamp(left, plot_right.max(left)));
                 let under = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h && doc.takes_marks(r.key)).map(|li| {
-                    let value = analog_kind(doc, rows[li].key).then(|| g::y_value(pos.y, tops[li], rows[li].h, ranges[li].0, ranges[li].1));
+                    let value = (analog_kind(doc, rows[li].key) && !doc.range_waits(&rows[li].members)).then(|| g::y_value(pos.y, tops[li], rows[li].h, ranges[li].0, ranges[li].1));
                     crate::marks::Under { chan: rows[li].key, mode: doc.mark_mode(rows[li].key), value }
                 });
                 actions.push(Act::MoveComment(k, under));

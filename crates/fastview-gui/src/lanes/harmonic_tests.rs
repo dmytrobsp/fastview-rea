@@ -1,10 +1,12 @@
 //! A channel shown as a harmonic over time (#349), everywhere a display mode is known. The signals are known sums of
 //! harmonics, so what each reader has to give is known without it.
 
-use super::harness::{texts, Harness, Lanes, SCREEN};
+use super::harness::{drag, texts, Harness, Lanes, SCREEN};
 use super::*;
 use crate::app::Harmonics;
 use crate::laneheader::{chips, limits_text, line_texts, NONE};
+use crate::marks::model::{Field, PLAIN};
+use crate::marks::{Mark, MarkKind};
 use fvb_core::comtrade::Oscillogram;
 use fvb_core::harmonic::{Harm, Norm};
 
@@ -413,4 +415,71 @@ fn a_constant_without_its_mean_has_no_percents() {
         }
     }
     assert!(left > 0, "something is left of the constant");
+}
+
+/// Marks on a lane whose harmonic is still being worked out: they stay, say no value and have no height where the lane has none yet;
+/// nothing is put or dragged by one. When the values come they stand where they stood.
+#[test]
+fn marks_wait_for_a_long_harmonic() {
+    let _g = crate::i18n::isolate();
+    let _later = Harmonics::test_all_later();
+    let mode = harm(3, 2, Norm::OfH1);
+    let mut h = Harness::of(app(), SCREEN, Lanes::default());
+    show(&mut h.app, &[U, TWICE], mode);
+    let mut says = Mark::new(MarkKind::Text { at: h.doc().end_at(U, 200), frame: false, arrow: None });
+    says.text = crate::widgets::richedit::model::Rich::live(Field::Shown, PLAIN);
+    let level = |chan, mode, value| Mark::new(MarkKind::Level { chan, mode, value, span: None }).said("рівень");
+    let on_i = level(I, ValueMode::Instant, 0.5);
+    h.app.docs[0].marks = vec![says, level(U, mode, 12.0), level(TWICE, mode, 30.0), on_i];
+    // The red lines of the levels, and the words that are seen.
+    let red = |s: &egui::Shape| matches!(s, egui::Shape::LineSegment { points, stroke } if points[0].y == points[1].y && matches!(&stroke.color, egui::epaint::ColorMode::Solid(c) if *c == Color32::from_rgb(255, 100, 100)));
+    let lines = |h: &Harness| -> Vec<String> { h.shapes.iter().filter(|c| red(&c.shape)).map(|c| format!("{:?}", c.shape.visual_bounding_rect())).collect() };
+    let value = |h: &Harness| h.doc().mark_words(&h.doc().marks[0]);
+    let come = |h: &mut Harness| {
+        for _ in crate::testkit::patience() {
+            h.idle(1);
+            if ![U, TWICE].iter().any(|&k| h.doc().values_of(k).working()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        h.idle(1);
+    };
+    come(&mut h);
+    let (there, was) = (lines(&h), h.doc().marks.clone());
+    assert_eq!((there.len(), value(&h).as_str()), (3, "20 %"));
+    {
+        let _none = Harmonics::test_no_threads();
+        h.app.docs[0].harmonics = Harmonics::default();
+        h.idle(2);
+        assert!(h.doc().values_of(U).working());
+        assert_eq!((lines(&h).len(), value(&h).as_str()), (1, "—"), "the one on I alone");
+        // The pointer over the lane finds no level, a tool puts none, and one that is dragged over it stays as it was.
+        let y = h.row(0).y;
+        let on_i = h.shapes.iter().find(|c| red(&c.shape)).unwrap().shape.visual_bounding_rect().center().y;
+        drag(&mut h, Pos2::new(700.0, on_i), Pos2::new(700.0, y));
+        assert!(h.doc().marks != was, "the pointer has it");
+        assert!(h.doc().marks[..3] == was[..3] && matches!(h.doc().marks[3].kind, MarkKind::Level { chan: I, mode: ValueMode::Instant, .. }), "it is on I still: {:?}", h.doc().marks[3]);
+        h.app.undo();
+        assert_eq!(h.doc().marks, was);
+        h.app.docs[0].marks.remove(3);
+        for dy in [-20.0, 0.0, 20.0] {
+            h.frame(vec![egui::Event::PointerMoved(Pos2::new(700.0, y + dy))]);
+            h.idle(1);
+            assert_ne!(h.doc().comment_hot, Some(1));
+        }
+        h.app.docs[0].comment_mode = 2;
+        h.button(Pos2::new(700.0, y), egui::PointerButton::Primary);
+        h.app.docs[0].comment_mode = 0;
+        assert_eq!(h.doc().marks, was[..3]);
+        // A lane in limits has its height already.
+        assert!(h.app.docs[0].set_shown_window(U, 0.0, 24.0));
+        h.idle(2);
+        assert_eq!(lines(&h).len(), 1);
+        h.app.docs[0].set_window_of(U, None);
+        h.app.docs[0].marks = was.clone();
+    }
+    come(&mut h);
+    assert_eq!((lines(&h), value(&h).as_str()), (there, "20 %"));
+    assert_eq!(h.doc().marks, was);
 }
