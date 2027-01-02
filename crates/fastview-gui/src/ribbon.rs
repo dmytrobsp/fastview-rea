@@ -855,7 +855,8 @@ impl App {
         let font = egui::FontId::proportional(crate::dpi::font(11.0));
         let o = painter.layout_no_wrap("O".into(), font.clone(), Color32::BLACK).size();
         for (keys, target) in crate::keytips::tips(level) {
-            let Some(&(_, r, enabled)) = self.geo.kt_rects.iter().find(|(t, ..)| *t == target) else { continue };
+            // (A row of the cut File menu that is scrolled away has its key, not its tip.)
+            let Some(&(_, r, enabled)) = self.geo.kt_rects.iter().find(|(t, r, _)| *t == target && r.is_positive()) else { continue };
             let ink = if enabled { crate::theme::TEXT } else { crate::theme::TEXT.gamma_multiply(0.4) };
             let g = painter.layout_no_wrap(crate::keytips::Keytips::label(&keys), font.clone(), ink);
             let size = egui::vec2(g.size().x.max(o.x) + 10.0, g.size().y.max(o.y) + 2.0).round();

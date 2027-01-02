@@ -30,13 +30,13 @@ mod snapping;
 mod timezoom;
 use input::*;
 use paint::*;
-#[cfg(test)]
-use menu::*;
 pub use input::{visor_key_presses, ChanDrag, MOVE_DROP_CURSOR};
 #[cfg(test)]
 pub use input::drop_picture;
 pub use menu::{LaneMenu, LaneMenuKind};
 pub(crate) use menu::{count_label, name_part_key};
+#[cfg(test)]
+pub(crate) use menu::lane_menu_id;
 #[cfg(test)]
 pub(crate) use menu::{AxisCmd, MenuCmd};
 pub use paint::OscView;
