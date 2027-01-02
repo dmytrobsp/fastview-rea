@@ -24,6 +24,17 @@ pub enum CommentKind {
     Kept(Box<fvb_core::recset::CommentRec>),
 }
 
+impl CommentKind {
+    /// Whether it is on the channel `k`.
+    pub(crate) fn is_on(&self, k: ChanKey) -> bool {
+        match *self {
+            CommentKind::Level { chan, .. } => chan == k,
+            CommentKind::Area { chan_from, chan_to, .. } => chan_from == k || chan_to == k,
+            CommentKind::Moment { .. } | CommentKind::Kept(_) => false,
+        }
+    }
+}
+
 /// A review element's own number, given once and not saved: a copy of the element has it too. It says which one this is,
 /// not what it is like, so elements are equal whatever their numbers.
 #[derive(Debug, Clone, Copy)]

@@ -24,6 +24,8 @@ pub struct FormulaPage {
     pub edit: Option<(usize, usize, String)>,
     /// A message box over the sheet (`MSG_BAD_NAME` / `MSG_NAME_TAKEN`, MB_ICONERROR).
     pub alert: Option<&'static str>,
+    /// The name the refused one is like, for the box.
+    pub alike: String,
 }
 
 /// The `.frm` filter (`formula-filter-frm`): the file dialog's name for `.frm` files (the pattern is file syntax).
@@ -66,15 +68,25 @@ impl App {
     /// The name check of an in-place edit of column 0: a
     /// leading letter (`MSG_BAD_NAME`), not a channel of the record nor another row
     /// (`MSG_NAME_TAKEN`, case-sensitive — so re-confirming a computed channel's own
-    /// name is refused too).
-    fn fp_name_error(&self, row: usize, name: &str) -> Option<&'static str> {
+    /// name is refused too), nor one of these in another letter case, but for the row's own channel
+    /// ([`crate::setfile::MSG_NAME_ALIKE`], with the other name), nor the one a renamed or deleted channel of the record has in the file ([`MSG_NAME_IN_FILE`]
+    /// of `setfile`).
+    fn fp_name_error(&self, row: usize, name: &str) -> Option<(&'static str, String)> {
         if !name.chars().next().is_some_and(char::is_alphabetic) {
-            return Some(af::MSG_BAD_NAME);
+            return Some((af::MSG_BAD_NAME, String::new()));
         }
         let d = self.active_doc()?;
-        let taken = d.osc.analog.iter().map(|c| c.id.as_str()).chain(d.osc.digital.iter().map(|c| c.id.as_str())).chain(d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]));
-        let other_row = self.formula_page.rows.iter().enumerate().any(|(i, r)| i != row && r.0 == name);
-        (taken.into_iter().any(|n| n == name) || other_row).then_some(af::MSG_NAME_TAKEN)
+        let of_record = d.osc.analog.iter().map(|c| c.id.as_str()).chain(d.osc.digital.iter().map(|c| c.id.as_str()));
+        let computed = d.computed.iter().flat_map(|c| [(c.name.as_str(), c.def_name()), (c.def_name(), c.def_name())]);
+        let rows = self.formula_page.rows.iter().enumerate().filter(|(i, _)| *i != row).map(|(_, r)| r.0.as_str());
+        if of_record.clone().chain(computed.clone().map(|c| c.0)).chain(rows.clone()).any(|n| n == name) {
+            return Some((af::MSG_NAME_TAKEN, String::new()));
+        }
+        let own = self.formula_page.rows.get(row).map(|r| r.0.as_str());
+        if let Some(n) = of_record.chain(computed.filter(|c| Some(c.1) != own).map(|c| c.0)).chain(rows).find(|n| crate::setfile::same_name(n, name)) {
+            return Some((crate::setfile::MSG_NAME_ALIKE, n.to_string()));
+        }
+        d.hidden_file_names().iter().any(|n| crate::setfile::same_name(n, name)).then(|| (crate::setfile::MSG_NAME_IN_FILE, String::new()))
     }
 
     /// End the in-place edit: the text goes into the cell (a
@@ -85,8 +97,8 @@ impl App {
             return;
         }
         if col == 0 {
-            if let Some(e) = self.fp_name_error(row, &text) {
-                self.formula_page.alert = Some(e);
+            if let Some((e, alike)) = self.fp_name_error(row, &text) {
+                (self.formula_page.alert, self.formula_page.alike) = (Some(e), alike);
                 return;
             }
         }
@@ -171,6 +183,14 @@ impl App {
             d.set.modified = true;
             d.channels_changed();
         }
+        let rows = match self.active_doc_mut() {
+            Some(d) => {
+                let new = d.rows_beside_channels(rows.clone());
+                d.note_names(rows.iter().zip(&new).map(|(a, b)| (a.0.as_str(), b.0.as_str())));
+                new
+            }
+            None => rows,
+        };
         let p = &mut self.formula_page;
         p.rows = rows;
         p.selected = None;
@@ -189,6 +209,8 @@ impl App {
         let Some(d) = self.active_doc_mut() else { return };
         d.sync_flagged_names();
         let before = d.computed.clone();
+        let hidden = d.hidden_file_names();
+        let mut named: Vec<(String, String)> = Vec::new();
         for (ri, (name, formula)) in rows.iter().enumerate() {
             let found = d.computed.iter().position(|c| c.def_name() == *name).or_else(|| {
                 let l = name.to_lowercase();
@@ -211,7 +233,11 @@ impl App {
             let tail: Vec<String> = rows[ri + 1..].iter().map(|r| r.0.clone()).collect();
             match d.eval_formulas_before(&existing, &batch, &tail, show_primary) {
                 Ok(mut added) => {
-                    let c = added.remove(0);
+                    let mut c = added.remove(0);
+                    if found.is_none() {
+                        c.name = d.beside_file_names(c.name, &hidden);
+                        named.push((name.clone(), c.name.clone()));
+                    }
                     match found {
                         Some(i) => {
                             let cc = &mut d.computed[i];
@@ -240,6 +266,7 @@ impl App {
                 }
             }
         }
+        d.note_names(named.iter().map(|(a, b)| (a.as_str(), b.as_str())));
         // The rows are channels now.
         d.loose_defs.clear();
         // The batch done, groups whose member is gone dissolve.

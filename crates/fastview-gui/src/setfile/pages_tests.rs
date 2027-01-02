@@ -40,7 +40,7 @@ fn a_utf8_record_shown_in_another_page_keeps_its_names() {
                     let mut app = reads(&source(dir.path(), file(2013, DataFormat::Int16), cff, true), Encoding::Cp1251);
                     app.apply_codepage(0, page);
                     match change {
-                        "renamed" => _ = crate::chandlg::rename_noted(&mut app.docs[0], ChanKey::Analog(1), "Струм фази «А»").unwrap(),
+                        "renamed" => app.rename_channel(0, ChanKey::Analog(1), "Струм фази «А»").unwrap(),
                         "computed" => _ = app.append_computed(&[("Сума".into(), "Ua*2".into())]).unwrap(),
                         _ => {}
                     }
@@ -116,7 +116,7 @@ fn a_new_name_that_would_read_as_utf8_is_read_back() {
         std::fs::write(&path, text).unwrap();
         let mut app = reads(&path, Encoding::Cp1251);
         let at = if change == "renamed" {
-            crate::chandlg::rename_noted(&mut app.docs[0], ChanKey::Analog(1), "Лі").unwrap();
+            app.rename_channel(0, ChanKey::Analog(1), "Лі").unwrap();
             1
         } else {
             app.append_computed(&[("Лі".into(), "Ua*2".into())]).unwrap();

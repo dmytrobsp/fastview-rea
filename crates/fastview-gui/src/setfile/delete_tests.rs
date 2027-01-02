@@ -831,27 +831,33 @@ fn a_channel_comes_back_in_the_values_shown_now() {
     assert!(app.docs[0].chans.iter().all(|c| !c.primary));
 }
 
-/// What named a deleted channel together with another one names that one by the name it has when they come back.
+/// What named a deleted channel together with others names them as they were called then, and after the redo as they are.
 #[test]
-fn a_channel_renamed_since_is_named_by_its_new_name() {
+fn a_rename_after_a_deletion_and_both_undone() {
     let (mut app, _dir) = furnished();
+    let was = all_of(&app);
     delete(&mut app, &["Ub"], true);
+    let deleted = all_of(&app);
     for (old, new) in [("Uc", "Third"), ("Ia", "Current")] {
         let k = at(&app.docs[0], old);
-        crate::chandlg::rename_noted(&mut app.docs[0], k, new).unwrap();
-        app.rename_channel(0, old, new);
+        app.rename_channel(0, k, new).unwrap();
     }
-    app.undo();
-    let d = &app.docs[0];
-    let pairs = |v: &[ChanPair]| v.iter().map(|p| format!("{} {}", p.a, p.b)).collect::<Vec<_>>();
-    assert_eq!((pairs(&d.rx_pairs), pairs(&d.dif_pairs)), (["Ua Third", "Ub Third", "Third Current"].map(String::from).to_vec(), ["Current Ub", "Current Y"].map(String::from).to_vec()));
-    assert_eq!(pairs(&app.insts[PaneId { n: 1, ..PaneId::CIRCLE }].chans[&d.serial].rx_pairs), ["Ub Current", "Ua Current"]);
-    let area = CommentKind::Area { chan_from: Analog(1), chan_to: Analog(2), from: 3, to: 9 };
-    assert!(d.comments.iter().any(|c| c.kind == area), "{:?}", d.comments);
+    let renamed = all_of(&app);
+    for _ in 0..2 {
+        app.undo();
+        app.undo();
+        same(&all_of(&app), &deleted);
+        app.undo();
+        same(&all_of(&app), &was);
+        app.redo();
+        app.redo();
+        app.redo();
+        same(&all_of(&app), &renamed);
+    }
 }
 
 /// The record with Cyrillic names, read in 1251.
-fn cyrillic() -> (App, tempfile::TempDir) {
+pub(super) fn cyrillic() -> (App, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let path = record(dir.path(), "own");
     let mut cfg = std::fs::read_to_string(&path).unwrap();

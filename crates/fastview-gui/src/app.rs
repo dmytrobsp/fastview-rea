@@ -17,7 +17,7 @@ pub(crate) use crate::oscgeom::TimeUnit;
 mod computed;
 mod groups;
 mod history;
-pub(crate) use history::free_name;
+pub(crate) use history::{free_name, Ident};
 pub use computed::ComputedChans;
 pub use groups::PressedRow;
 use groups::{Chrome, DialogSlots, DockUi, FrameGeo, MdiUi, ViewDrags};
@@ -1111,6 +1111,8 @@ pub struct Doc {
     /// name no longer resolves is dissolved after a formula evaluation.
     /// Membership itself is the channels' `group`.
     pub group_names: std::collections::BTreeMap<u32, Vec<Vec<u8>>>,
+    /// Computed channels that got another name than the one asked for, to be told ([`Doc::note_names`]).
+    pub new_names: Vec<(String, String)>,
     /// Comment placement tool: 0 off, 1 time mark,
     /// 2 level line, 3 area (one-shot).
     pub comment_mode: u8,
@@ -1343,6 +1345,7 @@ impl Doc {
             dc_mean,
             digital_visible,
             hide_memo: Default::default(),
+            new_names: Vec::new(),
             dig_flags: Vec::new(),
             codepage: Encoding::Cp1251,
             cp_raw: None,
@@ -1737,6 +1740,7 @@ impl Doc {
         }
         let (len0, loose0) = (self.computed.len(), self.loose_defs.clone());
         let mut created: Vec<String> = Vec::new();
+        let hidden = if create_loose && !self.loose_defs.is_empty() { self.hidden_file_names() } else { Vec::new() };
         let mut walk = || -> Result<(), fvb_core::expr::FormulaError> {
             for (si, def) in seq.iter().enumerate() {
                 let tail: Vec<String> = names[si + 1..].iter().cloned().chain(new_names.iter().cloned()).collect();
@@ -1755,15 +1759,16 @@ impl Doc {
                     Def::Loose(i) if create_loose => {
                         let (name, formula) = self.loose_defs[*i].clone();
                         let mut out = self.eval_formulas_before(&done, &[(name, formula)], &tail, show_primary)?;
-                        let Some(c) = out.pop() else { continue };
+                        let Some(mut c) = out.pop() else { continue };
+                        c.name = self.beside_file_names(c.name, &hidden);
                         let place = self.kind0_order().len();
                         let color = channel_color(&c.name, "", place);
                         let mut cc = Computed::new(c.name.clone(), c.formula.clone(), Vec::new(), color);
                         cc.unit.clone_from(&c.unit);
-                        created.push(c.name.clone());
                         cc.take_values(c);
                         cc.order = self.new_lane_number();
                         self.computed.push(cc);
+                        created.push(self.loose_defs[*i].0.clone());
                         let j = self.computed.len() - 1;
                         self.reflag_computed(j);
                         done.push(self.computed[j].as_core());
@@ -1783,16 +1788,24 @@ impl Doc {
                 // No roll-back: the channels made stay, registered as a new channel is
                 // (frequency candidates, colours); their rows are no longer definitions without a channel.
                 self.loose_defs.retain(|(n, _)| !created.contains(n));
+                self.rows_named(&created, len0);
                 self.channels_changed();
             }
             return Err(e);
         }
         if !created.is_empty() {
             self.loose_defs.retain(|(n, _)| !created.contains(n));
+            self.rows_named(&created, len0);
             self.channels_changed();
         }
         self.prune_groups();
         Ok(())
+    }
+
+    /// The rows `rows` of the formula editor are the computed channels from `at` on now.
+    fn rows_named(&mut self, rows: &[String], at: usize) {
+        let names: Vec<String> = self.computed[at..].iter().map(|c| c.name.clone()).collect();
+        self.note_names(rows.iter().zip(&names).map(|(a, b)| (a.as_str(), b.as_str())));
     }
 
     /// A formula channel showing an AliasName is also there to the later definitions under its definition's name, so
@@ -2225,7 +2238,8 @@ pub enum UndoStep {
     /// A change of the record ([`DocSnapshot`]).
     Record(Box<DocSnapshot>),
     /// A change of the lanes' heights, places or display limits, of the document's lane height or of the panel's width (#394);
-    /// of the channels combined (#556), their colours and names' formats, and of the added time axes.
+    /// of the channels combined (#556), hidden and shown again or given another name (#655), their colours and names'
+    /// formats, and of the added time axes.
     View(crate::lanesize::ViewStep),
     /// A load of the settings from a file (#478): the document's settings on the other side of it.
     Settings(Box<crate::setfile::SettingsSnapshot>),
@@ -2349,7 +2363,7 @@ impl DocSnapshot {
             v_shown: _, visor_last: _, v1_placed: _, comment_mode: _, hscroll_pos: _, vscroll: _, vbar_pos: _, diff_band: _,
             hide_memo: _, print_ticks: _,
             // Flags and messages of a recompute or an open under way, and a box that shows once per record.
-            batch_makes_rows: _, batch_error: _, open_alerts: _, bad_name_noted: _,
+            batch_makes_rows: _, batch_error: _, new_names: _, open_alerts: _, bad_name_noted: _,
             // The history itself.
             undo: _, redo: _,
             #[cfg(test)]
@@ -2391,6 +2405,11 @@ impl DocSnapshot {
     /// The names of the record, read in `read`, are read in the code page `cp` ([`Doc::read_names_again`]), as an undo would
     /// have them now.
     pub(crate) fn names_read_in(&mut self, read: Encoding, cp: Encoding) {
+        self.as_doc(read, cp, Doc::read_names_again);
+    }
+
+    /// `of` the channels of the snapshot in a document whose names were read in `read` and are shown in `cp`.
+    pub(crate) fn as_doc<T>(&mut self, read: Encoding, cp: Encoding, of: impl FnOnce(&mut Doc) -> T) -> T {
         let mut d = Doc::shell(self.osc.header(), String::new());
         (d.read_enc, d.codepage) = (read, cp);
         let swap = |s: &mut DocSnapshot, d: &mut Doc| {
@@ -2405,8 +2424,9 @@ impl DocSnapshot {
             std::mem::swap(&mut s.keys, &mut d.set.keys);
         };
         swap(self, &mut d);
-        d.read_names_again();
+        let out = of(&mut d);
         swap(self, &mut d);
+        out
     }
 
     /// Puts the fields back into `d`, and nothing else: what depends on them is [`App::restore_with`]'s, which has
@@ -2755,15 +2775,20 @@ impl Doc {
         // whole list: the older formula channels take the current values
         // and correction too; an old one failing aborts the batch
         // — its box, nothing added.
-        let new_names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), batch);
+        let asked = batch;
+        let batch = &d.beside_the_file(batch.to_vec())[..];
+        let new_names = d.batch_names(batch);
         let before = (d.computed.len(), d.loose_defs.clone());
         if let Err(e) = d.try_reevaluate_formulas_before(show_primary, &new_names) {
             return Err(e.text(&crate::i18n::tr_with));
         }
         let existing: Vec<_> = d.computed.iter().map(Computed::as_core).collect();
         match d.eval_formulas(&existing, batch, show_primary) {
-            Ok(added) => {
+            Ok(mut added) => {
                 let n0 = d.computed.len();
+                let hidden = d.hidden_file_names();
+                added.iter_mut().for_each(|c| c.name = d.beside_file_names(std::mem::take(&mut c.name), &hidden));
+                d.note_names(asked.iter().zip(&added).map(|(a, c)| (a.0.as_str(), c.name.as_str())));
                 let names = added.iter().map(|c| c.name.clone()).collect();
                 for (k, c) in added.into_iter().enumerate() {
                     let color = channel_color(&c.name, "", d.osc.analog.len() + n0 + k);
@@ -3300,12 +3325,12 @@ impl App {
             }
             Command::HideLanes(k) => {
                 if let Some(d) = self.active_doc_mut() {
-                    d.hide_toggle(k);
+                    d.lane_step(|d| d.hide_toggle(k));
                 }
             }
             Command::SetHidden(k, hide) => {
                 if let Some(d) = self.active_doc_mut() {
-                    d.hide_set(k, hide);
+                    d.lane_step(|d| d.hide_set(k, hide));
                 }
             }
             Command::OpenPath(p) => self.load_comtrade_path(&p),
@@ -4028,6 +4053,8 @@ impl App {
         // The lanes' heights, places and limits change by lane steps only, how the channels are shown by no step: a record step
         // does not take them back. Nor does it the computed channels made, changed and deleted since.
         let mut back = std::mem::take(&mut s.dropped);
+        let by_place = d.record_by_place(&s);
+        let room = d.make_room_for(&mut s, by_place, sweep.is_some());
         let view = d.lane_view_state();
         let live = d.live(&s, sweep.is_some());
         let (own, other) = (std::mem::take(&mut s.own), std::mem::take(&mut s.other));
@@ -4035,27 +4062,23 @@ impl App {
         // The channels taken for the phases: in a list as long they have their places, in another one they are found by
         // what tells them apart.
         let record = d.record_idents(false);
+        let (on, seqs): (Vec<_>, Vec<u64>) = (d.record_idents(by_place), d.computed.iter().map(|c| c.seq).collect());
         let phases = [d.analysis.u_abc, d.analysis.i_abc].map(|p| p.map(|i| Some(record.get(i?)?.1.clone())));
-        let mut hviz_names = d.hviz_names();
-        let mut comment_names = d.comment_names();
-        // (By what tells the channels apart: the two sides of a load may have other copies.)
-        let by_place = d.set.keys.is_empty() && same_channels;
-        let called: Vec<(history::Ident, String)> = d.record_idents(by_place).into_iter().map(|(k, id)| (id, d.key_name(k))).collect();
+        let (hviz_names, comment_names) = (d.hviz_names(), d.comment_names());
         let (front, back_places) = (d.front, s.carried.take());
         let longer = crate::places::longer(&d.osc, &s.osc);
         let time = std::mem::take(&mut d.osc.time);
         s.put(d);
         // (Before anything is told by its name.)
         d.read_names_again();
-        let moved = d.rejoin(live, &own, &other, sweep.is_some());
-        for (k, new) in &moved.renamed_here {
-            for (_, name) in d.hviz.iter().zip(&mut hviz_names).filter(|(h, _)| h.chan == Some(*k)) {
-                *name = Some(new.clone());
-            }
-        }
-        for (c, names) in d.comments.iter().zip(&mut comment_names) {
-            crate::setfile::follow_names(&c.kind, names, &moved.renamed_here);
-        }
+        let mut moved = d.rejoin(live, &own, &other, sweep.is_some());
+        moved.gave_way = room;
+        // What is on a channel goes by the channel: a load may call it otherwise, and its copies come and go, so that neither
+        // its name nor its place tells it.
+        let places = d.record_places(by_place);
+        let of_record = on.into_iter().filter_map(|(k, id)| Some((k, *places.get(&id)?)));
+        let computed = seqs.iter().enumerate().filter_map(|(j, seq)| Some((ChanKey::Computed(j), ChanKey::Computed(d.computed.iter().position(|c| c.seq == *seq)?))));
+        let moved_to: Vec<(ChanKey, ChanKey)> = of_record.chain(computed).collect();
         if !same_channels {
             let places = d.record_places(false);
             let [u, i] = phases.map(|p| p.map(|id| if let ChanKey::Analog(i) = *places.get(&id?)? { Some(i) } else { None }));
@@ -4070,20 +4093,17 @@ impl App {
             lanes.forget_formulas(d, &own);
             d.put_lane_view_state(&lanes);
         }
-        // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
-        // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
-        // level / area comment the same way, or is dropped.
-        // (A computed channel that stayed has its name, but for those a load's names have put aside.)
-        let places = d.record_places(by_place);
-        let renamed: Vec<(String, ChanKey)> = called.into_iter().filter_map(|(id, old)| Some((old, *places.get(&id)?))).filter(|(old, k)| d.key_name(*k) != *old).collect();
-        d.rebind_hviz(hviz_names, false, &renamed);
+        d.deselect_hidden();
+        // The channel lists were swapped: a horizontal visor goes back to its channel, else to the one of its name (a merged
+        // channel was a pasted lane), or is "never placed"; a level / area comment the same way, or is dropped.
+        d.rebind_hviz(hviz_names, false, &moved_to);
         let gone = |c: &crate::comments::Comment| match &c.kind {
             crate::comments::CommentKind::Level { chan, .. } => formulas.contains(chan),
             crate::comments::CommentKind::Area { chan_from, chan_to, .. } => formulas.contains(chan_from) || formulas.contains(chan_to),
             crate::comments::CommentKind::Kept(_) => marks.iter().any(|m| m.same(c.id)),
             crate::comments::CommentKind::Moment { .. } => false,
         };
-        let dropped = d.rebind_comments(comment_names, &renamed, gone);
+        let dropped = d.rebind_comments(comment_names, &moved_to, gone);
         // Over a merge: the dropped comments keep the places of the record left, the ones put back have those of this one.
         let carried = (front != d.front || time != d.osc.time).then(|| {
             let to = std::mem::take(&mut d.osc.time);
@@ -4145,8 +4165,8 @@ impl App {
     /// redid a merge (#537).
     /// A settings load gives back the settings from before it, everything read from them included, and marks the
     /// document modified (#478); a record comment typed since stays (#521).
-    /// A rename is no undo step, and no step but a settings load's takes one back (or does it again); what named the
-    /// channel on the diagrams follows then ([`App::carry_restored_names`]).
+    /// A rename is a step of its own (#655); of the others a settings load's takes names back (or gives them again). What
+    /// named the channel on the diagrams follows ([`App::carry_restored_names`]).
     /// A lane step gives its lanes their heights, places and limits from before it, a panel step the panel its width, a height
     /// step the document its lane height (#394); neither touches anything else (#638).
     pub fn undo(&mut self) {
@@ -4169,6 +4189,9 @@ impl App {
         }
         let d = &mut self.docs[ai];
         let Some(step) = (if back { d.undo.pop() } else { d.redo.pop() }) else { return };
+        if self.status == std::mem::take(&mut self.setfile.told) {
+            self.status.clear();
+        }
         // (A settings step has the pages as they were with its names.)
         let picks = if matches!(step, UndoStep::Record(_) | UndoStep::Delete(_)) { d.page_picks(None) } else { Vec::new() };
         let other = match step {
@@ -4176,9 +4199,12 @@ impl App {
                 let mut cur = Self::snapshot_of_doc(d);
                 d.set.modified |= d.rec_diff != snap.rec_diff;
                 let left = Self::restore(d, *snap);
-                (cur.dropped, cur.carried, cur.own) = (left.dropped, left.carried, left.moved.went);
+                (cur.dropped, cur.carried) = (left.dropped, left.carried);
                 d.set.modified |= d.hdr_file_bytes() != d.hdr_saved || !d.pending.is_empty();
                 d.forget_undone_paste();
+                self.rename_on_diagrams(serial, &left.moved.gave_way);
+                self.tell_renamed(&left.moved.names());
+                cur.own = left.moved.went;
                 UndoStep::Record(Box::new(cur))
             }
             UndoStep::View(mut v) => {
@@ -4189,6 +4215,23 @@ impl App {
                     }
                     crate::lanesize::ViewStep::Panel { before, after } => d.set_panel_w(if back { *before } else { *after }),
                     crate::lanesize::ViewStep::Height { before, after } => d.set_y_analog(if back { *before } else { *after }),
+                    crate::lanesize::ViewStep::Name(n) => {
+                        let digital = n.of_discrete();
+                        match d.step_name(n, back) {
+                            crate::setfile::Given::Name(name, room) => {
+                                self.rename_on_diagrams(serial, &room);
+                                if !digital {
+                                    self.rename_channels(ai, std::slice::from_ref(&name));
+                                }
+                                self.tell_renamed(&room.into_iter().chain(n.otherwise(back, &name.1)).collect::<Vec<_>>());
+                            }
+                            crate::setfile::Given::Unsayable => {
+                                self.status = tr("status-name-kept");
+                                self.setfile.told.clone_from(&self.status);
+                            }
+                            crate::setfile::Given::Nothing => {}
+                        }
+                    }
                 }
                 UndoStep::View(v)
             }
@@ -4207,6 +4250,24 @@ impl App {
         // A formula channel evaluated anew since may have got its limits back.
         d.settle_formula_limits(&[]);
         if back { d.redo.push(other) } else { d.undo.push(other) }
+    }
+
+    /// The status line says which channels an undo or a redo gave other names, as the ones they had are taken: `names`, the
+    /// old one and the new one of each.
+    pub(crate) fn tell_renamed(&mut self, names: &[(String, String)]) {
+        if !names.is_empty() {
+            let names = names.iter().map(|(old, new)| format!("«{old}» → «{new}»")).collect::<Vec<_>>().join(", ");
+            self.status = tr_args("status-renamed", &[("names", names.into())]);
+            self.setfile.told.clone_from(&self.status);
+        }
+    }
+
+    /// So it says of the computed channels of document `ai` made since the last frame, or at its open ([`Doc::note_names`]).
+    pub(crate) fn tell_new_names(&mut self, ai: usize) {
+        if !self.docs[ai].new_names.is_empty() {
+            let names = std::mem::take(&mut self.docs[ai].new_names);
+            self.tell_renamed(&names);
+        }
     }
 
     /// Append computed channels to the active record, evaluated in order in
@@ -6307,8 +6368,8 @@ mod undo_gap_tests {
         assert!(!can_split(&mut app, A0));
     }
 
-    /// #517: the names are the file's, which a rename leaves: a renamed member and the undo across the rename, which leaves it
-    /// too, keep the group through the next evaluation.
+    /// #517: the names are the file's, which a rename leaves: a renamed member, and the undo of a rename, keep the group through
+    /// the next evaluation.
     #[test]
     fn a_renamed_member_stays_in_its_group_across_the_undo() {
         let dir = tempfile::tempdir().unwrap();
@@ -6323,7 +6384,8 @@ mod undo_gap_tests {
         d.lane_step(Doc::split_selected);
         crate::chandlg::rename(app.active_doc_mut().unwrap(), A1, "Phase B").unwrap();
         app.undo();
-        assert_eq!((doc(&app).osc.analog[0].id.as_str(), doc(&app).osc.analog[1].id.as_str()), ("Phase A", "Phase B"), "a rename is no step");
+        assert_eq!((doc(&app).osc.analog[0].id.as_str(), doc(&app).osc.analog[1].id.as_str()), ("Phase A", "Ub"), "a rename is a step");
+        app.undo();
         assert_eq!(doc(&app).group_names, names);
         app.active_doc_mut().unwrap().prune_groups();
         assert!(can_split(&mut app, A0) && can_split(&mut app, A1), "still combined");
