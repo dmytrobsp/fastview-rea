@@ -29,7 +29,8 @@ pub fn made_channel(osc: &Oscillogram, name: &str, unit: &str, values: &[f64]) -
         per_second: norm.per_second,
         a: 1.0,
         b: 0.0,
-        skew: 0.0,
+        // (At the record's times.)
+        skew: osc.common_skew,
         primary: 1.0,
         secondary: 1.0,
         primary_tok: String::new(),

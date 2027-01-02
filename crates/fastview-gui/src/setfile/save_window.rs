@@ -1,6 +1,7 @@
 //! The window of every Save As, before the system's file dialog (#624): the standard's revision, the data-file type, the kind of
 //! file, what becomes of the vector channels, and what the present choice cannot keep.
 
+use super::complex;
 use super::new_record::is_ohm;
 use super::{ComplexAs, SaveHow, Then};
 use crate::app::{App, Doc};
@@ -38,6 +39,8 @@ pub struct Told {
     /// those without a formula.
     complex: Vec<usize>,
     asked: Vec<usize>,
+    /// The waves that have a formula for their angle, as their channels have several skews.
+    mixed: Vec<usize>,
     names: [String; 2],
     /// The notes for each choice there has been, and whether they are all there are ([`Told::look`]).
     notes: Vec<(SaveHow, Vec<String>, bool)>,
@@ -133,13 +136,11 @@ impl SaveWindow {
         // The times are those after the merge.
         let mut light = if waits && long { d.merged_header() } else { None };
         let timed = types_kept(light.as_mut().unwrap_or(&mut merged.as_deref_mut().unwrap_or(d).osc));
-        let whole = merged.as_deref().unwrap_or(d);
-        let complex = whole.complex_formulas();
-        let asked = whole.angle_used(&complex);
-        let names = whole.complex_names(&asked, &complex);
+        let mut told = Told { own, complex: Vec::new(), asked: Vec::new(), mixed: Vec::new(), names: Default::default(), notes: Vec::new(), found: Vec::new(), long, merged: Copied(None) };
+        told.take_vectors(merged.as_deref().unwrap_or(d));
         let how = SaveHow { file: own, complex: ComplexAs::One };
         let cff = cff && own.rev >= LAST;
-        let told = Told { own, complex, asked, names, notes: Vec::new(), found: Vec::new(), long, merged: Copied(merged) };
+        told.merged = Copied(merged);
         let mut w = SaveWindow { how, cff, own_cff: cff, timed, beforehand: false, told, fresh: true, news: None, then };
         w.look(d, page);
         let whole = FileType { rev: LAST, data: DataFormat::Float32 };
@@ -214,6 +215,14 @@ impl SaveWindow {
 }
 
 impl Told {
+    /// The vector channels are those of `d`.
+    fn take_vectors(&mut self, d: &Doc) {
+        let kinds = d.kinds();
+        (self.complex, self.mixed) = (complex::of_kind(&kinds, complex::Kind::Complex), complex::of_kind(&kinds, complex::Kind::Mixed));
+        self.asked = d.angle_used(&self.complex);
+        self.names = d.complex_names(&self.asked, &self.complex);
+    }
+
     /// The notes of the choice `how`, found when it is made first. Without `all` what takes long on a long record is left out:
     /// the merge of a paste that waits, and a save tried to know which angles are lost.
     pub(super) fn look(&mut self, how: SaveHow, d: &mut Doc, page: Encoding, all: bool) {
@@ -221,11 +230,12 @@ impl Told {
             return;
         }
         if all && self.merged.0.is_none() && !d.pending.is_empty() {
-            self.merged = Copied(d.merged());
-            if let Some(m) = &self.merged.0 {
-                (self.complex, self.found) = (m.complex_formulas(), Vec::new());
-                self.asked = m.angle_used(&self.complex);
+            let merged = d.merged();
+            if let Some(m) = &merged {
+                self.take_vectors(m);
+                self.found = Vec::new();
             }
+            self.merged = Copied(merged);
         }
         // (In the record's own type a paste says something only when it is an impedance.)
         let ohms = d.pending.iter().any(|p| p.pasted.channel.as_ref().is_ok_and(|c| is_ohm(c.file_unit())));
@@ -254,10 +264,11 @@ impl Told {
         let found = &mut self.found[at].1;
         out.extend(d.ohm_notes(&found.limits));
         // After a merge a curve may be another one than its formula gives, in any type.
-        let mixed = d.rec_diff.any();
+        let merged = d.rec_diff.any();
+        // The channels that go as one and get their angle by a formula.
+        let one: Vec<usize> = self.complex.iter().copied().filter(|j| how.complex == ComplexAs::One || !self.asked.contains(j)).chain(self.mixed.iter().copied()).collect();
         let (Some(old), Some(from)) = (old, from) else {
-            let one = self.complex.iter().any(|j| how.complex == ComplexAs::One || !self.asked.contains(j));
-            if found.lost.is_none() && (!mixed || !one && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
+            if found.lost.is_none() && (!merged || one.is_empty() && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
                 found.lost = Some(String::new());
             }
             if found.lost.is_none() && tried {
@@ -279,9 +290,8 @@ impl Told {
         }
         // An angle is lost only where what it is worked out from gets another scale, or is rounded; the whole save is tried for
         // that. (What FLOAT32 rounds is little, but not beside the noise that a steady channel's phasor is.)
-        let one: Vec<usize> = self.complex.iter().copied().filter(|j| how.complex == ComplexAs::One || !self.asked.contains(j)).collect();
         let anew = |i: usize| found.rounded.contains(&i) || found.limits.iter().any(|l| l.0 == d.osc.analog[i].id);
-        if found.lost.is_none() && (!mixed && d.groups_are_exact() && !d.angles_are_over(&one, &anew) || one.is_empty() && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
+        if found.lost.is_none() && (!merged && d.groups_are_exact() && !d.angles_are_over(&one, &anew) || one.is_empty() && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
             found.lost = Some(String::new());
         }
         if found.lost.is_none() && tried {

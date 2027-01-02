@@ -126,6 +126,19 @@ fn a_fraction_of_the_rate_is_counted() {
     assert_eq!((rec.rate_r, counted(&rec)), (1235.0, 1234.5));
 }
 
+/// Stamps each rounded by itself say a fractional rate, with no rate line too: the whole one is taken only where a recorder has
+/// rounded its step once and counted on, so that all steps are equal.
+#[test]
+fn stamps_say_a_fraction_of_the_rate() {
+    for (rate, hz) in [(1234.5, 0.0), (1234.5, 50.0), (999.6, 0.0), (1200.4, 60.0)] {
+        let rec = record(By::Stamps, rate, hz, 50.0, 0.4);
+        // (Two stamps of a microsecond, N steps apart.)
+        assert!((counted(&rec) / rate - 1.0).abs() < 1e-6 * rate / (N - 1) as f64 * 1.01, "{rate} Hz at {hz} Hz: {}", counted(&rec));
+    }
+    let [h1, rms, angle] = errors(|psi| record(By::Stamps, 1234.5, 0.0, 50.0, psi), 1234.5, 50.0);
+    assert!(h1 < 5e-4 && rms < 5e-4 && angle < 0.05, "H1 {h1}, RMS {rms}, the angle {angle}");
+}
+
 /// Without the correction nothing is another: the window is the same whole number of samples. And the values that 0.11 gave
 /// are there for the curves it saved.
 #[test]

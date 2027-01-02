@@ -12,6 +12,8 @@
 //! will be appended (`uniq`: "3I0", or "3I0_2" when the record
 //! has one).
 
+use crate::gaps::Gaps;
+
 /// What one tab produces.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Generated {
@@ -403,6 +405,10 @@ pub struct ComputedChannel {
     pub phasors: Option<crate::series::Series<num_complex::Complex64>>,
     /// The channel's own rate, 0 for a formula added after the merge.
     pub own_rate: f64,
+    /// Where its samples and its complex series have no value, as they are worked out from samples that a channel lacks. The
+    /// numbers there are what the values held for those give.
+    pub gaps: Gaps,
+    pub phasor_gaps: Gaps,
 }
 
 /// Evaluate `(name, formula)` channels in order on `osc` plus the
@@ -476,8 +482,15 @@ pub fn evaluate_batch_late(
         let n = chans.len();
         let (mut scal, mut cplx) = (Vec::with_capacity(n), Vec::with_capacity(n));
         let (mut all_s, mut all_c) = (true, true);
+        let (mut gaps, mut phasor_gaps) = (Gaps::default(), Gaps::default());
         for i in 0..n {
-            let (s, z) = expr.eval_sample(&ctx, &chans, i).map_err(fail)?;
+            let (s, z, none) = expr.eval_known(&ctx, &chans, i).map_err(fail)?;
+            if none.0 {
+                gaps.add(i);
+            }
+            if none.1 {
+                phasor_gaps.add(i);
+            }
             all_s &= s.is_some();
             all_c &= z.is_some();
             scal.push(s.unwrap_or(0.0));
@@ -486,6 +499,7 @@ pub fn evaluate_batch_late(
         let samples = if all_s {
             scal
         } else if all_c {
+            gaps.clone_from(&phasor_gaps);
             cplx.iter().map(|z| z.re).collect()
         } else {
             // 1070 after the definition's NAME, not
@@ -500,6 +514,8 @@ pub fn evaluate_batch_late(
             samples: samples.into(),
             phasors: all_c.then_some(cplx.into()),
             own_rate: 0.0,
+            gaps,
+            phasor_gaps: if all_c { phasor_gaps } else { Gaps::default() },
         };
         all.push(ch.clone());
         added.push(ch);

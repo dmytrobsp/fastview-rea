@@ -77,15 +77,14 @@ impl Analysis {
     /// [`Analysis::compute_over`] telling `done` each channel whose phasors are in (an open's progress).
     pub fn compute_counted(osc: &Oscillogram, series: &[&[f64]], corr: Option<crate::freqcorr::FreqCorr<'_>>, done: &mut dyn FnMut(usize)) -> Analysis {
         let n = osc.samples_per_cycle().max(2);
-        // Each channel at its own period (else the record's).
-        let own = |i: usize| osc.analog.get(i).map_or(0.0, |c| c.own_rate);
         let phasors: Vec<Series<Complex64>> = series
             .iter()
             .enumerate()
             .map(|(i, x)| {
                 let p = match osc.analog.get(i).and_then(|c| c.known_phasors()) {
                     Some(p) => p.to_vec().into(),
-                    None => crate::freqcorr::sliding_phasors(corr.map(|c| c.at_rate(own(i))), i, x, osc.period_of(own(i)).max(2)).into(),
+                    // At its own period (else the record's).
+                    None => crate::freqcorr::channel_phasors(osc, corr, i, x).into(),
                 };
                 done(i);
                 p

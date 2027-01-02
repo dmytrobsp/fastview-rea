@@ -11,6 +11,12 @@ use tempfile::TempPath;
 const REPLACE: Duration = Duration::from_millis(500);
 const PUT_BACK: Duration = Duration::from_millis(2000);
 
+#[cfg(test)]
+thread_local! {
+    /// The disk is full after so many bytes of a file, on this thread.
+    pub static FULL_AFTER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 /// Writes what a file holds, piece by piece.
 pub type Writer<'a> = Box<dyn FnOnce(&mut dyn Write) -> Result<()> + 'a>;
 
@@ -18,6 +24,42 @@ pub type Writer<'a> = Box<dyn FnOnce(&mut dyn Write) -> Result<()> + 'a>;
 pub enum Content<'a> {
     Bytes(Vec<u8>),
     Written(Writer<'a>),
+}
+
+/// Where a file's bytes go; in a test the disk may be full ([`FULL_AFTER`]).
+struct Disk<'a> {
+    file: &'a mut dyn Write,
+    #[cfg(test)]
+    room: Option<usize>,
+}
+
+impl<'a> Disk<'a> {
+    fn new(file: &'a mut dyn Write) -> Self {
+        Disk {
+            file,
+            #[cfg(test)]
+            room: FULL_AFTER.get(),
+        }
+    }
+}
+
+impl Write for Disk<'_> {
+    fn write(&mut self, bytes: &[u8]) -> Result<usize> {
+        #[cfg(test)]
+        if let Some(room) = &mut self.room {
+            if *room == 0 && !bytes.is_empty() {
+                return Err(ErrorKind::StorageFull.into());
+            }
+            let n = self.file.write(&bytes[..bytes.len().min(*room)])?;
+            *room -= n;
+            return Ok(n);
+        }
+        self.file.write(bytes)
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        self.file.flush()
+    }
 }
 
 /// Writes `files`, all of them or none ([`write_each`]).
@@ -48,14 +90,13 @@ pub fn write_each(files: Vec<(PathBuf, Content)>, place: impl FnOnce() -> Result
             Err(e) => return Err(e),
         };
         let mut t = beside(&file, ".castor-")?;
+        let mut out = std::io::BufWriter::with_capacity(1 << 18, Disk::new(&mut t));
         match content {
-            Content::Bytes(b) => t.write_all(&b)?,
-            Content::Written(write) => {
-                let mut out = std::io::BufWriter::with_capacity(1 << 18, &mut t);
-                write(&mut out)?;
-                out.flush()?;
-            }
+            Content::Bytes(b) => out.write_all(&b)?,
+            Content::Written(write) => write(&mut out)?,
         }
+        out.flush()?;
+        drop(out);
         t.as_file().sync_all()?;
         #[cfg(unix)]
         if let Some(p) = &old {

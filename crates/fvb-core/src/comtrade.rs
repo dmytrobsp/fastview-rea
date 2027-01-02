@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 mod cff;
 mod cfg;
+mod clock;
 mod convert;
 mod dat;
 mod encoding;
@@ -20,8 +21,9 @@ mod size;
 mod startback;
 mod write;
 
-pub use cff::{parse_cff, parse_cff_progress, write_cff, write_cff_to, CffRevisionError, CffSections};
+pub use cff::{cff_with_comment, parse_cff, parse_cff_progress, write_cff, write_cff_to, CffRevisionError, CffSections};
 pub use cfg::{read_int, DataFormat};
+pub use clock::{leap_second_text, time_quality_text};
 pub use convert::{is_single, FileType, OldHeader};
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
 pub use made::{field, made_channel};
@@ -117,7 +119,9 @@ pub struct AnalogChannel {
     /// `samples` go only [`AnalogChannel::value`] and [`AnalogChannel::number`], which know the unit's prefix (#593).
     pub a: f64,
     pub b: f64,
-    /// The skew field, written back with `%g`.
+    /// The skew of the `.cfg` line, written back as it is, µs: how much later than the time of its row each sample was taken.
+    /// What counts of it is [`Oscillogram::counted_skew`] (#467). A channel that is worked out at the record's times has the
+    /// record's [`Oscillogram::common_skew`]; one that a merge resamples keeps its own.
     pub skew: f64,
     pub primary: f64,
     pub secondary: f64,
@@ -140,9 +144,10 @@ pub struct AnalogChannel {
     /// rate R. The rate dialog and the settings load leave it alone.
     pub own_rate: f64,
     /// Per sample, `true` where the file had the missing-data marker
-    /// ([`Rules::missing`]): `samples` holds the previous value there (what
-    /// is shown and analysed), and a save writes the marker back. Empty when
-    /// no sample is missing. A merge resamples every channel and clears it.
+    /// ([`Rules::missing`]): `samples` holds the previous value there, for
+    /// the sums to go on over numbers, what is shown has none
+    /// ([`crate::gaps`], #587), and a save writes the marker back. Empty when
+    /// no sample is missing. A merge takes the marks to its times.
     pub missing: Series<bool>,
     /// The channel's ASCII samples are not all whole numbers: a save as ASCII writes them with their decimals (#571).
     pub decimals: bool,
@@ -333,10 +338,14 @@ pub struct Oscillogram {
     /// What the texts that are no names (the phases, the circuits, the units) are in when `text_enc` does not say: the
     /// encoding they were read in, and go back in.
     pub rest_enc: Encoding,
+    /// The skew that all the analog channels of the file have, when it is one and the same, µs; else 0. It says nothing of the
+    /// angles between them and is not counted ([`Oscillogram::counted_skew`]); the record's times stand for the moments of a
+    /// channel with this one.
+    pub common_skew: f64,
     /// Its values are worked out as the release 0.11.0 worked them out, to tell a curve which that one saved from another
     /// (only then; no record shown has it). Whatever changes the values that formulas get goes behind this switch: the
     /// network frequency for a frequency channel that reads 0, the mean under the correction and the rate it counts with
-    /// ([`crate::freqcorr::FreqCorr`]), the DC part of ADC counts.
+    /// ([`crate::freqcorr::FreqCorr`]), the DC part of ADC counts, the channels' skew.
     pub as_0_11: bool,
 }
 
@@ -348,6 +357,8 @@ pub struct ExtraFreq {
     pub name: String,
     /// Its stored samples (read at the corrected channel's index).
     pub samples: Series<f64>,
+    /// Which of them have no value ([`AnalogChannel::missing`]).
+    pub missing: Series<bool>,
     /// Its place among the file's analog channels: in front of analog
     /// channel `pos` (the analog count = after them).
     pub pos: usize,
@@ -445,6 +456,7 @@ impl Oscillogram {
             text_enc: self.text_enc,
             text_bom: self.text_bom,
             rest_enc: self.rest_enc,
+            common_skew: self.common_skew,
             as_0_11: self.as_0_11,
         }
     }
@@ -499,6 +511,29 @@ impl Oscillogram {
         } else {
             self.samples_per_cycle()
         }
+    }
+
+    /// How much later than the record's times the samples of analog channel `i` were taken, in seconds: what its phasors are turned
+    /// back by. 0 where all the channels of the file have the same skew.
+    pub fn counted_skew(&self, i: usize) -> f64 {
+        self.counted_skew_us(i) * 1e-6
+    }
+
+    /// [`Oscillogram::counted_skew`] in microseconds, as the `.cfg` has it.
+    pub fn counted_skew_us(&self, i: usize) -> f64 {
+        let skew = self.analog.get(i).map_or(0.0, |c| c.skew - self.common_skew);
+        // It is a part of a sample period. What is longer than that and than a network period is no skew but a damaged number: it
+        // would take the channel out of its record.
+        let step = if let [a, b, ..] = self.time[..] { b - a } else { 0.0 };
+        let most = step.max(1.0 / crate::signal::nominal_freq(self.line_freq)) * 1e6;
+        if skew.abs() <= most && !self.as_0_11 { skew } else { 0.0 }
+    }
+
+    /// The frequency of the fundamental that a window without the frequency correction stands for, for a channel with the
+    /// sampling rate `own_rate` of its own, or 0: the network frequency; in a record that names none that of the window.
+    pub fn window_freq(&self, own_rate: f64) -> f64 {
+        let rate = if own_rate != 0.0 { own_rate } else { self.rate_of_file().unwrap_or_else(|| self.int_rate_hz()) };
+        if self.line_freq > 0.0 { self.line_freq } else { rate / self.period_of(own_rate).max(2) as f64 }
     }
 
     pub fn samples_per_cycle(&self) -> usize {
@@ -630,23 +665,35 @@ pub fn load_progress(path: impl AsRef<Path>, enc: Encoding, prog: Option<&Progre
         return parse_cff_progress(&bytes, enc, prog).map(|(rec, _)| rec);
     }
     let (cfg_path, dat_path) = sibling_paths(path)?;
-    let cfg_bytes = std::fs::read(&cfg_path).map_err(|e| read_error(&cfg_path, e))?;
-    let (cfg_text, utf8) = match cfg_utf8(&cfg_bytes, false) {
-        Some(t) => (t, true),
-        None => (decode_text_enc(&cfg_bytes, enc), false),
-    };
-    let (mut rec, fmt) = parse_cfg(&cfg_text)?;
-    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
-    drop(cfg_text);
-    if utf8 {
-        rec.text_enc = Some(Encoding::Utf8);
-        rec.text_bom = cfg_bytes.starts_with(UTF8_BOM);
-    } else {
-        rec.rest_enc = encoding::read_in(&cfg_bytes, enc);
-    }
+    let cfg = std::fs::read(&cfg_path).map_err(|e| read_error(&cfg_path, e))?;
+    let (mut rec, fmt) = parse_cfg_bytes(&cfg, enc)?;
     let dat = std::fs::read(&dat_path).map_err(|e| read_error(&dat_path, e))?;
     parse_dat(&mut rec, fmt, &dat, prog)?;
     check_samples(&rec, || crate::recset::record_base(path))?;
+    Ok(rec)
+}
+
+/// The record of a `.cfg`'s bytes, without samples, and the type of its data.
+fn parse_cfg_bytes(cfg: &[u8], enc: Encoding) -> Result<(Oscillogram, DataFormat), ComtradeError> {
+    let (text, utf8) = match cfg_utf8(cfg, false) {
+        Some(t) => (t, true),
+        None => (decode_text_enc(cfg, enc), false),
+    };
+    let (mut rec, fmt) = parse_cfg(&text)?;
+    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
+    if utf8 {
+        rec.text_enc = Some(Encoding::Utf8);
+        rec.text_bom = cfg.starts_with(UTF8_BOM);
+    } else {
+        rec.rest_enc = encoding::read_in(cfg, enc);
+    }
+    Ok((rec, fmt))
+}
+
+/// The record that [`load_with`] reads from a `.cfg` and a `.dat` with these bytes.
+pub fn parse_files(cfg: &[u8], dat: &[u8], enc: Encoding) -> Result<Oscillogram, ComtradeError> {
+    let (mut rec, fmt) = parse_cfg_bytes(cfg, enc)?;
+    parse_dat(&mut rec, fmt, dat, None)?;
     Ok(rec)
 }
 

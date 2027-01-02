@@ -261,14 +261,30 @@ fn cp866_to_char(b: u8) -> char {
     char::from_u32(u).unwrap_or('?')
 }
 
+/// KOI8-R (RFC 1489), every byte of it another character.
 fn koi8r_to_char(b: u8) -> char {
-    const UPPER: &str = "юабцдефгхийклмнопярстужвьызшэщчъ\
+    // not translated: the KOI8-R code page table
+    const UPPER: &str = "─│┌┐└┘├┤┬┴┼▀▄█▌▐░▒▓⌠■∙√≈≤≥\u{a0}⌡°²·÷\
+═║╒ё╓╔╕╖╗╘╙╚╛╜╝╞╟╠╡Ё╢╣╤╥╦╧╨╩╪╫╬©\
+юабцдефгхийклмнопярстужвьызшэщчъ\
 ЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ";
-    match b {
-        0x00..=0x7F => b as char,
-        0xA3 => 'ё', // not translated: the KOI8-R code page table
-        0xB3 => 'Ё', // not translated: the KOI8-R code page table
-        0xC0..=0xFF => UPPER.chars().nth((b - 0xC0) as usize).unwrap_or('?'),
-        _ => '?',
+    if b < 0x80 { b as char } else { UPPER.chars().nth(usize::from(b) - 0x80).unwrap_or('?') }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every byte of a one-byte encoding is a character of its own there, so that a name keeps its bytes.
+    #[test]
+    fn every_byte_comes_back_from_its_character() {
+        let all: Vec<u8> = (0..=255).collect();
+        for enc in [Encoding::Cp1251, Encoding::Cp866, Encoding::Koi8r] {
+            let text = decode_bytes(&all, enc);
+            assert_eq!(encode_text(&text, enc), all, "{enc:?}");
+            assert_eq!(text.chars().collect::<std::collections::BTreeSet<_>>().len(), 256, "{enc:?}");
+        }
+        // A few of RFC 1489: the first and the last sign, a blank, the degree, the copyright.
+        assert_eq!(decode_bytes(&[0x80, 0x9A, 0x9C, 0xA3, 0xB3, 0xBF], Encoding::Koi8r), "\u{2500}\u{a0}\u{b0}\u{451}\u{401}\u{a9}");
     }
 }

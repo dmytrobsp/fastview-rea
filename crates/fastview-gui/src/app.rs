@@ -6,6 +6,7 @@ use eframe::egui;
 use fvb_core::Series;
 use fvb_core::analysis::Analysis;
 use fvb_core::comtrade::{Encoding, Oscillogram};
+use fvb_core::gaps::{period_mean, Gaps, Windows};
 use fvb_core::geom::CharGeometry;
 use fvb_core::model::Dimension;
 use num_complex::Complex64;
@@ -509,6 +510,8 @@ pub struct Computed {
     pub before: Option<ChanKey>,
     /// Shown on the oscillogram (bit 0; the channel dialog's column 1).
     pub visible: bool,
+    /// Where the channel has no value (#587); the series have a number there all the same.
+    pub gaps: ComputedGaps,
     /// The evaluation's values and complex series; `samples` / `phasors`
     /// are them as the sample accessor reads them (and the bit-13 phasor
     /// cache): minus the whole-period mean with remove-DC (0x400),
@@ -566,6 +569,19 @@ pub struct Computed {
     pub kept: bool,
 }
 
+/// The samples at which a computed channel has no value, as it is worked out from samples that a channel lacks.
+#[derive(Debug, Clone, Default)]
+pub struct ComputedGaps {
+    /// Of its values and of its complex series ([`Computed::raw`], [`Computed::raw_phasors`]).
+    pub values: Gaps,
+    pub phasors: Gaps,
+    /// Of the values a period back: of [`Computed::display`] in RMS and first harmonic.
+    pub window: Gaps,
+    /// The samples that a pending lane's own channel lacks; `window` is over these then, and `values` are theirs at the
+    /// record's times.
+    pub own: Gaps,
+}
+
 static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Computed {
@@ -601,6 +617,7 @@ impl Computed {
             stats: StatRows::default(),
             visible: true,
             before: None,
+            gaps: ComputedGaps::default(),
             raw: samples_raw,
             raw_phasors: None,
             invert: false,
@@ -637,7 +654,33 @@ impl Computed {
         self.place != self.seq
     }
 
-    /// New evaluation results; the flags apply at the next
+    /// What an evaluation gave ([`Computed::set_values`]), with where it has no value.
+    pub fn take_values(&mut self, new: fvb_core::quick::ComputedChannel) {
+        self.set_values(new.samples, new.phasors);
+        (self.gaps.values, self.gaps.phasors) = (new.gaps, new.phasor_gaps);
+    }
+
+    /// The values as a file has them: no number where there is none.
+    pub fn known_raw(&self) -> Vec<f64> {
+        self.gaps.values.blank(&self.raw)
+    }
+
+    /// [`Computed::known_raw`] of the complex series.
+    pub fn known_phasors(&self) -> Option<Vec<Complex64>> {
+        self.raw_phasors.as_deref().map(|z| self.gaps.phasors.blanked(z, Complex64::new(f64::NAN, f64::NAN)))
+    }
+
+    /// Where the displayed series ([`Computed::shown_series`]) has no value.
+    pub fn shown_gaps(&self) -> &Gaps {
+        if self.mode == ValueMode::Instant { &self.gaps.values } else { &self.gaps.window }
+    }
+
+    /// The same of a pending lane's own one ([`Computed::own_series`]).
+    pub fn own_shown_gaps(&self) -> &Gaps {
+        if self.mode == ValueMode::Instant { &self.gaps.own } else { &self.gaps.window }
+    }
+
+    /// New values, one at every sample; the flags apply at the next
     /// [`Doc::reflag_computed`].
     pub fn set_values(&mut self, samples: Series<f64>, phasors: Option<Series<Complex64>>) {
         self.raw = samples.clone();
@@ -646,16 +689,18 @@ impl Computed {
         self.samples = samples;
         self.phasors = phasors;
         self.display = Default::default();
+        self.gaps = ComputedGaps::default();
     }
 
     /// Evaluated values as the sample accessor and the phasor cache return them with the channel's flags: minus the mean
-    /// of the whole periods of `n` samples with remove-DC, negated with invert (the phasors by invert only).
-    pub fn flagged(&self, raw: &Series<f64>, phasors: Option<&Series<Complex64>>, n: usize) -> (Series<f64>, Option<Series<Complex64>>) {
+    /// of the whole periods of `n` samples with remove-DC ([`period_mean`]: it has no value at `gaps`), negated with invert
+    /// (the phasors by invert only).
+    pub fn flagged(&self, raw: &Series<f64>, phasors: Option<&Series<Complex64>>, n: usize, gaps: &Gaps) -> (Series<f64>, Option<Series<Complex64>>) {
         if !self.invert && !self.remove_dc {
             return (raw.clone(), phasors.cloned());
         }
         let sign = if self.invert { -1.0 } else { 1.0 };
-        let dc = if self.remove_dc { whole_period_mean(raw, n) } else { 0.0 };
+        let dc = if self.remove_dc { period_mean(raw, n, gaps) } else { 0.0 };
         (raw.iter().map(|x| sign * (x - dc)).collect(), phasors.map(|p| p.iter().map(|z| z * sign).collect()))
     }
 
@@ -695,6 +740,8 @@ impl Computed {
             samples: self.samples.clone(),
             phasors: self.phasors.clone(),
             own_rate: self.own_rate,
+            gaps: self.gaps.values.clone(),
+            phasor_gaps: self.gaps.phasors.clone(),
         }
     }
 }
@@ -756,19 +803,7 @@ pub fn find_block(lib: &Library, name: &str) -> Option<usize> {
     })
 }
 
-/// Whether two paths name the same file (both with their links and short names followed, one that is not there by its
-/// folder; case ignored where the file system ignores it).
-pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
-    let full = |p: &std::path::Path| {
-        let s = crate::recfiles::full(p).to_string_lossy().into_owned();
-        if cfg!(windows) {
-            s.to_lowercase()
-        } else {
-            s
-        }
-    };
-    full(a) == full(b)
-}
+pub use crate::samefile::same_file;
 
 /// A scale worked out for a pane too narrow to show a record ([`Doc::open_fit`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -853,12 +888,14 @@ fn adc_codes(c: &fvb_core::comtrade::AnalogChannel) -> Vec<f64> {
 
 /// Mean over the largest whole number of periods from the start: the first
 /// `n − n mod p` samples.
+#[cfg(test)]
 pub fn whole_period_mean(s: &[f64], p: usize) -> f64 {
-    let count = s.len() - s.len() % p.max(1);
-    if count == 0 {
-        return 0.0;
-    }
-    s[..count].iter().sum::<f64>() / count as f64
+    period_mean(s, p, Gaps::NONE)
+}
+
+/// The samples that each of a record's analog channels lacks; none in one worked out as 0.11.0 did, to which a value held was one.
+fn missing_samples(osc: &Oscillogram) -> Vec<Gaps> {
+    osc.analog.iter().map(|c| if osc.as_0_11 { Gaps::default() } else { Gaps::marked(&c.missing) }).collect()
 }
 
 /// A channel's values as the channel math reads them: the ADC
@@ -1121,6 +1158,10 @@ pub struct Doc {
     pub diff_band: bool,
     /// Per-channel one-cycle RMS of the flagged values.
     pub rms: Vec<Series<f64>>,
+    /// The samples that each analog channel lacks, and where its one-cycle values ([`Doc::rms`], the fundamental) have no
+    /// value for it. Every series has a number there all the same; what shows one asks here ([`Doc::shown_gaps`]).
+    pub gaps: Vec<Gaps>,
+    pub window_gaps: Vec<Gaps>,
     /// Each analog channel's flagged values times the shown factor `k`, per sample, where `k` is not 1
     /// (the sample accessor every readout reads through: the DFT, phasor, RMS and a0 sum the
     /// scaled samples, they do not scale their result; a NaN sample stays NaN here where the accessor
@@ -1243,9 +1284,12 @@ impl Doc {
         let corr = fvb_core::freqcorr::of(&osc);
         let np = |i: usize| osc.period_of(osc.analog[i].own_rate).max(2);
         let chans: Vec<ChanView> = (0..osc.analog.len()).map(|i| ChanView::new(&osc.analog[i], i)).collect();
+        let gaps = missing_samples(&osc);
+        let windows = |i: usize| fvb_core::freqcorr::windows(corr.map(|c| c.at_rate(osc.analog[i].own_rate)), i, &gaps[i], np(i), 1);
+        let window_gaps = (0..gaps.len()).map(|i| if build { windows(i).all(osc.analog[i].samples.len()) } else { Gaps::default() }).collect();
         let (shown, analysis, rms) = if build {
             // The channels read through the accessor: the shown factor per sample.
-            let shown: Vec<Option<Series<f64>>> = (0..osc.analog.len()).map(|i| shown_series(&osc.analog[i], &chans[i], whole_period_mean(&osc.analog[i].samples, np(i)), shown_factor(&osc.analog[i], &chans[i]))).collect();
+            let shown: Vec<Option<Series<f64>>> = (0..osc.analog.len()).map(|i| shown_series(&osc.analog[i], &chans[i], period_mean(&osc.analog[i].samples, np(i), &gaps[i]), shown_factor(&osc.analog[i], &chans[i]))).collect();
             let series: Vec<&[f64]> = (0..osc.analog.len()).map(|i| shown[i].as_ref().unwrap_or(&osc.analog[i].samples).as_slice()).collect();
             let analysis = Analysis::compute_over(&osc, &series, corr);
             let rms = series.iter().enumerate().map(|(i, x)| fvb_core::freqcorr::sliding_rms(corr.map(|c| c.at_rate(osc.analog[i].own_rate)), i, x, np(i)).into()).collect();
@@ -1253,7 +1297,7 @@ impl Doc {
         } else {
             (vec![None; osc.analog.len()], Analysis::compute_over(&osc, &[], corr), vec![Series::default(); osc.analog.len()])
         };
-        let dc_mean = osc.analog.iter().enumerate().map(|(i, c)| (whole_period_mean(&c.samples, np(i)), whole_period_mean(&adc_codes(c), np(i)))).collect();
+        let dc_mean = osc.analog.iter().enumerate().map(|(i, c)| (period_mean(&c.samples, np(i), &gaps[i]), period_mean(&adc_codes(c), np(i), &gaps[i]))).collect();
         let flagged = osc.clone();
         let digital_visible = vec![true; osc.digital.len()];
         Doc {
@@ -1307,6 +1351,8 @@ impl Doc {
             vbar_pos: None,
             diff_band: true,
             rms,
+            gaps,
+            window_gaps,
             shown,
             flagged,
             series_gen: 0,
@@ -1406,6 +1452,7 @@ impl Doc {
                 return;
             }
             self.rms[i] = fvb_core::freqcorr::sliding_rms(self.corr_of(i), i, self.shown_samples(i), self.period_of(i)).into();
+            self.window_gaps[i] = self.windows_of(ChanKey::Analog(i), 1).all(self.osc.analog[i].samples.len());
             if let Some(p) = prog {
                 // This channel's share of the second half; the last takes what is left.
                 let by = if i + 1 == self.osc.analog.len() { left } else { (steps[i] - steps[i] / 2).min(left) };
@@ -1432,7 +1479,9 @@ impl Doc {
         // coefficients): rebuild the copy and the whole-period DC from it.
         self.flagged = self.osc.clone();
         self.series_gen += 1;
-        self.dc_mean = self.osc.analog.iter().enumerate().map(|(i, c)| (whole_period_mean(&c.samples, self.period_of(i)), whole_period_mean(&adc_codes(c), self.period_of(i)))).collect();
+        self.gaps = missing_samples(&self.osc);
+        self.window_gaps.resize(self.osc.analog.len(), Gaps::default());
+        self.dc_mean = self.osc.analog.iter().zip(&self.gaps).enumerate().map(|(i, (c, g))| (period_mean(&c.samples, self.period_of(i), g), period_mean(&adc_codes(c), self.period_of(i), g))).collect();
         if self.osc.as_0_11 {
             // (There the ratio times the counts' mean was taken off the counts, #580.)
             for ((m, c), v) in self.dc_mean.iter_mut().zip(&self.osc.analog).zip(&self.chans) {
@@ -1484,6 +1533,70 @@ impl Doc {
     /// when it has one, else the record's.
     pub fn period_of(&self, i: usize) -> usize {
         self.osc.period_of(self.osc.analog.get(i).map_or(0.0, |c| c.own_rate)).max(2)
+    }
+
+    /// The samples that analog-kind channel `k` lacks or, a computed one, has no value at; none of another.
+    pub fn gaps_of(&self, k: ChanKey) -> &Gaps {
+        match k {
+            ChanKey::Analog(i) => self.gaps.get(i),
+            ChanKey::Computed(j) => self.computed.get(j).map(|c| &c.gaps.values),
+            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
+        }
+        .unwrap_or(Gaps::NONE)
+    }
+
+    /// Where channel `k`'s displayed series, the one of its mode, has no value.
+    pub fn shown_gaps(&self, k: ChanKey) -> &Gaps {
+        match k {
+            ChanKey::Analog(i) if self.chans[i].mode != ValueMode::Instant => self.window_gaps.get(i).unwrap_or(Gaps::NONE),
+            ChanKey::Computed(j) => self.computed[j].shown_gaps(),
+            _ => self.gaps_of(k),
+        }
+    }
+
+    /// Where what is worked out of channel `k` over `periods` of its periods has no value: by the correction as it is now.
+    pub fn windows_of(&self, k: ChanKey, periods: usize) -> Windows<'_> {
+        use fvb_core::freqcorr::{windows, OTHER};
+        match k {
+            ChanKey::Computed(j) => windows(self.computed_corr(j), OTHER, self.gaps_of(k), self.computed_period(j), periods),
+            ChanKey::Analog(i) => windows(self.corr_of(i), i, self.gaps_of(k), self.period_of(i), periods),
+            ChanKey::Digital(_) | ChanKey::Axis(_) => windows(None, OTHER, Gaps::NONE, 1, periods),
+        }
+    }
+
+    /// The same of pasted lane `j`'s own samples, read over the periods that the diagrams count with.
+    pub fn pending_windows(&self, j: usize, periods: usize) -> Windows<'_> {
+        let n = self.osc.period_of(self.pending_of(j).map_or(0.0, |p| p.pasted.rate)).max(2);
+        let gaps = self.computed.get(j).map_or(Gaps::NONE, |c| &c.gaps.own);
+        fvb_core::freqcorr::windows(crate::diagram_ui::pending_corr(self, j), fvb_core::freqcorr::OTHER, gaps, n, periods)
+    }
+
+    /// Where the phasor that the diagrams read of channel `k` is none: one known by itself has its own say, as a quotient has one
+    /// at the poles of its curve, which the file marks too.
+    pub fn phasor_gaps(&self, k: ChanKey) -> std::borrow::Cow<'_, Gaps> {
+        use std::borrow::Cow;
+        match k {
+            ChanKey::Analog(i) => match self.osc.analog[i].known_phasors() {
+                Some(z) => Cow::Owned(self.gaps_of(k).of_known(z)),
+                None => Cow::Borrowed(self.window_gaps.get(i).unwrap_or(Gaps::NONE)),
+            },
+            ChanKey::Computed(j) if self.computed[j].phasors.is_some() => Cow::Borrowed(&self.computed[j].gaps.phasors),
+            ChanKey::Computed(j) => Cow::Owned(self.windows_of(k, 1).all(self.computed[j].samples.len())),
+            ChanKey::Digital(_) | ChanKey::Axis(_) => Cow::Borrowed(Gaps::NONE),
+        }
+    }
+
+    /// Whether the phasor of channel `k` at sample `s` is none ([`Doc::phasor_gaps`]).
+    pub fn phasor_lacks(&self, k: ChanKey, s: usize) -> bool {
+        match k {
+            ChanKey::Analog(i) => match self.osc.analog[i].known_phasors() {
+                Some(z) => !self.gaps_of(k).is_empty() && z.get(s).is_some_and(|z| z.re.is_nan() || z.im.is_nan()),
+                None => self.window_gaps.get(i).is_some_and(|g| g.at(s)),
+            },
+            ChanKey::Computed(j) if self.computed[j].phasors.is_some() => self.computed[j].gaps.phasors.at(s),
+            ChanKey::Computed(_) => self.windows_of(k, 1).at(s),
+            ChanKey::Digital(_) | ChanKey::Axis(_) => false,
+        }
     }
 
     /// The record's frequency correction at analog channel `i`'s own rate.
@@ -1633,7 +1746,7 @@ impl Doc {
                         let batch = [(self.computed[*j].def_name().to_string(), self.computed[*j].formula.clone())];
                         let mut out = self.eval_formulas_before(&done, &batch, &tail, show_primary)?;
                         if let Some(new) = out.pop() {
-                            self.computed[*j].set_values(new.samples, new.phasors);
+                            self.computed[*j].take_values(new);
                         }
                         // A later formula reads this one through the accessor and the phasor cache: flagged.
                         self.reflag_computed(*j);
@@ -1646,12 +1759,12 @@ impl Doc {
                         let Some(c) = out.pop() else { continue };
                         let place = self.kind0_order().len();
                         let color = channel_color(&c.name, "", place);
-                        let mut cc = Computed::new(c.name.clone(), c.formula, Default::default(), color);
-                        cc.unit = c.unit;
-                        cc.set_values(c.samples, c.phasors);
+                        let mut cc = Computed::new(c.name.clone(), c.formula.clone(), Default::default(), color);
+                        cc.unit.clone_from(&c.unit);
+                        created.push(c.name.clone());
+                        cc.take_values(c);
                         cc.order = self.new_lane_number();
                         self.computed.push(cc);
-                        created.push(c.name);
                         let j = self.computed.len() - 1;
                         self.reflag_computed(j);
                         done.push(self.computed[j].as_core());
@@ -1704,6 +1817,11 @@ impl Doc {
     /// a channel reference after an analysis function reads its value through the late accessor
     /// ([`fvb_core::channels::late_series`], #30).
     pub fn eval_formulas_before(&self, existing: &[fvb_core::quick::ComputedChannel], batch: &[(String, String)], tail: &[String], show_primary: bool) -> Result<Vec<fvb_core::quick::ComputedChannel>, fvb_core::expr::FormulaError> {
+        self.eval_formulas_over(&self.flagged, existing, batch, tail, show_primary)
+    }
+
+    /// [`Doc::eval_formulas_before`] over `flagged`, [`Doc::flagged`] or a copy of it with other skews.
+    pub(crate) fn eval_formulas_over(&self, flagged: &Oscillogram, existing: &[fvb_core::quick::ComputedChannel], batch: &[(String, String)], tail: &[String], show_primary: bool) -> Result<Vec<fvb_core::quick::ComputedChannel>, fvb_core::expr::FormulaError> {
         let shown: Vec<&[f64]> = (0..self.flagged.analog.len()).map(|i| self.shown_samples(i)).collect();
         let late: Vec<Option<Vec<f64>>> = (0..self.osc.analog.len())
             .map(|i| {
@@ -1712,7 +1830,7 @@ impl Doc {
             })
             .collect();
         let late = late.iter().any(Option::is_some).then_some(late);
-        fvb_core::quick::evaluate_batch_late(&self.flagged, Some(&shown), late, fvb_core::freqcorr::of(&self.osc), existing, batch, tail, show_primary)
+        fvb_core::quick::evaluate_batch_late(flagged, Some(&shown), late, fvb_core::freqcorr::of(&self.osc), existing, batch, tail, show_primary)
     }
 
     /// Computed channel `j`'s flags over its evaluation (a bit-13
@@ -1742,9 +1860,12 @@ impl Doc {
                     } else {
                         a.samples.iter().map(|v| if v.is_nan() { 0.0 } else { *v * k }).collect()
                     };
-                    let dc = if c.remove_dc { whole_period_mean(&x, pn) } else { 0.0 };
+                    c.gaps.own = Gaps::marked(&a.missing);
+                    let dc = if c.remove_dc { period_mean(&x, pn, &c.gaps.own) } else { 0.0 };
                     c.pending_own = x.iter().map(|v| sign * (v - dc)).collect();
+                    c.gaps.window = fvb_core::freqcorr::windows(own_corr, fvb_core::freqcorr::OTHER, &c.gaps.own, pn, 1).all(x.len());
                     c.pending_phasors = fvb_core::freqcorr::sliding_phasors(own_corr, fvb_core::freqcorr::OTHER, &c.pending_own, pn);
+                    fvb_core::freqcorr::turn_back(own_corr, fvb_core::freqcorr::OTHER, &mut c.pending_phasors, p.pasted.skew(), self.osc.window_freq(p.pasted.rate));
                     c.display = match c.mode {
                         ValueMode::Instant => Default::default(),
                         ValueMode::Rms => (0..x.len()).map(|k| fvb_core::freqcorr::rms_at(own_corr, fvb_core::freqcorr::OTHER, &c.pending_own, k, pn, 1)).collect(),
@@ -1760,7 +1881,8 @@ impl Doc {
             return;
         }
         let (n, corr) = if c.own_rate != 0.0 { (self.osc.period_of(c.own_rate).max(2), corr.map(|q| q.at_rate(c.own_rate))) } else { (n, corr) };
-        (c.samples, c.phasors) = c.flagged(&c.raw, c.raw_phasors.as_ref(), n);
+        (c.samples, c.phasors) = c.flagged(&c.raw, c.raw_phasors.as_ref(), n, &c.gaps.values);
+        c.gaps.window = fvb_core::freqcorr::windows(corr, fvb_core::freqcorr::OTHER, &c.gaps.values, n, 1).all(c.samples.len());
         c.display = match c.mode {
             ValueMode::Instant => Default::default(),
             ValueMode::Rms => (0..c.samples.len()).map(|k| fvb_core::freqcorr::rms_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k, n, 1)).collect(),
@@ -2212,7 +2334,7 @@ impl DocSnapshot {
             xscale: _, open_fit: _,
             hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
             // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
-            analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
+            analysis: _, rms: _, gaps: _, window_gaps: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
             // Only counts up, so that no number is given twice.
             next_group: _, next_axis: _,
             // Kept by the samples they were read from.
@@ -2648,9 +2770,9 @@ impl Doc {
                 let names = added.iter().map(|c| c.name.clone()).collect();
                 for (k, c) in added.into_iter().enumerate() {
                     let color = channel_color(&c.name, "", d.osc.analog.len() + n0 + k);
-                    let mut cc = Computed::new(c.name, c.formula, Default::default(), color);
-                    cc.unit = c.unit;
-                    cc.set_values(c.samples, c.phasors);
+                    let mut cc = Computed::new(c.name.clone(), c.formula.clone(), Default::default(), color);
+                    cc.unit.clone_from(&c.unit);
+                    cc.take_values(c);
                     cc.order = d.new_lane_number();
                     d.computed.push(cc);
                 }
@@ -3761,7 +3883,7 @@ impl App {
     }
 
     /// Build the CSV (time + analog + computed channels) for a document.
-    fn csv_string(d: &Doc) -> String {
+    pub(crate) fn csv_string(d: &Doc) -> String {
         let mut out = String::from("t");
         for ch in &d.osc.analog {
             out.push(',');
@@ -3775,10 +3897,17 @@ impl App {
         for i in 0..d.osc.sample_count() {
             out.push_str(&format!("{}", d.osc.time.get(i).copied().unwrap_or(0.0)));
             for ch in &d.osc.analog {
-                out.push_str(&format!(",{}", ch.samples.get(i).copied().unwrap_or(0.0)));
+                // (No value is an empty field.)
+                out.push(',');
+                if !ch.is_missing(i) {
+                    out.push_str(&format!("{}", ch.samples.get(i).copied().unwrap_or(0.0)));
+                }
             }
             for c in &d.computed {
-                out.push_str(&format!(",{}", c.samples.get(i).copied().unwrap_or(0.0)));
+                out.push(',');
+                if !c.gaps.values.at(i) {
+                    out.push_str(&format!("{}", c.samples.get(i).copied().unwrap_or(0.0)));
+                }
             }
             out.push('\n');
         }
@@ -3805,24 +3934,46 @@ impl App {
         });
     }
 
-    /// Archive the active record (COMTRADE + CSV) into a `.zip` for sending.
+    /// Archive the active record into a `.zip` for sending: its files with the settings and the comment, as it is shown
+    /// ([`App::pack_record`]), and a CSV of its values.
     pub fn archive_record(&mut self) {
         let Some(d) = self.active_doc() else {
             self.status = tr("status-no-record-archive");
             return;
         };
+        // Pasted channels go into the record: refused as «Об'єднати» is, before a file is asked for.
+        if let Some(why) = d.merge_refusal() {
+            self.dlg.push_alert_icon(why, crate::dialogs::MsgIcon::Error);
+            return;
+        }
         let (name, serial) = (format!("{}.zip", d.name), d.serial);
         let dlg = crate::dialogs::file_dialog().add_filter("ZIP", &["zip"]).set_file_name(name);
         self.pick(crate::sysdlg::Job::Save(dlg), move |app, _, picked| {
             let Some((path, _)) = picked else { return };
-            let Some(d) = app.doc_by_serial(serial).and_then(|i| app.docs.get_mut(i)) else { return };
-            d.drop_bar_position();
-            let csv = Self::csv_string(d);
-            let files = d.archive_files().into_iter().chain([("csv", csv.into_bytes())]);
-            let zip = crate::util::zip_store(&files.map(|(ext, b)| (format!("{}.{ext}", d.name), b)).collect::<Vec<_>>());
-            match std::fs::write(&path, zip) {
-                Ok(()) => app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]),
-                Err(e) => app.status = tr_args("status-archive-error", &[("error", e.to_string().into())]),
+            let Some(ai) = app.doc_by_serial(serial) else { return };
+            app.docs[ai].drop_bar_position();
+            let packed = match app.pack_record(ai, Self::csv_string) {
+                Ok(p) => p,
+                Err(e) => return app.dlg.push_alert_icon(e, crate::dialogs::MsgIcon::Error),
+            };
+            let name = &app.docs[ai].name;
+            let zip = crate::util::zip_store(&packed.files.into_iter().map(|(ext, b)| (format!("{name}.{ext}"), b)).collect::<Vec<_>>());
+            let zip = match zip {
+                Ok(z) => z,
+                Err(size) => {
+                    let size = format!("{:.1}", size as f64 / f64::from(1u32 << 30));
+                    return app.dlg.push_alert_icon(tr_args("archive-too-large", &[("size", size.into())]), crate::dialogs::MsgIcon::Error);
+                }
+            };
+            // (An archive that is there stays when the new one cannot be written.)
+            match crate::recfiles::write_all(&[(path.clone(), zip)]) {
+                Ok(()) => {
+                    app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]);
+                    if !packed.notes.is_empty() {
+                        app.dlg.push_alert(tr_args("archive-notes", &[("notes", packed.notes.join("\n").into())]));
+                    }
+                }
+                Err(e) => app.dlg.push_alert(crate::setfile::failed_save_text(&e.to_string(), &path)),
             }
         });
     }
@@ -3889,7 +4040,9 @@ impl App {
         let phases = [d.analysis.u_abc, d.analysis.i_abc].map(|p| p.map(|i| Some(record.get(i?)?.1.clone())));
         let mut hviz_names = d.hviz_names();
         let mut comment_names = d.comment_names();
-        let keys_before = d.comment_keys();
+        // (By what tells the channels apart: the two sides of a load may have other copies.)
+        let by_place = d.set.keys.is_empty() && same_channels;
+        let called: Vec<(history::Ident, String)> = d.record_idents(by_place).into_iter().map(|(k, id)| (id, d.key_name(k))).collect();
         let (front, back_places) = (d.front, s.carried.take());
         let longer = crate::places::longer(&d.osc, &s.osc);
         let time = std::mem::take(&mut d.osc.time);
@@ -3923,8 +4076,8 @@ impl App {
         // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
         // level / area comment the same way, or is dropped.
         // (A computed channel that stayed has its name, but for those a load's names have put aside.)
-        let mut renamed = d.renamed_since(&keys_before);
-        renamed.retain(|(_, k)| !matches!(k, ChanKey::Computed(_)));
+        let places = d.record_places(by_place);
+        let renamed: Vec<(String, ChanKey)> = called.into_iter().filter_map(|(id, old)| Some((old, *places.get(&id)?))).filter(|(old, k)| d.key_name(*k) != *old).collect();
         d.rebind_hviz(hviz_names, false, &renamed);
         let gone = |c: &crate::comments::Comment| match &c.kind {
             crate::comments::CommentKind::Level { chan, .. } => formulas.contains(chan),
@@ -6646,19 +6799,20 @@ mod undo_gap_tests {
         }
     }
 
-    /// #540: a `.cff` whose comment section has gained CRs is saved with one line end, as `.cff` and as `.cfg`.
+    /// #540: a `.cff` whose comment section has gained CRs is saved with one line end, as `.cff` and as `.cfg`. (The last one
+    /// is the section's own, #685.)
     #[test]
     fn a_damaged_cff_comment_section_heals() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened_cff(dir.path(), Some("one\r\r\r\ntwo\r\n"), None);
-        assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo\r\n"));
+        assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo"));
         assert!(!close_asks(&mut app), "not modified");
         save_as(&mut app, dir.path(), "copy.cff");
         let bytes = std::fs::read(dir.path().join("copy.cff")).unwrap();
         assert_eq!(fvb_core::comtrade::parse_cff(&bytes, Encoding::Cp1251).unwrap().1.hdr.as_deref(), Some("one\r\ntwo\r\n"));
-        assert_eq!(comment_of_file(dir.path(), "copy.cff"), "one\r\ntwo\r\n", "opened again");
+        assert_eq!(comment_of_file(dir.path(), "copy.cff"), "one\r\ntwo", "opened again");
         save_as(&mut app, dir.path(), "copy.cfg");
-        assert_eq!(std::fs::read(dir.path().join("copy.hdr")).unwrap(), b"one\r\ntwo\r\n");
+        assert_eq!(std::fs::read(dir.path().join("copy.hdr")).unwrap(), b"one\r\ntwo");
     }
 
     /// The document 0 saved as `name` in `dir`.

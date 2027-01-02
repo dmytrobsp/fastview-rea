@@ -12,6 +12,7 @@
 //! the samples `%f,` with a trailing comma, with more decimals where six would cut a value.
 
 use crate::comtrade::fmt_exact;
+use crate::gaps::Gaps;
 use crate::recset::flag;
 use crate::settree::Node;
 use crate::views::fmt_g;
@@ -83,10 +84,16 @@ pub struct ClipChannel {
     /// `show_flags`: how the channel shows its values, by the bits of a `.set`'s `ShowFlags` ([`VIEW_FLAGS`] of them),
     /// only while not plain. The `data` are the file's values all the same.
     pub show_flags: u32,
+    /// `skew`: how much later than the record's times its samples were taken, µs ([`crate::Oscillogram::counted_skew_us`]), only
+    /// where that is not 0. An older release does not read it (#467).
+    pub skew: f64,
     pub record_start_date: String,
     pub record_start_time: String,
     pub duration_ms: String,
     pub data: Vec<f64>,
+    /// `missing`: which of the `data` the channel's file marks as missing, as runs of their places from 0 («3,10-24»), only
+    /// where there are some. The data hold the value before; an older release reads that (#587).
+    pub missing: Gaps,
 }
 
 /// The bits of [`ClipChannel::show_flags`]: RMS, first harmonic, without the DC part, inverted, ADC counts.
@@ -143,6 +150,22 @@ fn unwrap_times(times: &mut [i64]) {
 pub(crate) fn wtof(s: &str) -> f64 {
     let s = s.trim_start();
     (1..=s.len()).rev().filter(|&e| s.is_char_boundary(e)).find_map(|e| s[..e].parse::<f64>().ok().filter(|v| v.is_finite())).unwrap_or(0.0)
+}
+
+/// The runs of [`ClipChannel::missing`] among `n` values; what is no run of places there says nothing.
+fn missing_runs(text: &str, n: usize) -> Gaps {
+    let run = |t: &str| -> Option<(usize, usize)> {
+        let (from, to) = t.split_once('-').unwrap_or((t, t));
+        Some((from.trim().parse().ok()?, to.trim().parse().ok()?)).filter(|(from, to)| from <= to)
+    };
+    if text.is_empty() {
+        return Gaps::default();
+    }
+    let mut marks = vec![false; n];
+    for (from, to) in text.split(',').filter_map(run).filter(|r| r.0 < n) {
+        marks[from..=to.min(n - 1)].fill(true);
+    }
+    Gaps::marked(&marks)
 }
 
 impl ClipRecord {
@@ -203,6 +226,9 @@ impl ClipRecord {
             if c.show_flags & VIEW_FLAGS != 0 {
                 n.set("show_flags", &(c.show_flags & VIEW_FLAGS).to_string());
             }
+            if c.skew != 0.0 {
+                n.set("skew", &fmt_exact(c.skew));
+            }
             n.set("record_start_date", &c.record_start_date);
             n.set("record_start_time", &c.record_start_time);
             n.set("duration_milli_sec", &c.duration_ms);
@@ -221,6 +247,9 @@ impl ClipRecord {
                 }
             };
             n.set("data", &c.data.iter().map(|&v| format!("{v:.0$},", decimals_of(v))).collect::<String>());
+            if !c.missing.is_empty() {
+                n.set("missing", &join(c.missing.runs(), |&(from, to)| if from + 1 == to { from.to_string() } else { format!("{from}-{}", to - 1) }));
+            }
             root.children.push(n);
         }
         // The document starts with the declaration line (seen
@@ -270,6 +299,7 @@ impl ClipRecord {
             if c.attrs.contains_key("values_count") {
                 data.truncate(count);
             }
+            let missing = missing_runs(&g("missing"), data.len());
             rec.channels.push(ClipChannel {
                 name: g("name"),
                 dimension: g("dimension"),
@@ -292,10 +322,12 @@ impl ClipRecord {
                 name_color: c.attrs.contains_key("name_color").then(|| wtoi(&g("name_color")) as u32),
                 name_format: g("name_format").trim().parse::<i32>().ok().filter(|b| (0..=7).contains(b)).unwrap_or(0),
                 show_flags: g("show_flags").trim().parse::<u32>().unwrap_or(0) & VIEW_FLAGS,
+                skew: wtof(&g("skew")),
                 record_start_date: g("record_start_date"),
                 record_start_time: g("record_start_time"),
                 duration_ms: g("duration_milli_sec"),
                 data,
+                missing,
             });
         }
         Some(rec)
@@ -415,6 +447,23 @@ mod tests {
         (r.channels[0].mul, r.channels[0].data[1]) = (0.001, -0.0035);
         r.channels[0].offset = 0.0005;
         assert!(r.to_text().contains(",-0.003500,"), "six decimals else");
+    }
+
+    /// The marks of missing samples go along (#587); a text of an older release has none, and a damaged one names none that
+    /// are not there.
+    #[test]
+    fn the_missing_samples_round_trip() {
+        let mut r = sample();
+        assert!(!r.to_text().contains("missing"), "absent while there are none");
+        r.channels[0].data = vec![1.0; 30];
+        r.channels[0].missing = Gaps::of(30, |k| k == 3 || (10..25).contains(&k) || k == 29);
+        let text = r.to_text();
+        assert!(text.contains(" missing=\"3,10-24,29\" "), "{text}");
+        assert_eq!(ClipRecord::parse(&text).unwrap().channels[0].missing, r.channels[0].missing);
+        for (bad, runs) in [("", vec![]), ("x", vec![]), ("5-3", vec![]), ("-1", vec![]), ("28-99999999999", vec![(28, 30)]), ("30", vec![]), ("4,2-3,x,4", vec![(2, 5)])] {
+            let back = ClipRecord::parse(&text.replace("3,10-24,29", bad)).unwrap();
+            assert_eq!(back.channels[0].missing.runs(), runs, "{bad}");
+        }
     }
 
     /// The rate of the file goes along where the record's is rounded from it (#658); a text of an older release has none.

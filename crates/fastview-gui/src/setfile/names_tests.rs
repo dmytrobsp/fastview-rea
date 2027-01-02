@@ -436,6 +436,8 @@ fn a_save_as_onto_the_file_of_another_tab_is_refused() {
     message.send(None).unwrap();
     answered(&mut app, "the file dialog again", |_| testing::PROPOSED.with_borrow(Option::is_some));
     assert_eq!(saved.get(), None, "nothing is settled yet");
+    let (folder, name, _) = testing::PROPOSED.take().unwrap();
+    assert_eq!((folder.as_deref(), name.as_str()), (dir.path().to_str(), if cfg!(windows) { "REC.CFG" } else { "rec.cfg" }), "with what was typed");
     assert_eq!((bytes_of(dir.path(), "rec"), bytes_of(dir.path(), "other")), files);
     second.send(Some((dir.path().join("third.cfg"), None))).unwrap();
     answered(&mut app, "saved", |_| saved.get().is_some());
@@ -615,4 +617,148 @@ fn a_copy_done_again_after_a_save_in_another_page_has_its_name() {
     app.apply_codepage(0, Encoding::Cp866);
     app.apply_codepage(0, Encoding::Cp1251);
     assert_eq!(names_of(&app)[3], "Uжаба (2)");
+}
+
+/// «Ні» to the question about replacing opens the file dialog with what was typed.
+#[test]
+fn no_to_replacing_opens_the_dialog_with_what_was_typed() {
+    use crate::sysdlg::testing;
+    let (_guard, first) = testing::gate();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let there = tempfile::tempdir().unwrap();
+    std::fs::write(there.path().join("Its.dat"), "another record's").unwrap();
+    let how = super::SaveHow { file: app.docs[0].osc.file_type(), complex: Default::default() };
+    app.ask_file(0, how, false, Box::new(|_, _, _| {}));
+    let question = testing::next();
+    testing::PROPOSED.take();
+    first.send(Some((there.path().join("Its"), None))).unwrap();
+    question.send(None).unwrap();
+    answered(&mut app, "the file dialog again", |_| testing::PROPOSED.with_borrow(Option::is_some));
+    let (folder, name, _) = testing::PROPOSED.take().unwrap();
+    assert_eq!((folder.as_deref(), name.as_str()), (there.path().to_str(), "Its"));
+}
+
+/// #573: a record being opened at the moment is as one open in a tab.
+#[test]
+fn a_file_being_opened_is_not_saved_onto() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    save(&mut app, &dir.path().join("mine.cfg"));
+    let mine = app.docs[0].serial;
+    let rec = dir.path().join("rec.cfg");
+    assert_eq!(app.open_in_another_tab(mine, &rec), None);
+    app.load_comtrade_path(&rec.with_extension("dat"));
+    assert!(app.docs.len() == 1 && app.loading.len() == 1);
+    assert_eq!(app.open_in_another_tab(mine, &rec).as_deref(), Some("rec.dat"));
+    assert_eq!(app.open_in_another_tab(mine, &dir.path().join("mine.cfg")), None);
+}
+
+/// After a Save As that makes copies channels, an undo of a settings load and one of a lane step show the automatic colours that
+/// were shown, as the tab and the file have them, and no later change moves them.
+#[test]
+fn an_undo_after_a_save_of_copies_keeps_the_colours_shown() {
+    for what in ["a load", "a colour"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        app.duplicate_channels(0, &[ChanKey::Analog(0)]);
+        app.docs[0].set.modified = true;
+        app.dispatch(Command::Save);
+        let shown = colour(&app, 3);
+        assert_eq!(shown, (crate::app::table_color(2), false), "F, the third without the copy");
+        if what == "a load" {
+            app.load_settings_from(0, &dir.path().join("rec.set"));
+        }
+        app.docs[0].lane_step(|d| d.set_color_of(ChanKey::Analog(3), egui::Color32::from_rgb(200, 10, 20)));
+        save(&mut app, &dir.path().join("out.cfg"));
+        app.undo();
+        assert_eq!(colour(&app, 3), (shown.0, true), "{what}: the colour's undo");
+        if what == "a load" {
+            app.undo();
+            assert_eq!(colour(&app, 3), (shown.0, true), "the load's undo");
+        }
+        app.docs[0].channels_changed();
+        assert_eq!(colour(&app, 3).0, shown.0, "{what}: later");
+    }
+}
+
+/// A pasted lane that a redo brings back after a Save As in another code page has its name, though the page had been another
+/// one still when the paste was undone.
+#[test]
+fn a_paste_done_again_after_a_save_in_another_page_has_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Струм", "Ia", "D1"], Encoding::Cp866);
+    let mut app = again(&rec);
+    app.docs[0].selection = [ChanKey::Analog(0)].into();
+    app.copy_channels_for_merge();
+    app.docs[0].selection.clear();
+    app.paste_channels_for_merge();
+    let name = app.docs[0].computed[0].name.clone();
+    assert_eq!(name, "Струм (вст.)");
+    app.apply_codepage(0, Encoding::Cp1251);
+    app.undo();
+    app.apply_codepage(0, Encoding::Cp866);
+    rename(&mut app, ChanKey::Analog(1), "Iііі");
+    save(&mut app, &dir.path().join("out.cfg"));
+    assert_eq!(app.docs[0].codepage, Encoding::Cp1251, "the file's page");
+    app.redo();
+    assert_eq!(app.docs[0].computed[0].name, name);
+}
+
+/// A mark and a level stay on their channel over the undo of a settings load that gave the names another page, also when the
+/// load has taken a copy away.
+#[test]
+fn a_mark_stays_over_the_undo_of_a_load_in_another_page() {
+    use crate::comments::{Comment, CommentKind};
+    for copies in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = record_of(dir.path(), ["S", "Напруга", "Струм", "D1"], Encoding::Cp866);
+        let mut app = again(&rec);
+        app.apply_codepage(0, Encoding::Cp1251);
+        app.docs[0].set.modified = true;
+        app.dispatch(Command::Save);
+        app.apply_codepage(0, Encoding::Cp866);
+        if copies {
+            app.duplicate_channels(0, &[ChanKey::Analog(0)]);
+        }
+        let at = 1 + usize::from(copies);
+        let chan = ChanKey::Analog(at);
+        app.docs[0].comments.push(Comment::new(CommentKind::Level { chan, value: 1.0, from: 1, to: 5 }));
+        app.docs[0].hviz[0] = crate::app::HVizir { shown: true, chan: Some(chan), value: 0.5 };
+        app.load_settings_from(0, &dir.path().join("rec.set"));
+        assert_ne!(names_of(&app)[3], "Струм");
+        for what in ["undone", "redone", "undone again"] {
+            if what == "redone" { app.redo() } else { app.undo() }
+            let now = ChanKey::Analog(if what == "redone" { 1 } else { at });
+            let d = &app.docs[0];
+            assert!(matches!(d.comments[..], [Comment { kind: CommentKind::Level { chan, .. }, .. }] if chan == now), "copies {copies}, {what}: {:?}", d.comments);
+            assert_eq!(d.hviz[0].chan, Some(now), "copies {copies}, {what}");
+        }
+    }
+}
+
+/// Two channels whose names read alike in the page shown have their own settings after a Save As in it, and the names shown;
+/// two of one name in the file stay so.
+#[test]
+fn names_that_read_alike_keep_their_settings_apart() {
+    for (names, alike) in [(["S", "Фаз", "Фаза", "D1"], true), (["S", "Фаз", "Ia", "Фаза"], true), (["S", "Фаз", "Фаз", "D1"], false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = record_of(dir.path(), names, Encoding::Cp866);
+        let mut app = again(&rec);
+        app.apply_codepage(0, Encoding::Cp1251);
+        let red = egui::Color32::from_rgb(200, 10, 20);
+        app.docs[0].lane_step(|d| d.set_color_of(ChanKey::Analog(0), red));
+        app.docs[0].chans[0].invert = true;
+        app.docs[0].recompute_signals();
+        let shown = names_of(&app);
+        let out = dir.path().join("out.cfg");
+        save(&mut app, &out);
+        let new = again(&out);
+        assert_eq!((names_of(&app), names_of(&new)), (shown.clone(), shown), "{names:?}");
+        let keys = &new.docs[0].set.keys;
+        assert_eq!(keys.iter().collect::<std::collections::BTreeSet<_>>().len() == keys.len(), alike, "{names:?}: {keys:?}");
+        if alike {
+            assert_eq!((colour(&new, 0), new.docs[0].chans[0].invert, new.docs[0].chans[1].invert, new.docs[0].dig(0).invert), ((red, true), true, false, false), "{names:?}");
+        }
+    }
 }

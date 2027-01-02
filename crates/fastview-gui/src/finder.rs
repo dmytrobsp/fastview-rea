@@ -3,6 +3,8 @@
 //! files (`.osc` is not read, #59), lists them with station, block and start time,
 //! filters them live and opens or deletes the selected ones.
 
+use crate::oscgeom::PixelLines;
+use crate::outline::Outline;
 use crate::app::App;
 use crate::i18n::{tr, tr_args};
 use eframe::egui;
@@ -97,14 +99,15 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
     let popup = egui::Id::new(("fv_finder_date", id));
     let browse_id = popup.with("month");
     // Closed: white in a (141) frame, the long date 4 px in, the
-    // calendar image and its ▾ at the right (our drawing of the image).
+    // calendar image and its ▾ at the right (our drawing of the image). On whole pixels: the calendar drops from here,
+    // and its arrows are egui's own buttons.
+    let at = ui.painter().round_rect_to_pixels(at);
     let r = ui.interact(at, popup.with("field"), egui::Sense::click());
     let focused = crate::dialogs::tab_stop(ui, r.id, crate::dialogs::StopKind::Other);
     {
         use egui::{Pos2, Rect, Vec2};
         let p = ui.painter();
-        p.rect_filled(at, 4.0, crate::theme::WINDOW);
-        p.rect_stroke(at.shrink(0.5), 4.0, egui::Stroke::new(1.0f32, if focused { crate::theme::ACCENT } else { crate::theme::BORDER }));
+        p.boxed(at, 4.0, crate::theme::WINDOW, egui::Stroke::new(1.0f32, if focused { crate::theme::ACCENT } else { crate::theme::BORDER }));
         let text = st.long_date();
         let t = p.text(Pos2::new(at.left() + 4.0, at.center().y), egui::Align2::LEFT_CENTER, &text, crate::dialogs::dlg_font(), crate::theme::TEXT);
         // With the focus its day field is selected (e.g. Tab onto «З:»).
@@ -119,10 +122,9 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
             p.text(Pos2::new(x0, at.center().y), egui::Align2::LEFT_CENTER, &day, crate::dialogs::dlg_font(), crate::theme::TEXT);
         }
         let cal = Rect::from_min_size(Pos2::new(at.right() - crate::dpi::s(27.0), at.center().y - 6.0), Vec2::new(11.0, 12.0));
-        p.rect_filled(cal, 2.0, crate::theme::WINDOW);
-        p.rect_stroke(cal.shrink(0.5), 2.0, egui::Stroke::new(1.0f32, crate::theme::MUTED));
+        p.boxed(cal, 2.0, crate::theme::WINDOW, egui::Stroke::new(1.0f32, crate::theme::MUTED));
         for k in 0..3 {
-            p.hline(cal.left() + 2.0..=cal.right() - 2.0, cal.top() + 3.5 + 2.5 * k as f32, egui::Stroke::new(1.0f32, crate::theme::LINE));
+            p.px_hline(cal.left() + 2.0..=cal.right() - 2.0, cal.top() + 3.5 + 2.5 * k as f32, egui::Stroke::new(1.0f32, crate::theme::LINE));
         }
         let c = Pos2::new(at.right() - crate::dpi::s(9.0), at.center().y);
         p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.0, -1.5), c + Vec2::new(3.0, -1.5), c + Vec2::new(0.0, 1.5)], crate::theme::MUTED, egui::Stroke::NONE));
@@ -134,7 +136,8 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
     let mut changed = false;
     egui::popup_below_widget(ui, popup, &r, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
         let (mut y, mut mo) = ui.data(|d| d.get_temp::<(i32, u32)>(browse_id)).unwrap_or((st.y, st.mo.clamp(1, 12)));
-        ui.horizontal(|ui| {
+        // (From the row's top: centred in it, an arrow's button stands on half a pixel.)
+        ui.horizontal_top(|ui| {
             if ui.small_button("◀").clicked() {
                 (y, mo) = if mo == 1 { (y - 1, 12) } else { (y, mo - 1) };
             }
@@ -266,9 +269,27 @@ pub fn scan(root: &Path, recursive: bool, cancel: &AtomicBool) -> Vec<Found> {
     out
 }
 
+/// The files deleted with all the records `chosen`, each once.
+pub fn companions_of_all(chosen: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for p in chosen.iter().flat_map(|p| companions_with(p, chosen)) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
 /// Files deleted together with `path`: the existing companions
-/// of its kind.
+/// of its kind, and of the settings those of this record, not of another one of the name (#650).
+#[cfg(test)]
 pub fn companions(path: &Path) -> Vec<PathBuf> {
+    companions_with(path, &[])
+}
+
+/// The existing companions of `path`, with the settings that are the other record's of the name too when that one is among
+/// the `chosen`.
+fn companions_with(path: &Path, chosen: &[PathBuf]) -> Vec<PathBuf> {
     let s = path.to_string_lossy().to_lowercase();
     let exts: &[&str] = match &s[s.len().saturating_sub(4)..] {
         ".cfg" => &["dat", "hdr", "ini", "inf", "set"],
@@ -282,6 +303,9 @@ pub fn companions(path: &Path) -> Vec<PathBuf> {
     let mut out = vec![path.to_path_buf()];
     let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) else { return out };
     let Ok(entries) = std::fs::read_dir(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }) else { return out };
+    let sets = fvb_core::recset::SetFiles::of(path);
+    let both = sets.other().is_some_and(|o| chosen.iter().any(|c| crate::app::same_file(c, o)));
+    let of_other = |p: &PathBuf| !both && sets.of_other().is_some_and(|s| crate::app::same_file(s, p));
     let mut found: Vec<(usize, PathBuf)> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
@@ -290,9 +314,10 @@ pub fn companions(path: &Path) -> Vec<PathBuf> {
             let ext = p.extension()?.to_string_lossy().to_lowercase();
             exts.iter().position(|e| *e == ext).map(|i| (i, p))
         })
+        .filter(|(i, p)| exts[*i] != "set" || !of_other(p))
         .collect();
     found.sort();
-    out.extend(found.into_iter().map(|(_, p)| p));
+    out.extend(found.into_iter().map(|(_, p)| p).chain(sets.named().map(Path::to_path_buf)));
     out
 }
 
@@ -903,8 +928,7 @@ impl App {
                 let pr = r(233, 10, 330, 12);
                 {
                     let p = ui.painter();
-                    p.rect_filled(pr, 0.0, crate::theme::SUNKEN);
-                    crate::dialogs::frame_outline(p, pr);
+                    p.boxed(pr, 0.0, crate::theme::SUNKEN, egui::Stroke::new(1.0f32, crate::theme::BORDER));
                     p.with_clip_rect(pr.shrink(1.0)).text(Pos2::new(pr.left() + 3.0, pr.center().y), egui::Align2::LEFT_CENTER, f.folder.display().to_string(), dlg_font(), crate::theme::TEXT);
                 }
                 for (k, (lr, cr)) in [((194, 36, 36, 11), (233, 34, 118, 265)), ((354, 36, 25, 11), (380, 34, 116, 265))].into_iter().enumerate() {
@@ -943,8 +967,7 @@ impl App {
                 let rows = f.rows();
                 {
                     let p = ui.painter();
-                    p.rect_filled(lr, 0.0, crate::theme::WINDOW);
-                    crate::dialogs::frame_outline(p, lr);
+                    p.boxed(lr, 0.0, crate::theme::WINDOW, egui::Stroke::new(1.0f32, crate::theme::BORDER));
                 }
                 // At > 100 % the columns at the base units, the header and
                 // rows from the font's height (24 / 17 px at 100 %).
@@ -1058,7 +1081,7 @@ impl App {
                     // Every selected file and its companions in
                     // one shell delete — to the recycle bin unless Shift is
                     // held; the shell asks, not the program.
-                    let paths: Vec<PathBuf> = f.selected.iter().flat_map(|&i| companions(&f.files[i].path)).collect();
+                    let paths: Vec<PathBuf> = companions_of_all(&f.selected.iter().map(|&i| f.files[i].path.clone()).collect::<Vec<_>>());
                     let permanent = ui.input(|i| i.modifiers.shift);
                     if cfg!(windows) {
                         delete_req = Some((paths, permanent));

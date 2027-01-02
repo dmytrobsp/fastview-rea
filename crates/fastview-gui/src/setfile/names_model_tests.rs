@@ -4,7 +4,7 @@
 
 use super::beside_tests::save;
 use super::delete::{formula_refs, found};
-use super::new_record_tests::{again, opened};
+use super::new_record_tests::opened;
 use crate::app::{App, ChanKey, Command};
 use crate::diagram::ChanPair;
 use crate::quick_ui::PAGE_KEYS;
@@ -33,6 +33,7 @@ struct Chan {
 /// is, many commands change.
 #[derive(Clone, Debug)]
 struct Model {
+    read: Encoding,
     page: Encoding,
     /// The analog channels and the discrete ones.
     chans: [Vec<Chan>; 2],
@@ -62,26 +63,41 @@ enum Step {
     Gone(Vec<u32>, Option<Taken>),
 }
 
-/// How a name with these bytes shows in the page.
-fn shown(b: &[u8], page: Encoding) -> String {
+/// How a name with these bytes, read in `read`, shows in the page. One read in UTF-8 or KOI8-R is a text already: its page is
+/// that text, 1251 what 1251 has of it, 866 the bytes of that read as 866.
+fn shown(b: &[u8], read: Encoding, page: Encoding) -> String {
+    if matches!(read, Encoding::Utf8 | Encoding::Koi8r) {
+        let fit = |t: &str| t.chars().map(comtrade::best_fit_1251).collect::<String>();
+        let text = comtrade::decode_bytes(b, read);
+        let ansi = comtrade::encode_text(&fit(&text), Encoding::Cp1251);
+        return match page {
+            Encoding::Cp1251 => comtrade::decode_bytes(&ansi, page),
+            Encoding::Cp866 => fit(&comtrade::decode_bytes(&ansi, page)),
+            _ => text,
+        };
+    }
     let t: String = comtrade::decode_bytes(b, page).chars().map(comtrade::best_fit_1251).collect();
     let blank = |c: char| c == '\u{a0}' || c == ' ';
     if page == Encoding::Cp1251 { t.trim_matches(blank).to_string() } else { t }
 }
 
 impl Chan {
-    fn name(&self, page: Encoding) -> String {
-        self.alias.clone().unwrap_or_else(|| shown(&self.bytes, page))
+    fn name(&self, (read, page): (Encoding, Encoding)) -> String {
+        self.alias.clone().unwrap_or_else(|| shown(&self.bytes, read, page))
     }
 }
 
 impl Model {
+    fn pages(&self) -> (Encoding, Encoding) {
+        (self.read, self.page)
+    }
+
     fn all(&self) -> impl Iterator<Item = &Chan> {
         self.chans.iter().flatten()
     }
 
     fn name_of(&self, id: u32) -> Option<String> {
-        self.all().find(|c| c.id == id).map(|c| c.name(self.page))
+        self.all().find(|c| c.id == id).map(|c| c.name(self.pages()))
     }
 
     fn by_id(&mut self, id: u32) -> Option<&mut Chan> {
@@ -151,14 +167,14 @@ fn check(app: &App, m: &Model, tag: &str) {
     assert_eq!(d.codepage, m.page, "{tag}: the page");
     for kind in 0..2 {
         let n = if kind == 0 { d.osc.analog.len() } else { d.osc.digital.len() };
-        let want: Vec<String> = m.chans[kind].iter().map(|c| c.name(m.page)).collect();
+        let want: Vec<String> = m.chans[kind].iter().map(|c| c.name(m.pages())).collect();
         let got: Vec<String> = (0..n).map(|i| name_at(app, key_at(kind, i))).collect();
         assert_eq!(got, want, "{tag}: the names");
         for (i, c) in m.chans[kind].iter().enumerate() {
             let k = key_at(kind, i);
             let at = i + kind * d.osc.analog.len();
             assert_eq!(d.file_key(at), comtrade::decode_bytes(&c.bytes, Encoding::Cp1251), "{tag}: the key of {}", want[i]);
-            let file = shown(&c.bytes, m.page);
+            let file = shown(&c.bytes, m.read, m.page);
             assert_eq!(d.original_name(k), c.alias.as_ref().filter(|a| **a != file).map(|_| file.clone()), "{tag}: the file's name of {}", want[i]);
             assert_eq!(if kind == 0 { d.chans[i].invert } else { d.dig(i).invert }, c.invert, "{tag}: {} inverted", want[i]);
             if kind == 1 {
@@ -194,8 +210,8 @@ fn check(app: &App, m: &Model, tag: &str) {
 }
 
 /// A record in `dir` with these names for its three analog channels and two discrete ones.
-fn record(dir: &Path, names: &[Vec<u8>]) -> PathBuf {
-    drop(opened(dir, "BINARY", 1999));
+fn record(dir: &Path, rev: i32, names: &[Vec<u8>]) -> PathBuf {
+    drop(opened(dir, "BINARY", rev));
     let rec = dir.join("rec.cfg");
     let mut file = std::fs::read(&rec).unwrap();
     for (old, new) in ["1,Ua,", "2,Ia,", "3,F,", "1,D1,", "2,D2,"].iter().zip(names) {
@@ -215,26 +231,40 @@ fn chain(seed: u64, steps: usize) {
         s ^= s << 17;
         (s % n as u64) as usize
     };
+    // (One in three in UTF-8, which the file says, or in KOI8-R, which the program is set to; else in 1251 and 866.)
+    let read = [Encoding::Cp1251, Encoding::Cp1251, Encoding::Cp1251, Encoding::Cp1251, Encoding::Utf8, Encoding::Koi8r][(seed % 6) as usize];
+    let single = read == Encoding::Cp1251;
     let bytes: Vec<Vec<u8>> = ["U", "I", "F", "D", "E"]
         .iter()
         .map(|first| {
-            let word = ["", "ab", "фаз", "Напруг", "іє", "б"][random(6)];
-            let mut b = comtrade::encode_text(&format!("{first}{word}"), [Encoding::Cp866, Encoding::Cp1251][random(2)]);
-            if random(3) == 0 {
+            let word = if single { ["", "ab", "фаз", "Напруг", "іє", "б"][random(6)] } else { ["", "ab", "фаз", "Напруг", "√═", "б"][random(6)] };
+            let mut b = comtrade::encode_text(&format!("{first}{word}"), if single { [Encoding::Cp866, Encoding::Cp1251][random(2)] } else { read });
+            if single && random(3) == 0 {
                 b.push(0xA0);
             }
             b
         })
         .collect();
     let dir = tempfile::tempdir().unwrap();
-    let mut rec = record(dir.path(), &bytes);
+    let mut rec = record(dir.path(), if read == Encoding::Utf8 { 2013 } else { 1999 }, &bytes);
+    let again = |rec: &Path| {
+        let mut app = super::own_set_tests::new_app();
+        if read == Encoding::Koi8r {
+            app.encoding = read;
+        }
+        super::own_set_tests::open(&mut app, rec);
+        app
+    };
     let mut app = again(&rec);
+    // (A UTF-8 file without such a name is as any other.)
+    let read = app.docs[0].read_enc;
+    let single = read == Encoding::Cp1251;
     let new = |(i, b): (usize, &Vec<u8>)| Chan { id: i as u32, bytes: b.clone(), alias: None, given: None, invert: false, copy_of: None };
     let all: Vec<Chan> = bytes.iter().enumerate().map(new).collect();
-    let mut m = Model { page: app.docs[0].codepage, chans: [all[..3].to_vec(), all[3..].to_vec()], defs: Vec::new(), pick: None, pairs: Vec::new() };
+    let mut m = Model { read, page: app.docs[0].codepage, chans: [all[..3].to_vec(), all[3..].to_vec()], defs: Vec::new(), pick: None, pairs: Vec::new() };
     let (mut disk, mut kept): (Model, Option<Model>) = (m.clone(), None);
     let (mut undo, mut redo): (Vec<Step>, Vec<Step>) = Default::default();
-    let mut log: Vec<String> = vec![format!("{bytes:?} in {:?}", m.page)];
+    let mut log: Vec<String> = vec![format!("{bytes:?} read in {read:?}, in {:?}", m.page)];
     check(&app, &m, &format!("seed {seed}: {log:?}"));
     let mut count = 100;
     for _ in 0..steps {
@@ -242,8 +272,8 @@ fn chain(seed: u64, steps: usize) {
         let kind = usize::from(random(4) == 0);
         let i = random(m.chans[kind].len().max(1));
         let Some(c) = m.chans[kind].get(i).cloned() else { continue };
-        let (k, what) = (key_at(kind, i), c.name(m.page));
-        let page = [Encoding::Cp866, Encoding::Cp1251][random(2)];
+        let (k, what) = (key_at(kind, i), c.name(m.pages()));
+        let page = [Encoding::Cp866, Encoding::Cp1251, read][random(if single { 2 } else { 3 })];
         match random(24) {
             0..=2 => {
                 let name = [format!("Нова {count}"), format!("Ia {count}"), format!("ї{count}"), format!("Ub{count}а"), format!("√{count}")][random(5)].clone();
@@ -315,18 +345,18 @@ fn chain(seed: u64, steps: usize) {
                 log.push(format!("save as, in {:?}", app.docs[0].codepage));
                 let tag = format!("seed {seed}: {log:?}");
                 let d = &app.docs[0];
-                m.page = d.codepage;
+                (m.read, m.page) = (d.read_enc, d.codepage);
                 let na = d.osc.analog.len();
                 for kind in 0..2 {
                     let n = if kind == 0 { na } else { d.osc.digital.len() };
                     m.chans[kind] = (0..n)
                         .map(|i| {
                             let (raw, name) = (&d.name_raw[2 + i + kind * na], name_at(&app, key_at(kind, i)));
-                            let old = was.all().find(|c| c.name(was.page) == name);
+                            let old = was.all().find(|c| c.name(was.pages()) == name);
                             assert!(old.is_some() || was.defs.iter().any(|f| f.1 == name && !rows.contains(&name)), "{tag}: {name} is no channel");
                             let id = old.map_or(count * 100 + i as u32, |c| c.id);
                             let given = (kind == 0 && d.chans[i].custom_color).then(|| d.chans[i].color);
-                            Chan { id, bytes: raw.bytes.clone(), alias: Some(name.clone()).filter(|n| *n != shown(&raw.bytes, d.codepage)), given, invert: old.is_some_and(|c| c.invert), copy_of: None }
+                            Chan { id, bytes: raw.bytes.clone(), alias: Some(name.clone()).filter(|n| *n != shown(&raw.bytes, m.read, d.codepage)), given, invert: old.is_some_and(|c| c.invert), copy_of: None }
                         })
                         .collect();
                 }
@@ -349,7 +379,7 @@ fn chain(seed: u64, steps: usize) {
                             let analog = &was.chans[0];
                             let Some(i) = analog.iter().position(|c| c.id == *id && c.copy_of.is_none()).filter(|_| analog.iter().any(|c| c.copy_of.is_some())) else { continue };
                             let place = analog[..i].iter().filter(|c| c.copy_of.is_none()).count();
-                            let colour = |at| crate::app::channel_color(&analog[i].name(was.page), &app.docs[0].osc.analog[i].phase, at);
+                            let colour = |at| crate::app::channel_color(&analog[i].name(was.pages()), &app.docs[0].osc.analog[i].phase, at);
                             *given = given.or(Some(colour(place)).filter(|shown| *shown != colour(i)));
                             continue;
                         }
@@ -360,7 +390,7 @@ fn chain(seed: u64, steps: usize) {
                         Step::Gone(_, t) => {
                             for (_, _, c) in t.iter_mut().flat_map(|t| &mut t.chans) {
                                 if c.alias.is_none() && was.page != m.page {
-                                    c.bytes = comtrade::encode_text(&shown(&c.bytes, was.page), m.page);
+                                    c.bytes = comtrade::encode_text(&shown(&c.bytes, m.read, was.page), m.page);
                                 }
                             }
                             continue;
@@ -369,7 +399,7 @@ fn chain(seed: u64, steps: usize) {
                     // (The copies are channels: a colour by the place without them is one given.)
                     let (mut place, copies) = (0, old.chans[0].iter().any(|c| c.copy_of.is_some()));
                     for (i, c) in old.chans[0].iter_mut().enumerate().filter(|_| copies) {
-                        let colour = |at| crate::app::channel_color(&c.name(page), &app.docs[0].osc.analog[i].phase, at);
+                        let colour = |at| crate::app::channel_color(&c.name((was.read, page)), &app.docs[0].osc.analog[i].phase, at);
                         if c.copy_of.is_none() {
                             c.given = c.given.or(Some(colour(place)).filter(|shown| *shown != colour(i)));
                             place += 1;
@@ -378,9 +408,9 @@ fn chain(seed: u64, steps: usize) {
                     for c in old.chans.iter_mut().flatten() {
                         c.copy_of = None;
                         let Some(now) = m.all().find(|n| n.id == c.id) else { continue };
-                        let name = c.name(page);
+                        let name = c.name((was.read, page));
                         c.bytes.clone_from(&now.bytes);
-                        c.alias = Some(name).filter(|n| *n != shown(&c.bytes, m.page));
+                        c.alias = Some(name).filter(|n| *n != shown(&c.bytes, m.read, m.page));
                     }
                     old.page = m.page;
                 }
@@ -441,13 +471,13 @@ fn chain(seed: u64, steps: usize) {
                 }
                 let j = i;
                 let (a, b) = (m.chans[0][j].clone(), m.chans[0][(j + 1) % m.chans[0].len()].clone());
-                app.docs[0].set.tree.section_mut(PAGE_KEYS[0]).child_mut("IA").set_str("channelName", &a.name(m.page));
+                app.docs[0].set.tree.section_mut(PAGE_KEYS[0]).child_mut("IA").set_str("channelName", &a.name(m.pages()));
                 m.pick = Some(a.id);
                 if a.copy_of.is_none() && b.copy_of.is_none() && a.id != b.id && !m.pairs.contains(&(a.id, b.id)) {
-                    app.docs[0].rx_pairs.push(ChanPair::new(a.name(m.page), b.name(m.page)));
+                    app.docs[0].rx_pairs.push(ChanPair::new(a.name(m.pages()), b.name(m.pages())));
                     m.pairs.push((a.id, b.id));
                 }
-                log.push(format!("pick {}, a pair with {}", a.name(m.page), b.name(m.page)));
+                log.push(format!("pick {}, a pair with {}", a.name(m.pages()), b.name(m.pages())));
             }
             17 => {
                 if m.all().count() > 9 || !app.docs[0].can_duplicate(&[k]) {
@@ -458,8 +488,8 @@ fn chain(seed: u64, steps: usize) {
                 let &at = d.selection.first().unwrap();
                 let (ChanKey::Analog(j) | ChanKey::Digital(j)) = at else { panic!("seed {seed}: {log:?}") };
                 let (raw, name) = (d.name_raw[2 + j + kind * d.osc.analog.len()].clone(), name_at(&app, at));
-                assert!(name.ends_with(')') && m.all().all(|c| c.name(m.page) != name), "seed {seed}: {log:?}: {name}");
-                let copy = Chan { id: count * 100, alias: Some(name.clone()).filter(|n| *n != shown(&raw.bytes, m.page)), bytes: raw.bytes, given: (kind == 0).then(|| d.chans[j].color), invert: c.invert, copy_of: c.copy_of.or(Some(c.id)) };
+                assert!(name.ends_with(')') && m.all().all(|c| c.name(m.pages()) != name), "seed {seed}: {log:?}: {name}");
+                let copy = Chan { id: count * 100, alias: Some(name.clone()).filter(|n| *n != shown(&raw.bytes, m.read, m.page)), bytes: raw.bytes, given: (kind == 0).then(|| d.chans[j].color), invert: c.invert, copy_of: c.copy_of.or(Some(c.id)) };
                 undo.push(Step::Gone(vec![copy.id], None));
                 redo.clear();
                 m.chans[kind].insert(j, copy);

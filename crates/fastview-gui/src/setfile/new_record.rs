@@ -1,7 +1,8 @@
 //! Save As as a new oscillogram (#574): the record with the document's formula channels as channels of its own, every
 //! channel under the name it is shown by (#579), and the settings that go with it.
 
-use super::complex::{self, ComplexAs};
+use super::complex::{self, ComplexAs, Kind};
+use super::is_formula;
 use crate::app::{App, ChanKey, ChanView, Doc, HVizir, Pane, RawName, UndoStep};
 use crate::comments::{Comment, CommentKind};
 use crate::diagram::ChanPair;
@@ -27,7 +28,7 @@ struct Split {
 /// A document as a new record.
 pub(super) struct NewRecord {
     /// The names in the file: analog, then digital.
-    names: Vec<String>,
+    pub names: Vec<String>,
     /// The names of the analog ones as they are shown.
     shown: Vec<String>,
     /// The channels made of formula channels, after those of the record.
@@ -365,23 +366,29 @@ impl Doc {
 
     /// The values of the computed channel `j` as they go into the file, and the limit in ohms of an impedance that has larger
     /// ones ([`comtrade::ohm_curve`]). `complex`: it has a complex value of its own.
+    ///
+    /// Where it has no value, as samples are missing, neither has the file. One that cannot mark it has what the formula gives
+    /// over the samples of that file, where a missing one is the value before it.
     pub(super) fn kept_curve(&self, j: usize, complex: bool) -> (Vec<f64>, Option<OhmLimit>) {
         let c = &self.computed[j];
         if !is_ohm(&c.unit) {
-            return (c.raw.to_vec(), None);
+            return (if self.osc.file_type().rev >= 1999 { c.known_raw() } else { c.raw.to_vec() }, None);
         }
         let k = fvb_core::units::normalize(c.unit.trim()).mult;
-        comtrade::ohm_curve(&self.osc, &c.raw, c.raw_phasors.as_ref().map(|z| z.as_slice()).filter(|_| complex), k, self.computed_period(j), None)
+        comtrade::ohm_curve(&self.osc, &c.known_raw(), c.known_phasors().as_deref().filter(|_| complex), k, self.computed_period(j), None)
     }
 
     /// [`Doc::kept_curve`] of its complex value, for the two parts.
     pub(super) fn kept_parts(&self, j: usize) -> (Vec<Complex64>, Option<OhmLimit>) {
         let c = &self.computed[j];
-        let z: &[Complex64] = c.raw_phasors.as_ref().map_or(&[], |z| z);
-        if !is_ohm(&c.unit) {
-            return (z.to_vec(), None);
+        if !is_ohm(&c.unit) && self.osc.file_type().rev < 1999 {
+            return (c.raw_phasors.as_ref().map_or_else(Vec::new, |z| z.to_vec()), None);
         }
-        comtrade::ohm_parts(&self.osc, z, fvb_core::units::normalize(c.unit.trim()).mult, self.computed_period(j))
+        let z = c.known_phasors().unwrap_or_default();
+        if !is_ohm(&c.unit) {
+            return (z, None);
+        }
+        comtrade::ohm_parts(&self.osc, &z, fvb_core::units::normalize(c.unit.trim()).mult, self.computed_period(j))
     }
 
     /// The complex value of the record's channel `i`, for the parts it gets when its formula is gone.
@@ -403,8 +410,13 @@ impl Doc {
     /// ([`comtrade::ohm_curve`]), by name. `complex`: [`Doc::complex_formulas`] (those in ohms are all asked about), `converted`: the type the record has been of
     /// when that was another one.
     pub(super) fn ohm_limits(&self, complex: &[usize], how: ComplexAs, converted: Option<FileType>) -> Vec<(String, OhmLimit)> {
+        self.ohm_limits_but(complex, how, converted, false)
+    }
+
+    /// [`Doc::ohm_limits`]; `formulas_stay` as for [`Doc::record_with`].
+    pub(super) fn ohm_limits_but(&self, complex: &[usize], how: ComplexAs, converted: Option<FileType>, formulas_stay: bool) -> Vec<(String, OhmLimit)> {
         let limit = |j: usize| if how == ComplexAs::Two && complex.contains(&j) { self.kept_parts(j).1 } else { self.kept_curve(j, complex.contains(&j)).1 };
-        let computed = (0..self.computed.len()).filter(|&j| is_made(&self.computed[j])).filter_map(|j| Some((self.computed[j].name.clone(), limit(j)?)));
+        let computed = (0..self.computed.len()).filter(|&j| is_made(&self.computed[j]) && !(formulas_stay && is_formula(&self.computed[j]))).filter_map(|j| Some((self.computed[j].name.clone(), limit(j)?)));
         let orphans: Vec<usize> = if how == ComplexAs::Two { self.orphans() } else { Vec::new() };
         let orphans = orphans.into_iter().filter_map(|i| Some((self.osc.analog[i].id.clone(), self.kept_orphan(i)?.1?)));
         let own = (0..self.osc.analog.len()).filter(|&i| is_ohm(self.osc.analog[i].file_unit())).filter_map(|i| {
@@ -470,10 +482,19 @@ impl Doc {
     /// values as evaluated (the channel's own inversion and DC removal stay flags, as any channel's); one with a complex
     /// value of its own `as_complex`.
     pub(super) fn new_record(&self, as_complex: ComplexAs) -> NewRecord {
+        self.record_with(as_complex, false)
+    }
+
+    /// [`Doc::new_record`]; `formulas_stay`: the formula channels stay so, in the settings (the archive's, #649), and only
+    /// one that has its values alone ([`crate::app::Computed::kept`]) is made a channel of the record.
+    pub(super) fn record_with(&self, as_complex: ComplexAs, formulas_stay: bool) -> NewRecord {
         let na = self.osc.analog.len();
         let lanes = self.numbered_rows();
-        let mut formulas: Vec<usize> = lanes.iter().filter_map(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }).filter(|&j| is_made(&self.computed[j])).collect();
-        formulas.extend((0..self.computed.len()).filter(|&j| is_made(&self.computed[j]) && !lanes.contains(&ChanKey::Computed(j))));
+        let stays = |j: usize| formulas_stay && is_formula(&self.computed[j]);
+        let goes = |j: usize| is_made(&self.computed[j]) && !stays(j);
+        let mut formulas: Vec<usize> = lanes.iter().filter_map(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }).filter(|&j| goes(j)).collect();
+        formulas.extend((0..self.computed.len()).filter(|&j| goes(j) && !lanes.contains(&ChanKey::Computed(j))));
+        let staying: Vec<usize> = (0..self.computed.len()).filter(|&j| stays(j)).collect();
 
         // The names: shown, and in the file, which cannot hold every text.
         let mut taken: Vec<String> = self.osc.analog.iter().map(|c| &c.id).chain(self.osc.digital.iter().map(|c| &c.id)).cloned().collect();
@@ -482,8 +503,11 @@ impl Doc {
         let (cp, read_enc) = self.names_page([&self.osc.station, &self.osc.device].into_iter().chain(&taken).map(String::as_str).chain(made_names));
         for (i, id) in taken.iter().enumerate() {
             let k = if i < na { ChanKey::Analog(i) } else { ChanKey::Digital(i - na) };
-            // (An own name goes as it came, one that another channel has as well, but for what a field cannot hold.)
-            let own = self.original_name(k).is_none() && comtrade::field(id) == *id;
+            // (An own name goes as it came, one that another channel has as well: but not where they only read alike in this
+            // page, for the settings would be one's. A pasted one may have come from a rename, with what a field of the `.cfg`
+            // cannot hold.)
+            let twin = || (0..i).any(|j| taken[j] == *id && self.file_key(j) != self.file_key(i));
+            let own = self.original_name(k).is_none() && comtrade::field(id) == *id && !twin();
             in_file.push(if own { id.clone() } else { String::new() });
         }
         for i in 0..in_file.len() {
@@ -499,18 +523,20 @@ impl Doc {
         // A channel has a sample for each of the record's; what it lacks is missing.
         let n = self.osc.time.len();
         let whole = |v: &[f64]| -> Vec<f64> { v.iter().copied().chain(std::iter::repeat(f64::NAN)).take(n).collect() };
-        let mut moved = BTreeMap::new();
+        let mut moved: BTreeMap<ChanKey, ChanKey> = staying.iter().enumerate().map(|(n, &j)| (ChanKey::Computed(j), ChanKey::Computed(n))).collect();
         let mut scale = BTreeMap::new();
         // The computed channels whose curve is in no channel; the channels of parts that follow the lane of another.
         let (mut lost, mut seconds): (Vec<usize>, BTreeMap<ChanKey, Vec<ChanKey>>) = Default::default();
         let (mut split, mut complex) = (Vec::new(), Vec::new());
         // Each channel made: its formula channel and its name; one with a complex value of its own.
         let mut names = Vec::new();
-        let of_own = self.complex_formulas();
+        let kinds = self.kinds();
+        let (of_own, mixed) = (complex::of_kind(&kinds, Kind::Complex), complex::of_kind(&kinds, Kind::Mixed));
         let parted = if as_complex == ComplexAs::Two { self.angle_used(&of_own) } else { Vec::new() };
-        let without = self.formula_lost(&of_own);
+        let without = self.formula_lost(&[&of_own[..], &mixed].concat());
         let mut place = |name: &str| {
-            let all: Vec<String> = taken.iter().chain(&digital_ids).chain(&in_file).chain(&digital_files).cloned().collect();
+            let formulas = staying.iter().flat_map(|&j| [self.computed[j].name.as_str(), self.computed[j].def_name()]);
+            let all: Vec<String> = taken.iter().chain(&digital_ids).chain(&in_file).chain(&digital_files).map(String::as_str).chain(formulas).map(String::from).collect();
             let name = fvb_core::quick::unique_name(name, &all);
             let all: Vec<String> = in_file.iter().chain(&digital_files).cloned().collect();
             in_file.push(file_name(&name, cp, &all));
@@ -568,6 +594,16 @@ impl Doc {
                 if !without.contains(&j) {
                     complex.push((j, i, limit.map(|l| l.ohms)));
                 }
+            }
+            match kinds[j] {
+                // Its samples were taken with those of the channels it is worked out from.
+                Kind::Wave(skew) => ch.skew += skew,
+                // (One over a channel that has only its values left has the angle that its samples say.)
+                Kind::Mixed if !without.contains(&j) => {
+                    ch.angle = Angle::Unknown;
+                    complex.push((j, i, None));
+                }
+                Kind::Mixed | Kind::Complex => {}
             }
             let mut v = ChanView::new(&ch, i);
             look(&mut v);
@@ -694,9 +730,27 @@ impl Doc {
             (!is(new) || self.computed[*j].name != *new).then(|| new.clone())
         };
         let channels: Vec<&str> = self.computed.iter().filter(|c| is_made(c)).map(|c| c.def_name()).collect();
-        for (name, formula) in self.definition_pairs().into_iter().filter(|(n, _)| !channels.contains(&n.as_str())) {
+        for (name, formula) in self.definition_pairs() {
+            if channels.contains(&name.as_str()) {
+                if formulas_stay {
+                    d.def_order.push(name);
+                }
+                continue;
+            }
             d.def_order.push(name.clone());
             d.loose_defs.push((name, fvb_core::expr::rename_channel_refs(&formula, &refs)));
+        }
+        for &j in &staying {
+            let mut c = self.computed[j].clone();
+            c.formula = fvb_core::expr::rename_channel_refs(&c.formula, &refs);
+            c.group = None;
+            d.computed.push(c);
+        }
+        // (The correction may be by one of them.)
+        for e in self.osc.extra_freq.iter().filter(|e| staying.contains(&e.id)) {
+            if let ChanKey::Computed(id) = to(ChanKey::Computed(e.id)) {
+                d.osc.extra_freq.push(comtrade::ExtraFreq { pos: d.osc.analog.len(), id, ..e.clone() });
+            }
         }
 
         // The channel of the frequency correction, which the list of its candidates has at another place now.
@@ -707,7 +761,11 @@ impl Doc {
                     Cand::File(i) => ChanKey::Analog(i),
                     Cand::Extra(e) => to(ChanKey::Computed(self.osc.extra_freq[e].id)),
                 };
-                freqcorr::ordered(&d.osc).iter().position(|c| matches!((c, k), (Cand::File(i), ChanKey::Analog(a)) if *i == a)).map_or(0, |p| p as i32 + 1)
+                freqcorr::ordered(&d.osc).iter().position(|c| match (c, k) {
+                    (Cand::File(i), ChanKey::Analog(a)) => *i == a,
+                    (Cand::Extra(e), ChanKey::Computed(j)) => d.osc.extra_freq[*e].id == j,
+                    _ => false,
+                }).map_or(0, |p| p as i32 + 1)
             }
             None => self.osc.freq_sel.min(0),
         };
@@ -725,11 +783,19 @@ impl Doc {
         // The lanes stay where they are drawn.
         d.keep_lane_order(&lanes.into_iter().map(to).flat_map(|k| std::iter::once(k).chain(seconds.get(&k).into_iter().flatten().copied())).collect::<Vec<_>>());
 
-        // A colour given by the place in the list is kept as an own one where that is another place now.
-        for (place, k) in crate::chandlg::rows(&d).into_iter().enumerate() {
-            if let ChanKey::Analog(i) = k {
-                let a = &d.osc.analog[i];
-                d.chans[i].custom_color |= d.chans[i].color != crate::app::channel_color(&a.id, &a.phase, place);
+        // A colour given by the place in the list is kept as an own one where an open would give another: it goes by the names
+        // shown, as the document does (#609).
+        for (k, place) in d.places_at_open() {
+            match k {
+                ChanKey::Analog(i) => {
+                    let a = &d.osc.analog[i];
+                    d.chans[i].custom_color |= d.chans[i].color != crate::app::channel_color(&a.id, &a.phase, place);
+                }
+                ChanKey::Computed(j) => {
+                    let c = &mut d.computed[j];
+                    c.custom_color |= c.color != crate::app::channel_color(&c.name, "", place);
+                }
+                ChanKey::Digital(_) | ChanKey::Axis(_) => {}
             }
         }
 
@@ -809,27 +875,6 @@ impl Doc {
         (page, self.read_enc)
     }
 
-    /// The record's files for the archive, each with its extension: the `.cfg` and the `.dat`, the names in the code page a
-    /// new record would have them in (#594). And a `.set` that says that page, when an open would take the names in another
-    /// one (a lone «і» is no letter to the guess; KOI8-R it never guesses).
-    pub(crate) fn archive_files(&self) -> Vec<(&'static str, Vec<u8>)> {
-        let osc = &self.osc;
-        let names = [&osc.station, &osc.device].into_iter().chain(osc.analog.iter().map(|c| &c.id)).chain(osc.digital.iter().map(|c| &c.id));
-        let (page, read) = self.names_page(names.clone().map(String::as_str));
-        let (cfg, dat) = if read == self.read_enc { comtrade::write(osc, page) } else { comtrade::write(&Oscillogram { text_enc: Some(read), ..osc.clone() }, page) };
-        // The page an open takes by itself, the program reading in 1251.
-        let raw: Vec<u8> = names.clone().flat_map(|n| comtrade::encode_text(n, page)).collect();
-        let counted: Vec<u8> = names.clone().flat_map(|n| crate::recdlg::guessed(&comtrade::encode_text(n, page)).to_vec()).collect();
-        let opened = if comtrade::cfg_utf8(&cfg, false).is_some() { Encoding::Utf8 } else { comtrade::detect_codepage(&counted) };
-        let mut files = vec![("cfg", cfg), ("dat", dat)];
-        if opened != page && !raw.is_ascii() {
-            let mut t = SetTree::default();
-            super::write_codepage(t.section_mut("Oscillogram"), super::cp_code(page), page, Encoding::Cp1251);
-            files.push(("set", t.to_file_bytes()));
-        }
-        files
-    }
-
     /// The record's channel `i` is `c`, as its file has it: in the document and in the steps of its history with that record.
     pub(super) fn has_from_file(&mut self, i: usize, c: AnalogChannel) {
         for step in self.undo.iter_mut().chain(&mut self.redo) {
@@ -843,6 +888,16 @@ impl Doc {
             }
         }
         self.osc.analog[i] = AnalogChannel { id: self.osc.analog[i].id.clone(), ..c };
+    }
+
+    /// The places in the list that give the channels their colours when the record and its settings are opened: the record's
+    /// channels, then the formula channels as they are listed, but for the copies. (In the document a merged channel may
+    /// stand among the formula ones.)
+    pub(super) fn places_at_open(&self) -> Vec<(ChanKey, usize)> {
+        let own = (0..self.osc.analog.len()).map(ChanKey::Analog).filter(|&k| !self.copied(k)).map(Some);
+        let listed = self.definition_list().into_iter().map(|d| if let crate::app::Def::Chan(j) = d { Some(j) } else { None });
+        let listed = listed.filter(|j| !j.is_some_and(|j| self.computed[j].is_copy())).map(|j| j.map(ChanKey::Computed));
+        own.chain(listed).enumerate().filter_map(|(place, k)| Some((k?, place))).collect()
     }
 
     /// The names of the record's channels are the ones they are shown by, in its new file: so the settings know them by
@@ -984,6 +1039,7 @@ impl Doc {
     /// What is worked out of the record's samples is that of `from`, which has the same ones.
     pub(super) fn take_worked_out(&mut self, from: Doc) {
         (self.flagged, self.shown, self.rms, self.dc_mean) = (from.flagged, from.shown, from.rms, from.dc_mean);
+        (self.gaps, self.window_gaps) = (from.gaps, from.window_gaps);
         self.analysis.phasors = from.analysis.phasors;
         self.series_gen += 1;
     }

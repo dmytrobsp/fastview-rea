@@ -115,6 +115,44 @@ pub fn parse_cff_progress(bytes: &[u8], enc: Encoding, prog: Option<&Progress>) 
     Ok((rec, sections))
 }
 
+/// The text of a section with a line end after it, as the next header has a line of its own (#685).
+fn ended(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.is_empty() || text.ends_with('\n') { text.into() } else { format!("{text}\r\n").into() }
+}
+
+/// What the HDR section of a `.cff` whose texts are in `rest` is written in: a comment is read in the page it looks like, and 866
+/// has not every letter.
+fn comment_enc(rest: Encoding) -> Encoding {
+    if rest == Encoding::Cp866 { Encoding::Cp1251 } else { rest }
+}
+
+/// The `.cff` file `bytes` with the text `comment` in its HDR section, and everything else as it is: the section is put
+/// before the data when there is none. The text is in the file's own encoding, `rest` ([`Oscillogram::rest_enc`]) but for a file that
+/// fixes itself as UTF-8 ([`cfg_utf8`]), as [`write_cff`] has it. `None` for a file without a DAT section, and for a text that
+/// would read as a section itself.
+pub fn cff_with_comment(bytes: &[u8], comment: &str, rest: Encoding) -> Option<Vec<u8>> {
+    if comment.to_ascii_lowercase().contains("--- file type:") {
+        return None;
+    }
+    let (data, _, _) = cff_dat_header(bytes)?;
+    let low = bytes[..data].to_ascii_lowercase();
+    let find = |what: &str, from: usize| low[from..].windows(what.len()).position(|w| w == what.as_bytes()).map(|p| p + from);
+    let dat = find("--- file type: dat", 0)?;
+    let nul = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+    let utf8 = cfg_utf8(&bytes[..nul], true).is_some();
+    let text = comment.replace("\r\n", "\n").replace('\n', "\r\n");
+    let text = ended(&text);
+    let text = encode_text(&text, if utf8 { Encoding::Utf8 } else { comment_enc(rest) });
+    let (from, to, head) = match find("--- file type: hdr", 0).filter(|p| *p < dat) {
+        Some(p) => {
+            let from = low[p..].iter().position(|b| *b == b'\n')? + p + 1;
+            (from, find("--- file type:", from)?, "")
+        }
+        None => (dat, dat, "--- file type: HDR ---\r\n"),
+    };
+    Some([&bytes[..from], head.as_bytes(), &text, &bytes[to..]].concat())
+}
+
 /// Where a `.cff` is unpacked: `tmp_cfg` in a
 /// `castor_<hex>` folder under the temporary folder (named from the
 /// clock; the hex's form INFERRED).
@@ -135,7 +173,7 @@ impl CffRevisionError {
 
 /// Write a single-file COMTRADE: only records of revision ≥ 2013;
 /// `--- file type: CFG ---` + the cfg (CRLF lines), then the INF, HDR, SET
-/// sections that came with the record, then the data section in the record's
+/// sections that came with the record, each text with a line end after it, then the data section in the record's
 /// type: `--- file type: DAT ASCII ---` and the rows, or `--- file type: DAT
 /// BINARY: n ---` (`BINARY32`, `FLOAT32`) and its n bytes. Text in the encoding it was read in (all UTF-8, BOM as read, for a
 /// record read as UTF-8 whose names still are: see [`write`](fn@super::write)).
@@ -163,13 +201,12 @@ fn cff_text(osc: &Oscillogram, sections: &CffSections, names: Encoding) -> Resul
     let cfg = cfg_bytes(osc, names, kind);
     let utf8 = utf8_file(osc, names);
     let rest = if utf8 { Encoding::Utf8 } else { osc.rest_enc };
-    // (A comment is read in the page it looks like, and 866 has not every letter.)
-    let hdr = if rest == Encoding::Cp866 { Encoding::Cp1251 } else { rest };
+    let hdr = comment_enc(rest);
     let mut out = b"--- file type: CFG ---\r\n".to_vec();
     out.extend(cfg);
     for (section, body) in [("INF", &sections.inf), ("HDR", &sections.hdr), ("SET", &sections.set)] {
         if let Some(b) = body {
-            out.extend(encode_text(&format!("--- file type: {section} ---\r\n{b}"), if section == "HDR" { hdr } else { rest }));
+            out.extend(encode_text(&format!("--- file type: {section} ---\r\n{}", ended(b)), if section == "HDR" { hdr } else { rest }));
         }
     }
     let header = match dat_len(osc) {
@@ -181,4 +218,31 @@ fn cff_text(osc: &Oscillogram, sections: &CffSections, names: Encoding) -> Resul
         out.splice(0..0, UTF8_BOM.iter().copied());
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the comment's text changes: in a section that is there or in a new one before the data, in the file's encoding,
+    /// whatever its line ends; the data may say anything.
+    #[test]
+    fn a_comment_goes_into_a_cff_and_nothing_else_changes() {
+        let cfg = |station: &str| format!("--- file type: CFG ---\r\n{station},D,2013\r\n1,1A,0D\r\n");
+        let data = b"--- file type: DAT BINARY: 30 ---\r\n\x00\xA0--- file type: HDR ---\r\n\xFF\x00".to_vec();
+        let file = |station: &str, sections: &str| [encode_text(&(cfg(station) + sections), Encoding::Cp1251), data.clone()].concat();
+        let hdr = |text: &str| format!("--- File Type: hdr ---\r\n{text}");
+        let inf = "--- file type: INF ---\r\nx\r\n";
+        for old in ["", "old\r\n", "old without an end"] {
+            assert_eq!(cff_with_comment(&file("S", &(hdr(old) + inf)), "Нове і\nдва", Encoding::Cp1251).unwrap(), file("S", &(hdr("Нове і\r\nдва\r\n") + inf)), "{old:?}");
+        }
+        assert_eq!(cff_with_comment(&file("S", inf), "a", Encoding::Cp1251).unwrap(), file("S", &format!("{inf}--- file type: HDR ---\r\na\r\n")));
+        assert_eq!(cff_with_comment(&file("S", &hdr("old\r\n")), "", Encoding::Cp1251).unwrap(), file("S", &hdr("")));
+        // UTF-8, by its own text.
+        let utf8 = |h: &str| [(cfg("Станція") + &hdr(h)).into_bytes(), data.clone()].concat();
+        assert_eq!(cff_with_comment(&utf8("старе\r\n"), "日本", Encoding::Cp1251).unwrap(), utf8("日本\r\n"));
+        // What would read as a section, and a file without data.
+        assert_eq!(cff_with_comment(&file("S", ""), "--- FILE type: DAT ASCII ---", Encoding::Cp1251), None);
+        assert_eq!(cff_with_comment(cfg("S").as_bytes(), "a", Encoding::Cp1251), None);
+    }
 }

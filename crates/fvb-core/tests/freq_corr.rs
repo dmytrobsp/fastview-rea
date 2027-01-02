@@ -18,7 +18,7 @@ fn with_unit(unit: &str) -> Oscillogram {
 }
 
 fn corr(freq: &[f64], fs: f64) -> FreqCorr<'_> {
-    FreqCorr { chan: 99, freq, fs, file: None, nominal: 50.0, as_0_11: false }
+    FreqCorr { chan: 99, freq, missing: &[], fs, file: None, nominal: 50.0, as_0_11: false }
 }
 
 /// The weights add up to exactly `P/f`: a constant's mean is the constant.
@@ -259,7 +259,7 @@ fn candidates_selection_and_gate() {
 #[test]
 fn candidates_in_vector_order() {
     let mut rec = with_unit("Гц");
-    let ex = |name: &str, pos: usize, id: usize| comtrade::ExtraFreq { name: name.into(), samples: vec![50.0; 10].into(), pos, id };
+    let ex = |name: &str, pos: usize, id: usize| comtrade::ExtraFreq { name: name.into(), samples: vec![50.0; 10].into(), missing: Vec::new().into(), pos, id };
     rec.extra_freq = vec![ex("F", rec.analog.len(), 7), ex("P", 0, 3)];
     let ub = rec.analog[1].id.clone();
     assert_eq!(freqcorr::candidate_names(&rec), ["P".to_string(), ub, "F".into()]);

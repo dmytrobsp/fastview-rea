@@ -70,7 +70,7 @@ fn other_code_pages_read_as_before() {
     let many = [many[0].as_str(), &many[1], &many[2], &many[3]];
     assert_eq!(names(&cfg(many, Encoding::Cp1251), Encoding::Cp1251, Encoding::Cp1251), want);
     assert_eq!(names(&cfg(padded, Encoding::Utf8), Encoding::Utf8, Encoding::Utf8), want);
-    // In KOI8-R 0xA0 is a line-drawing character, which the reader gives as «?»: kept.
+    // In KOI8-R 0xA0 is a line-drawing character: kept.
     let bytes: Vec<u8> = cfg(["~S", "D~", "~U~", "K~"], Encoding::Koi8r).into_iter().map(|b| if b == b'~' { 0xA0 } else { b }).collect();
-    assert_eq!(names(&bytes, Encoding::Koi8r, Encoding::Koi8r), ["?S", "D?", "?U?", "K?"]);
+    assert_eq!(names(&bytes, Encoding::Koi8r, Encoding::Koi8r), ["═S", "D═", "═U═", "K═"]);
 }

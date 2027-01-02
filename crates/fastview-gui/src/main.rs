@@ -55,6 +55,7 @@ mod modernprint;
 mod pagesetup_win;
 mod opening;
 mod oscgeom;
+mod outline;
 mod paneid;
 mod pdfout;
 mod persist;
@@ -71,6 +72,7 @@ mod quick_ui;
 mod recdlg;
 mod selkeys;
 mod recfiles;
+mod samefile;
 mod langs;
 mod ribbon;
 mod ribbon_items;
@@ -96,6 +98,7 @@ mod winframe;
 mod windows_dlg;
 mod winkeys;
 
+use crate::outline::Outline;
 use app::App;
 // The page description and its rasteriser (#489), under the names the program knows them by; `vector` is a module here.
 use castor_raster::{raster, scene};
@@ -948,7 +951,7 @@ impl App {
                 open = if open.is_some() { None } else { Some(ui.ctx().cumulative_pass_nr()) };
             }
             let fill = doc_menu_fill(&pal, open.is_some(), btn.is_pointer_button_down_on(), btn.hovered());
-            ui.painter().rect(hit.shrink(0.5), dpi::s(theme::RADIUS), fill, egui::Stroke::new(1.0f32, pal.border));
+            ui.painter().boxed(hit, dpi::s(theme::RADIUS), fill, egui::Stroke::new(1.0f32, pal.border));
             crate::ribbon::chevron(ui.painter(), hit.center(), dpi::s(3.5), 0, egui::Stroke::new(1.5f32, pal.icon));
             if let Some(serial) = open {
                 let mut order = members.clone();

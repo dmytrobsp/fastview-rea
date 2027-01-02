@@ -100,6 +100,82 @@ fn wave_app(chans: &[PhasorChan], hz: usize, harmonics: &[f64]) -> App {
     app
 }
 
+/// The text and the data of a record of `n` samples at 1000 Hz in a network of 50 Hz, revision 1999, ASCII: a voltage Ua
+/// whose number 0 is 500 V, a current Ia, and a frequency F of 49.5 Hz. `missing`: whether sample `k` of channel `i` is marked
+/// as missing.
+pub fn gap_files(n: usize, missing: &dyn Fn(usize, usize) -> bool) -> (String, String) {
+    let mut cfg = String::from("S,D,1999\n3,3A,1D\n1,Ua,A,,V,0.01,500,0,-99998,99998,1,1,S\n2,Ia,A,,A,0.001,0,0,-99998,99998,1,1,S\n3,F,,,Hz,0.01,0,0,-99998,99998,1,1,S\n1,D1,,,0\n");
+    cfg += &format!("50\n1\n1000,{n}\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
+    let mut dat = String::new();
+    for k in 0..n {
+        let at = std::f64::consts::TAU * k as f64 / 20.0;
+        let numbers = [(80.0 * at.sin() + 4.0 * (3.0 * at).sin() - 500.0) / 0.01, (5.0 * (at - 0.6).sin() + 0.5) / 0.001, 4950.0];
+        dat += &format!("{},{}", k + 1, k * 1000);
+        for (i, x) in numbers.iter().enumerate() {
+            dat += &if missing(i, k) { ",99999".to_string() } else { format!(",{}", x.round() as i64) };
+        }
+        dat += &format!(",{}\n", k / 50 % 2);
+    }
+    (cfg, dat)
+}
+
+/// The application with the record of [`gap_files`] as its only document, without a frequency correction.
+pub fn gap_app(n: usize, missing: &dyn Fn(usize, usize) -> bool) -> App {
+    let (cfg, dat) = gap_files(n, missing);
+    let mut app = App::new();
+    app.add_doc(Doc::new(fvb_core::comtrade::parse(&cfg, dat.as_bytes()).expect("the synthetic record"), "gaps".into()));
+    app.docs[0].osc.freq_sel = -1;
+    app.recompute_doc(0);
+    app
+}
+
+/// The channels of [`skew_files`]: the name, the unit, the RMS value and the angle at the time 0, degrees.
+pub const SKEW_WAVES: [(&str, &str, f64, f64); 3] = [("Ua", "V", 100.0, 30.0), ("Ub", "V", 100.0, -90.0), ("Ia", "A", 5.0, -20.0)];
+
+/// What [`skew_files`] makes its record of.
+#[derive(Clone, Copy)]
+pub struct Skewed {
+    pub n: usize,
+    pub rate: f64,
+    /// The `skew` of each wave in the file, µs, and of the frequency channel; the waves are sampled as much later.
+    pub skews: [f64; 4],
+    /// The record's first sample is so many seconds after the time 0.
+    pub from: f64,
+    /// From this sample on the waves are three times as large.
+    pub jump: usize,
+}
+
+/// The text and the data of a record of revision 2013, ASCII with decimals, in a network of 50 Hz: [`SKEW_WAVES`] and a
+/// frequency F, each channel sampled by its skew later than the rows say. Every phasor is known without the program.
+pub fn skew_files(m: Skewed) -> (String, String) {
+    let mut cfg = String::from("S,D,2013\n4,4A,0D\n");
+    for (i, (name, unit)) in SKEW_WAVES.map(|w| (w.0, w.1)).into_iter().chain([("F", "Hz")]).enumerate() {
+        cfg += &format!("{},{name},,,{unit},0.001,0,{},-99999,99999,1,1,S\n", i + 1, m.skews[i]);
+    }
+    cfg += &format!("50\n1\n{},{}\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n0,0\nB,3\n", m.rate, m.n);
+    let value = |i: usize, k: usize| {
+        let (_, _, size, deg) = SKEW_WAVES[i];
+        let t = m.from + k as f64 / m.rate + m.skews[i] * 1e-6;
+        // (A trace of another frequency: no record repeats itself to the last bit.)
+        let wave = (std::f64::consts::TAU * 50.0 * t + deg.to_radians()).sin() + 1e-6 * (std::f64::consts::TAU * 37.0 * t).sin();
+        size * std::f64::consts::SQRT_2 * wave * if k < m.jump { 1.0 } else { 3.0 }
+    };
+    let dat = (0..m.n).map(|k| format!("{},{},{},{},{},50000\n", k + 1, (k as f64 * 1e6 / m.rate).round(), value(0, k) * 1e3, value(1, k) * 1e3, value(2, k) * 1e3)).collect();
+    (cfg, dat)
+}
+
+/// The record of [`skew_files`].
+pub fn skew_record(m: Skewed) -> fvb_core::Oscillogram {
+    let (cfg, dat) = skew_files(m);
+    fvb_core::comtrade::parse(&cfg, dat.as_bytes()).expect("the synthetic record")
+}
+
+/// The phasor of wave `i` of [`SKEW_WAVES`] at `t` seconds after the time 0, before the jump.
+pub fn skew_phasor(i: usize, t: f64) -> num_complex::Complex64 {
+    let (_, _, size, deg) = SKEW_WAVES[i];
+    num_complex::Complex64::from_polar(size, std::f64::consts::TAU * 50.0 * t + deg.to_radians())
+}
+
 /// What [`plane_app`] adds to the synthetic record: impedances and powers for the circle diagram, pairs of currents for
 /// the differential one, up to six of each.
 #[derive(Clone, Copy, Default)]

@@ -2,6 +2,7 @@
 //! and, in a window of its own, the harmonics of the chosen channel. Its page and its copied picture have a painter of
 //! their own (`diagram_ui`, `frequency_page`); both read `App::freq_reading`, so their numbers are the same.
 
+use crate::outline::Outline;
 use super::table::{Col, Row, Table};
 use super::toolbar::{Button, Choice, Item, Kind};
 use super::{areas, arrange, droplist, icons, table, toolbar, Act, Arrangement, ListId, Look, Sample};
@@ -110,7 +111,7 @@ fn parts(r: Rect, look: &Look, head: f32) -> Parts {
 /// Paints the chart of `c` in `r`; whether its name was cut.
 fn chart(p: &egui::Painter, r: Rect, look: &Look, all: &FreqReading, c: &Spectrum, chosen: bool) -> bool {
     let ctx = p.ctx();
-    p.rect(r.shrink(0.5), s(theme::RADIUS), theme::WINDOW, Stroke::new(1.0f32, if chosen { theme::ACCENT } else { theme::BORDER }));
+    p.boxed(r, s(theme::RADIUS), theme::WINDOW, Stroke::new(1.0f32, if chosen { theme::ACCENT } else { theme::BORDER }));
     // The channel and the unit of its values.
     let cy = (r.top() + s(if look.wide { 16.0 } else { 15.0 })).round();
     let swatch = Rect::from_min_size(pos2(r.left() + s(12.0), cy - s(5.5)).round(), Vec2::splat(s(11.0)));

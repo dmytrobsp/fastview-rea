@@ -3,16 +3,18 @@
 //! input of a plane — its scale, zoom and pans, what it shows — are `diagram_ui`'s and shared with its page and its
 //! copied picture, which have a painter of their own (`plane_page`).
 
+use crate::outline::Outline;
 use super::table::{Col, Row, Table};
 use super::toolbar::{Button, Choice, Item, Kind};
 use super::namelist::{self, NameList};
 use super::{areas_least, arrange, chars, droplist, icons, names, table, toolbar, visor_name, Act, Arrangement, ListId, Look, Sample};
 use crate::app::{App, Pane, PaneId};
 use crate::diagram::DiagCmd;
-use crate::diagram_ui::{fit_num, locus_name, locus_names, locus_point, names_radius, paint_locus_names, Locus, PlaneFrame, PlaneLayout};
+use crate::diagram_ui::{fit_num, locus_name, locus_names, locus_point, names_radius, on_one_pixel, paint_locus_names, Locus, PlaneFrame, PlaneLayout};
 use crate::docking::{CHARS_LEAST, CHARS_W, PLANE_LEAST_W};
 use crate::dpi::{font, line, s};
 use crate::i18n::{tr, tr_args};
+use crate::laneheader::NONE;
 use crate::oscgeom::PixelLines;
 use crate::theme;
 use crate::widgets::face::{button_face, FaceState};
@@ -302,8 +304,12 @@ fn paint_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: bool, pai
     let at = |v: &[f64; 2], ppu: f64| f.origin + vec2((v[0] * ppu) as f32, -(v[1] * ppu) as f32);
     let scaled = || loci.iter().filter_map(|l| f.sc.ppu[usize::from(l.power && !diff)].map(|ppu| (l, ppu)));
     for (l, _) in scaled() {
-        for run in locus_runs(f, l, diff).into_iter().filter(|r| r.len() > 1) {
-            p.add(egui::Shape::line(run, Stroke::new(1.8 * crate::dpi::k(), l.color)));
+        for run in locus_runs(f, l, diff) {
+            if l.broken && on_one_pixel(&run, p.ctx().pixels_per_point()) {
+                p.circle_filled(run[0], 1.8 * crate::dpi::k(), l.color);
+            } else if run.len() > 1 {
+                p.add(egui::Shape::line(run, Stroke::new(1.8 * crate::dpi::k(), l.color)));
+            }
         }
     }
     for (l, ppu) in scaled().filter(|(l, _)| l.markers) {
@@ -357,7 +363,7 @@ fn foot(ui: &egui::Ui, id: egui::Id, parts: ([Rect; 6], Rect), value: Option<&st
         if let Some(text) = [tr_args("dw-cell", &[("value", value.into())]), value.to_string()].into_iter().find(|t| x + font_w(ctx, t, &f) <= room.right()) {
             namelist::frame(p, Rect::from_min_max(whole.min, pos2((x + font_w(ctx, &text, &f) + s(CELL_PAD)).ceil(), whole.bottom())));
             let square = Rect::from_min_size(pos2(room.left(), room.center().y - side / 2.0).round(), Vec2::splat(side));
-            p.rect(square.shrink(0.5), 0.0, theme::SUNKEN, Stroke::new(1.0f32, theme::OUTLINE));
+            p.boxed(square, 0.0, theme::SUNKEN, Stroke::new(1.0f32, theme::OUTLINE));
             p.text(pos2(x, room.center().y), Align2::LEFT_CENTER, text, f, theme::SCALE_TEXT);
         }
     }
@@ -402,6 +408,9 @@ const PAIR_DIGITS: usize = 6;
 /// What the values' table shows of a locus: 1 its parts, 2 its magnitude and angle, as `DiagOpts::circle_readout`; a pair of the differential diagram its two currents. None for a value that is no number.
 fn cells(l: &Locus, readout: u8) -> Vec<String> {
     let [re, im] = l.c1;
+    if l.lacks {
+        return vec![NONE.into(); if readout == 2 || l.pair_units.is_some() { 2 } else { 1 }];
+    }
     if !(re.is_finite() && im.is_finite()) {
         return Vec::new();
     }

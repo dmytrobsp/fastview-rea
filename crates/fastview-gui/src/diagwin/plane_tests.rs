@@ -918,7 +918,7 @@ fn a_differential_zoomed_out_is_back_at_quadrant_one() {
 fn a_rounded_zero_has_no_sign_in_the_parts() {
     let of = |re: f64, im: f64| {
         let unit = fvb_core::units::Shown::file("Ohm", false);
-        let l = Locus { name: String::new(), label: String::new(), unit, color: egui::Color32::RED, power: false, pts: Vec::new(), c1: [re, im], c2: [0.0; 2], markers: true, pair_units: None };
+        let l = Locus { name: String::new(), label: String::new(), unit, color: egui::Color32::RED, power: false, pts: Vec::new(), c1: [re, im], c2: [0.0; 2], lacks: false, broken: false, markers: true, pair_units: None };
         cells(&l, 1)[0].split(' ').next().unwrap().to_string()
     };
     let _g = crate::i18n::isolate();
@@ -932,7 +932,7 @@ fn a_number_rounded_to_1000_has_the_next_prefix() {
     let locus = |re: f64, im: f64, pair: bool| {
         let unit = fvb_core::units::Shown::file("A", false);
         let pair_units = pair.then(|| [unit.clone(), unit.clone()]);
-        Locus { name: String::new(), label: String::new(), unit, color: egui::Color32::RED, power: false, pts: Vec::new(), c1: [re, im], c2: [0.0; 2], markers: true, pair_units }
+        Locus { name: String::new(), label: String::new(), unit, color: egui::Color32::RED, power: false, pts: Vec::new(), c1: [re, im], c2: [0.0; 2], lacks: false, broken: false, markers: true, pair_units }
     };
     let v = 0.999_999_8;
     assert_eq!((cells(&locus(v, 0.0, false), 2)[0].as_str(), cells(&locus(v, 0.0, false), 1)[0].as_str()), ("1.000 А", "1.000+j0.000 А"));
@@ -1036,7 +1036,7 @@ fn frames(r: &mut Rig) -> (Vec<Rect>, Vec<Rect>) {
     r.idle(1);
     let d = r.diagram();
     let grid = r.app.insts[r.own.pane].geom.and_then(|g| g.map).expect("painted").frame;
-    let all = r.shapes.iter().filter_map(|c| if let egui::Shape::Rect(q) = &c.shape { (q.fill == theme::WINDOW && q.stroke.color == theme::BORDER && d.contains_rect(q.rect) && q.rect.width() > 40.0).then_some(q.rect) } else { None });
+    let all = r.shapes.iter().filter_map(|c| crate::outline::read(&c.shape)).filter(|&(q, fill, line)| fill == theme::WINDOW && line == theme::BORDER && d.contains_rect(q) && q.width() > 40.0).map(|b| b.0);
     all.partition(|q| grid.contains_rect(*q))
 }
 

@@ -978,6 +978,65 @@ mod vizir_tests {
     }
 }
 
+/// Where on the axis the samples of a channel stand that were taken `skew` seconds after their rows (#467): the first sample and the
+/// place of each from it on, in samples of the record, at the time `times[k] + skew` between the rows around it. So they never
+/// run back, whatever the rates are. They are the samples `first..=last` and those that the skew brings into view beside them.
+/// None while each of them is less than `half` samples from its row.
+///
+/// Before the first row and past the last one the axis goes on at the step there. Where the times in view do not ascend (a
+/// damaged stamp) every sample is as many of the usual `step` away.
+pub fn skewed_places(times: &[f64], step: f64, skew: f64, (first, last): (usize, usize), half: f64) -> Option<(usize, Vec<f64>)> {
+    let n = times.len();
+    if skew == 0.0 || n < 2 || last < first || last >= n || !may_be_far(times, skew.abs(), (first, last), half) {
+        return None;
+    }
+    let (mut from, mut to) = (first, last);
+    while from > 0 && times[from] + skew > times[first] {
+        from -= 1;
+    }
+    while to + 1 < n && times[to] + skew < times[last] {
+        to += 1;
+    }
+    let (from, places) = if times[from..=(to + 1).min(n - 1)].is_sorted() {
+        let step_at = |j: usize| Some(times[j + 1] - times[j]).filter(|s| *s > 0.0).unwrap_or(step);
+        let mut j = from.min(n - 2);
+        while j > 0 && times[j] > times[from] + skew {
+            j -= 1;
+        }
+        let place = |k: usize| {
+            let u = times[k] + skew;
+            while j + 2 < n && times[j + 1] <= u {
+                j += 1;
+            }
+            let part = (u - times[j]) / step_at(j);
+            // (Only at the ends of the record may it be outside the step.)
+            j as f64 + if j == 0 || j == n - 2 { part } else { part.clamp(0.0, 1.0) }
+        };
+        (from, (from..=to).map(place).collect::<Vec<_>>())
+    } else {
+        let by = skew / step;
+        let more = |x: f64| x.clamp(0.0, n as f64).ceil() as usize;
+        let from = first.saturating_sub(more(by));
+        (from, (from..=(last + more(-by)).min(n - 1)).map(|k| k as f64 + by).collect())
+    };
+    let far = places.iter().enumerate().any(|(i, p)| (p - (from + i) as f64).abs() >= half);
+    (far && places.iter().all(|p| p.is_finite())).then_some((from, places))
+}
+
+/// Whether a sample of `first..=last` may be `half` samples from its row or more by a skew of `skew` seconds: a few of the times tell
+/// that it is not, so that a long record in view costs nothing. (So many steps within the skew hold half as many between two of
+/// the places looked at, or the steps past the record's end do.)
+fn may_be_far(times: &[f64], skew: f64, (first, last): (usize, usize), half: f64) -> bool {
+    let (n, many) = (times.len(), half.min(times.len() as f64) as usize);
+    if many < 4 {
+        return true;
+    }
+    let (stride, width) = (many / 4, many / 4);
+    let within = |j: usize| times[(j + width).min(n - 1)] - times[j] <= skew;
+    let ends = [times[1] - times[0], times[n - 1] - times[n - 2]];
+    (first.saturating_sub(many + stride)..=last + stride).step_by(stride).filter(|j| j + width < n).any(within) || within(0) || within(n - 1 - width) || ends.iter().any(|s| skew >= s * width as f64)
+}
+
 /// The last sample the analog painter draws:
 /// offsets 0..min(⌈W/(k·ratio)⌉, len − first) from `first`, W the plot
 /// width, k = 25·f, `ratio` the lane's [`lane_ratio`].
@@ -1010,7 +1069,7 @@ pub trait PixelLines {
     fn px_vline(&self, x: f32, y: impl Into<eframe::egui::Rangef>, s: eframe::egui::Stroke);
     /// A horizontal or vertical segment snapped; any other as it is.
     fn px_segment(&self, pts: [eframe::egui::Pos2; 2], s: eframe::egui::Stroke);
-    fn px_rect_stroke(&self, r: eframe::egui::Rect, rounding: f32, s: eframe::egui::Stroke);
+    fn px_rect_stroke(&self, r: eframe::egui::Rect, s: eframe::egui::Stroke);
 }
 
 pub(crate) fn px_snap(ppp: f32, v: f32, w: f32) -> f32 {
@@ -1040,14 +1099,10 @@ impl PixelLines for eframe::egui::Painter {
             self.line_segment([a, b], s);
         }
     }
-    fn px_rect_stroke(&self, r: eframe::egui::Rect, rounding: f32, s: eframe::egui::Stroke) {
+    fn px_rect_stroke(&self, r: eframe::egui::Rect, s: eframe::egui::Stroke) {
         let ppp = self.ctx().pixels_per_point();
         let q = |v: f32| px_snap(ppp, v, s.width);
         let r = eframe::egui::Rect::from_min_max(eframe::egui::pos2(q(r.left()), q(r.top())), eframe::egui::pos2(q(r.right()), q(r.bottom())));
-        if rounding > 0.0 {
-            self.rect_stroke(r, rounding, s);
-            return;
-        }
         // Square: four lines — a stroked rect straddles its outline and
         // comes out over two pixels — on GDI's Rectangle pixels: the left
         // and top edges in, the right and bottom ones out (a 16 px box is
@@ -1353,6 +1408,7 @@ const PASTED_REACH: usize = 1 << 20;
 
 /// A pasted, not yet merged (bit 14) channel against the record: its own
 /// times and rate, the record's, and the merge offset.
+#[derive(Clone, Copy)]
 pub struct PastedTimes<'a> {
     pub own: &'a [f64],
     pub own_rate: f64,
@@ -1422,6 +1478,15 @@ impl PastedTimes<'_> {
         v(j) + (v(i) - v(j)) * frac
     }
 
+    /// Whether [`PastedTimes::phasor_at`] reads one of `n` own phasors that is none (`gaps`).
+    pub fn phasor_lacks(&self, k: usize, n: usize, gaps: &fvb_core::gaps::Gaps) -> bool {
+        let none = |m: usize| m < n && gaps.at(m);
+        !gaps.is_empty() && {
+            let (j, i, frac) = self.scan(k, n, 0);
+            frac != 1.0 && none(j) || frac != 0.0 && none(i)
+        }
+    }
+
     /// The value at record sample `k` the stats panel reads out:
     /// v(j) + (v(i) − v(j))·frac over [`Self::bracket`], a sample past the
     /// values reading 0 — so past the last one it falls to 0 within one own
@@ -1482,9 +1547,14 @@ impl PastedTimes<'_> {
     /// keeps T(j) ≤ x_t ≤ T(j+1) (skipped while x_t < T(j));
     /// ((x_t − T(j)) / (T(j+1) − T(j)) + j − s)·25f rounded half up.
     pub fn xs(&self, from: usize, to: usize, s: usize, f: f64) -> Vec<f32> {
+        let pps = px_per_sample();
+        self.places(from, to).into_iter().map(|p| round_half_up((p - s as f64) * pps * f) as f32).collect()
+    }
+
+    /// The same places in the record's samples, not rounded.
+    pub fn places(&self, from: usize, to: usize) -> Vec<f64> {
         let t = |j: usize| time_us(self.rec, self.rec_rate, j);
         let (mut j, mut tj, mut tj1) = (0usize, t(0), t(1));
-        let pps = px_per_sample();
         // A time past this many record samples is placed along the last interval reached.
         let reach = self.rec.len() + PASTED_REACH;
         (from..to)
@@ -1496,8 +1566,7 @@ impl PastedTimes<'_> {
                         (tj, tj1) = (tj1, t(j + 1));
                     }
                 }
-                let px = ((x - tj) / (tj1 - tj) + j as f64 - s as f64) * pps * f;
-                round_half_up(px) as f32
+                (x - tj) / (tj1 - tj) + j as f64
             })
             .collect()
     }

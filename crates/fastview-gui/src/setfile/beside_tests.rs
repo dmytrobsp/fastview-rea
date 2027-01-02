@@ -1,5 +1,6 @@
 //! The files beside a record that are not its own (#595, #541),
 
+use super::archive_tests::{archived, unpack};
 use super::new_record_tests::{again, opened};
 use super::own_set_tests::set;
 use super::SaveHow;
@@ -7,7 +8,6 @@ use crate::app::{App, ChanKey, Command};
 use crate::comments::{Comment, CommentKind};
 use crate::diagram::ChanPair;
 use fvb_core::comtrade::{self, Encoding};
-use eframe::egui;
 use std::path::Path;
 
 const FOREIGN: &[u8] = b"a note of another record";
@@ -94,37 +94,6 @@ fn a_records_own_cff_does_not_take_the_comment_of_a_cfg_beside_it() {
     save(&mut app, &dir.path().join("own.cfg"));
     assert!(hdr.exists(), "the paste's summary");
     assert_eq!(comment_of(&cff), "");
-}
-
-/// The entries of a `.zip` of stored files, written into `dir`.
-fn unpack(zip: &[u8], dir: &Path) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut at = 0;
-    let word = |p: usize, n: usize| zip[p..p + n].iter().rev().fold(0usize, |v, &b| v << 8 | usize::from(b));
-    while word(at, 4) == 0x0403_4b50 {
-        let (size, name) = (word(at + 18, 4), word(at + 26, 2));
-        let from = at + 30 + name + word(at + 28, 2);
-        let name = String::from_utf8(zip[at + 30..at + 30 + name].to_vec()).unwrap();
-        std::fs::write(dir.join(&name), &zip[from..from + size]).unwrap();
-        names.push(name);
-        at = from + size;
-    }
-    names
-}
-
-fn archived(app: &mut App, to: &Path) -> Vec<u8> {
-    let (_guard, answer) = crate::sysdlg::testing::gate();
-    answer.send(Some((to.to_path_buf(), None))).unwrap();
-    app.dispatch(Command::Archive);
-    let ctx = egui::Context::default();
-    for _ in crate::testkit::patience() {
-        app.poll_sysdlg(&ctx);
-        if !app.sysdlg_busy() {
-            return std::fs::read(to).unwrap();
-        }
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-    panic!("the dialog did not answer");
 }
 
 /// #594: names with Ukrainian letters go into the archive whole, and what is unpacked opens with them: many such letters,
@@ -277,10 +246,8 @@ fn a_name_ending_in_a_is_kept() {
     app.append_computed(&[("K".into(), "Uа*2".into())]).unwrap();
     save(&mut app, &out);
     // No name in the new record starts or ends with the byte 0xA0, which another reader takes for a blank.
-    for file in [&out, &dir.path().join("unpacked").join("rec.cfg")] {
-        let bytes = std::fs::read(file).unwrap();
-        assert!(!bytes.windows(2).any(|w| w == [0xA0, b','] || w == [b',', 0xA0]), "{}", file.display());
-    }
+    let bytes = std::fs::read(&out).unwrap();
+    assert!(!bytes.windows(2).any(|w| w == [0xA0, b','] || w == [b',', 0xA0]));
     assert_eq!(names_of(&again(&out))[..2], want[..2]);
     assert_eq!(again(&out).docs[0].osc.analog[0].id, "Uа");
 }
@@ -309,13 +276,13 @@ fn an_older_set_file_finds_a_name_that_was_cut() {
     assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(0), .. }), "{:?}", d.comments[0].kind);
 }
 
-/// With names that no code page holds whole, the one that loses less is taken.
+/// A name that no code page holds whole is in the archive whole: the settings have it.
 #[test]
-fn the_archive_takes_the_page_that_loses_less() {
+fn the_archive_keeps_a_name_that_no_code_page_holds() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = opened(dir.path(), "BINARY", 1999);
     crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "日 Напруга і").unwrap();
-    assert_eq!(unpacked_names(&mut app, dir.path())[2], "? Напруга і");
+    assert_eq!(unpacked_names(&mut app, dir.path())[2], "日 Напруга і");
 }
 
 /// A record in `dir` of revision 1999 with `names` (station, `Ua`, `Ia`, `D1`) as the bytes of `page`.

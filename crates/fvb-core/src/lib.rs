@@ -16,6 +16,7 @@ pub mod clipdata;
 pub mod comtrade;
 pub mod expr;
 pub mod freqcorr;
+pub mod gaps;
 pub mod geom;
 pub mod merge;
 pub mod model;

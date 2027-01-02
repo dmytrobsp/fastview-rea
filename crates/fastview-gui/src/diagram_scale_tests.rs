@@ -336,12 +336,12 @@ fn the_copied_pictures_are_unchanged() {
 fn only_the_names_are_new_on_the_vector_page_and_picture() {
     use crate::printout::{Device, PageKind, PageSetup};
     const GOLDEN: &[(u32, bool, bool, u64)] = &[
-        (96, false, false, 13903051348330936390),
-        (300, false, false, 9345611170730287334),
+        (96, false, false, 1794727025231386374),
+        (300, false, false, 243174304683176006),
         (96, true, false, 8182358426623176360),
         (158, true, false, 14080542725997345533),
-        (96, false, true, 7792361954884754867),
-        (300, false, true, 9118893419525682950),
+        (96, false, true, 12449392698835054579),
+        (300, false, true, 15428469290109744294),
         (96, true, true, 9285936833398600853),
         (158, true, true, 4187771597054722205),
     ];
@@ -989,6 +989,8 @@ mod narrow_table {
                 pts: Vec::new(),
                 c1: [-28.518 + i as f64 * 11.1, 50.2 - i as f64 * 7.3],
                 c2: [0.0, 0.0],
+                lacks: false,
+                broken: false,
                 markers: false,
                 pair_units: pairs.then(|| [Shown::computed("A"), Shown::computed("A")]),
             })

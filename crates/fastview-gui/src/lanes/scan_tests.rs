@@ -119,10 +119,10 @@ fn lane_view_timing() {
                     for m in &rows[i].members {
                         let (span, top, h, range) = ((first, last), tops[i], rows[i].h, lv.fr.ranges[i]);
                         match *m {
-                            Lane::Analog(a) => draw_series(&p, span, &|k| mode_disp(doc, a, k), &x_of, top, h, range, Color32::RED, f, true),
+                            Lane::Analog(a) => draw_series(&p, span, &|k| mode_disp(doc, a, k), &x_of, top, h, range, Color32::RED, f, true, (doc.shown_gaps(Lane::Analog(a)), doc.osc.sample_count())),
                             Lane::Computed(j) => {
                                 let c = &doc.computed[j];
-                                draw_series(&p, span, &|k| c.shown(k), &x_of, top, h, range, Color32::RED, f, true);
+                                draw_series(&p, span, &|k| c.shown(k), &x_of, top, h, range, Color32::RED, f, true, (c.shown_gaps(), doc.osc.sample_count()));
                             }
                             Lane::Digital(_) | Lane::Axis(_) => continue,
                         }
@@ -211,8 +211,8 @@ fn check_ranges(d: &Doc, what: &str) {
         let (.., mx, mn, _, _, _) = lane_stats(d, &Lane::Computed(j), 1);
         assert_eq!(bits((mn, mx)), bits(before::stats_minmax(d, j)), "{what}: Min / Max of channel {j}");
         // A second reading is the first one's.
-        assert_eq!(d.computed.shown_range(j), crate::app::SeriesRange::of(d.computed[j].shown_series()), "{what}: channel {j}");
-        assert_eq!(d.computed.own_range(j), crate::app::SeriesRange::of(d.computed[j].own_series()), "{what}: channel {j}, own");
+        assert_eq!(d.computed.shown_range(j), crate::app::SeriesRange::of(d.computed[j].shown_series(), d.computed[j].shown_gaps()), "{what}: channel {j}");
+        assert_eq!(d.computed.own_range(j), crate::app::SeriesRange::of(d.computed[j].own_series(), d.computed[j].own_shown_gaps()), "{what}: channel {j}, own");
     }
     assert_eq!(d.computed.kept_ranges(), 2 * d.computed.len(), "{what}: the ranges are kept");
 }
@@ -689,7 +689,7 @@ fn a_curve_drawn_sample_by_sample_is_the_one_drawn_from_lists() {
             out.shapes
         };
         let color = Color32::from_rgb(200, 30, 60);
-        let now = shapes(&|p| draw_series(p, span, &value, &x_of, top, h, range, color, f, through));
+        let now = shapes(&|p| draw_series(p, span, &value, &x_of, top, h, range, color, f, through, (Gaps::NONE, span.1 + 1)));
         let was = shapes(&|p| before::draw_series(p, span, &value, &x_of, top, h, range, color, f, through));
         assert!(now == was, "case {case}: {n} samples, {span:?}, {step} a sample, range {range:?}, through {through}, vector {vector}, marks {marks}, {dpi} dpi, {zoom}, {ppp}");
         rects += now.iter().map(|c| if let Shape::Mesh(m) = &c.shape { m.vertices.len() / 4 } else { 0 }).sum::<usize>();
@@ -710,7 +710,7 @@ fn a_curve_reads_each_sample_once() {
             reads.borrow_mut().push(k);
             k as f64
         };
-        draw_series(&p, (3, 40), &value, &|k| k as f32, 0.0, 90.0, (0.0, 40.0), Color32::RED, f, true);
+        draw_series(&p, (3, 40), &value, &|k| k as f32, 0.0, 90.0, (0.0, 40.0), Color32::RED, f, true, (Gaps::NONE, 41));
         assert_eq!(*reads.borrow(), (3..=40).collect::<Vec<_>>(), "f {f}");
     }
 }
