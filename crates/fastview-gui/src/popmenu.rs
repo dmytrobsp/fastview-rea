@@ -4,15 +4,12 @@
 //! menus.
 
 use crate::outline::Outline;
+use crate::widgets::panel::cut::{arrow_band, scroll_to_show};
+use crate::widgets::panel::keys::{self, split_mnemonic, Did, Keys, Spot, Stop, Way};
+use crate::widgets::panel::{self, menu_place, opening_click_last};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
-/// How an item shows its state (a check or a radio mark, by its enable / check rule).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mark {
-    None,
-    Check(bool),
-    Radio(bool),
-}
+pub use crate::widgets::panel::Mark;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry<C> {
@@ -80,26 +77,13 @@ impl PopMenu {
     }
 }
 
-/// The keyboard's stops: every item, disabled ones too (↓ lands on a
-/// greyed item with a grey bar); not the separators.
-fn selectable<C>(e: &Entry<C>) -> bool {
-    matches!(e, Entry::Item { .. })
-}
-
-/// The next (or previous) item from `from`, wrapping.
-pub fn step<C>(entries: &[Entry<C>], from: Option<usize>, down: bool) -> Option<usize> {
-    let n = entries.len();
-    if n == 0 {
-        return None;
-    }
-    let mut i = from.unwrap_or(if down { n - 1 } else { 0 });
-    for _ in 0..n {
-        i = if down { (i + 1) % n } else { (i + n - 1) % n };
-        if selectable(&entries[i]) {
-            return Some(i);
-        }
-    }
-    None
+/// The rows as the keys see them.
+fn stops<C>(entries: &[Entry<C>]) -> Vec<Stop> {
+    let stop = |e: &Entry<C>| match e {
+        Entry::Item { label, enabled, .. } => Stop::Item { on: *enabled, way: Way::Press, letter: keys::letter(label) },
+        Entry::Sep => Stop::Skip,
+    };
+    entries.iter().map(stop).collect()
 }
 
 /// What one frame of an open menu produced.
@@ -113,25 +97,11 @@ pub struct Outcome<C> {
     pub eat: bool,
 }
 
-/// How far from a menu's point the press that opened it may lie (egui's own click tolerance).
-const OPENING_SLOP: f32 = 6.0;
-
-/// No press of the pass comes after its last release: the click that opened a menu ends the pass's pointer events
-/// (a press after it — press, release, press — is one outside the menu).
 /// A menu opener's check: the click of this pass is its last pointer event pair, no press after it. When one comes
 /// after it (press, release, press in one pass), the menu it would open is closed by that press, as when they come in
 /// passes of their own: the opener opens none (egui's pointer position is the later press's by then).
 pub fn click_ends_pass(ctx: &egui::Context) -> bool {
     ctx.input(|i| opening_click_last(&i.events))
-}
-
-fn opening_click_last(events: &[egui::Event]) -> bool {
-    let last = |down: bool| events.iter().rposition(|e| matches!(e, egui::Event::PointerButton { pressed, .. } if *pressed == down));
-    match (last(true), last(false)) {
-        (Some(p), Some(r)) => r > p,
-        (Some(_), None) => false,
-        (None, _) => true,
-    }
 }
 
 pub fn area_id(base: &str, serial: u64) -> egui::Id {
@@ -230,11 +200,7 @@ pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, ico
     resp
 }
 
-/// A menu's separator: 7 px with a 1 pt `line` rule from the text's column to the edge.
-pub fn separator(ui: &mut egui::Ui) {
-    separator_from(ui, col_w() + 5.0);
-}
-
+/// A menu's separator: 7 px with a 1 pt `line` rule from `x`, where the texts start, to the edge.
 fn separator_from(ui: &mut egui::Ui, x: f32) {
     use crate::oscgeom::PixelLines;
     // No width of its own (a popup sizes to its widest row): drawn across
@@ -373,47 +339,6 @@ fn item_row(ui: &mut egui::Ui, col_x: f32, label: &str, keys: Option<&str>, enab
     resp
 }
 
-/// A label without its «&» and the place of the letter it marks («&&» is
-/// an ampersand).
-pub fn split_mnemonic(label: &str) -> (String, Option<usize>) {
-    let (mut out, mut ul, mut chars) = (String::new(), None, label.chars().peekable());
-    while let Some(c) = chars.next() {
-        if c == '&' {
-            match chars.next() {
-                Some('&') => out.push('&'),
-                Some(n) => {
-                    ul = ul.or(Some(out.chars().count()));
-                    out.push(n);
-                }
-                None => {}
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    (out, ul)
-}
-
-/// The entry of `entries` whose mnemonic is `typed` (case-insensitive),
-/// when exactly one has it.
-fn mnemonic_entry<C>(entries: &[Entry<C>], typed: &str) -> Option<usize> {
-    let key = typed.to_lowercase();
-    let hits: Vec<usize> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| {
-            let label = match e {
-                Entry::Item { label, .. } => label,
-                Entry::Sep => return false,
-            };
-            let (shown, ul) = split_mnemonic(label);
-            ul.and_then(|i| shown.chars().nth(i)).is_some_and(|c| c.to_lowercase().to_string() == key)
-        })
-        .map(|(i, _)| i)
-        .collect();
-    (hits.len() == 1).then(|| hits[0])
-}
-
 /// The glyph of a mark (none when unchecked).
 pub fn glyph(mark: Mark) -> Option<&'static str> {
     match mark {
@@ -472,38 +397,10 @@ fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], hot: Option<usize>, 
     chosen
 }
 
-/// Where a popup menu of `size` opens for the point `at` on `screen` (checked at
-/// 125 % and with a work area shrunk by an appbar): at the point when
-/// it fits below it. A context menu (`anchor` None: no parent button) then goes upward from the point, its
-/// bottom edge at the point, clamped to the work area's top (the lane menu near the foot). A menu opened
-/// from a button or ribbon element (`anchor` = the button's top; the point is its
-/// bottom) is tried above the BUTTON (its bottom at the button's top); when it fits neither way the rooms
-/// are measured from the button's top (above: top - work top; below: work bottom - top): at least as much
-/// below keeps the menu under the point, cut to the room below (a ribbon button's menu in a 150 px
-/// work area, #290), else it goes to the top of the work area. Horizontally a menu past the right edge
-/// moves to 1 px inside the work area; `constrain` leaves it flush (1 px). The menu is
-/// confined to the window's client (the work area when maximised); a menu taller than that is cut to it
-/// and scrolls (`show`).
+/// Where a popup menu of `size` opens for the point `at` on `screen` ([`menu_place`]). Horizontally a menu past the right
+/// edge is moved inside by its area.
 pub fn menu_origin(at: Pos2, size: Vec2, screen: Rect, anchor: Option<f32>) -> Pos2 {
     menu_place(at, size, screen, anchor).0
-}
-
-/// [`menu_origin`] with the height the menu may have there (it is cut to it): the room below the point
-/// when the menu stays under it, the work area's height otherwise.
-pub fn menu_place(at: Pos2, size: Vec2, screen: Rect, anchor: Option<f32>) -> (Pos2, f32) {
-    let Some(btn_top) = anchor else {
-        let pos = if at.y + size.y > screen.bottom() { Pos2::new(at.x, (at.y - size.y).max(screen.top())) } else { at };
-        return (pos, screen.height());
-    };
-    if at.y + size.y <= screen.bottom() {
-        (at, screen.bottom() - at.y)
-    } else if btn_top - size.y >= screen.top() {
-        (Pos2::new(at.x, btn_top - size.y), screen.height())
-    } else if screen.bottom() - btn_top >= btn_top - screen.top() {
-        (at, screen.bottom() - at.y)
-    } else {
-        (Pos2::new(at.x, screen.top()), screen.height())
-    }
 }
 
 /// Where a popup menu at `at` may be: the client of the window it opens in (the main window, or an
@@ -617,38 +514,6 @@ pub fn menu_avail(ctx: &egui::Context, id: egui::Id, at: Pos2, anchor: Option<f3
     menu_place(at, size, bounds(ctx, at), anchor).1
 }
 
-
-/// The scroll arrows of a menu taller than the work area (e.g. a work area shrunk by an appbar):
-/// a 15 px band along the top and the bottom, each shown only while there are rows beyond it, a small
-/// solid triangle in it; the pointer resting on one scrolls the rows a row per 80 ms (the popup's
-/// mouse-move handler starts an 80 ms timer), a wheel
-/// notch one row (22 px); the menu's top is the work area's top, its height the work area's.
-pub fn arrow_band() -> f32 {
-    crate::dpi::s(15.0)
-}
-
-/// The period of the scroll arrow's timer.
-pub const SCROLL_TICK: f32 = 0.08;
-
-/// Whole rows the arrow's timer has fired since `*last` (the time it last fired, set when the pointer
-/// came on the arrow), at the real time `now`; `*last` advances by the ticks taken.
-pub fn scroll_ticks(last: &mut f64, now: f64) -> f32 {
-    let n = ((now - *last) / SCROLL_TICK as f64).floor().max(0.0);
-    *last += n * SCROLL_TICK as f64;
-    n as f32
-}
-
-/// `scroll` moved the least that shows the rows `top..top + h` in a view `view` high.
-pub fn scroll_to_show(scroll: f32, top: f32, h: f32, view: f32) -> f32 {
-    if top < scroll {
-        top
-    } else if top + h > scroll + view {
-        top + h - view
-    } else {
-        scroll
-    }
-}
-
 /// Where the row `i` of `entries` starts in a menu's rows (rows a pitch apart, a shown separator
 /// 8 px, or 4 in an unpadded panel menu).
 pub fn row_top<C>(entries: &[Entry<C>], i: usize, pad: bool) -> f32 {
@@ -690,48 +555,13 @@ fn scrolled<R>(ui: &mut egui::Ui, avail: f32, scroll: &mut f32, add: impl FnOnce
     let key = ui.id().with("fv_rows_h");
     let rows_h: f32 = ui.ctx().data(|d| d.get_temp(key)).unwrap_or(f32::INFINITY);
     let room = (avail - slack()).max(band);
+    let id = ui.id();
     let draw = |ui: &mut egui::Ui, up: bool, scroll: &mut f32| {
         let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, band), egui::Sense::hover());
-        let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), r.y_range());
-        ui.painter().rect_filled(row, 0.0, crate::theme::SUNKEN);
-        let c = row.center();
-        let d = if up { -1.0 } else { 1.0 };
-        ui.painter().add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.0, 1.5 * -d), c + Vec2::new(3.0, 1.5 * -d), c + Vec2::new(0.0, 1.5 * d)], crate::theme::MUTED, Stroke::NONE));
-        if ui.rect_contains_pointer(row) {
-            // The timer starts when the pointer comes on the arrow and fires every 80 ms of real time.
-            // Per arrow; a pass in which the pointer was not on it restarts the timer (it is killed on
-            // leaving and started on entry).
-            let tick = ui.id().with(("fv_tick", up));
-            let now = ui.ctx().input(|i| i.time);
-            let pass = ui.ctx().cumulative_pass_nr();
-            let (mut last, seen): (f64, u64) = ui.ctx().data(|dd| dd.get_temp(tick)).unwrap_or((now, pass));
-            if seen + 1 < pass {
-                last = now;
-            }
-            *scroll += d * scroll_ticks(&mut last, now) * row_pitch();
-            ui.ctx().data_mut(|dd| dd.insert_temp(tick, (last, pass)));
-            let rest = (SCROLL_TICK as f64 - (now - last)).max(0.001);
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(rest));
-        }
+        *scroll += panel::cut::band(ui, id, up, Rect::from_x_y_ranges(ui.max_rect().x_range(), r.y_range())) * row_pitch();
     };
     // A wheel notch over the menu: one row.
-    if ui.rect_contains_pointer(ui.max_rect()) {
-        // Line notches count whole; pixel deltas (a precision touchpad) pile up to whole rows.
-        let (lines, px): (f32, f32) = ui.ctx().input(|i| {
-            i.events.iter().fold((0.0, 0.0), |(l, p), e| match e {
-                egui::Event::MouseWheel { delta, unit: egui::MouseWheelUnit::Line, .. } => (l + delta.y, p),
-                egui::Event::MouseWheel { delta, unit: egui::MouseWheelUnit::Page, .. } => (l + delta.y * 3.0, p),
-                egui::Event::MouseWheel { delta, unit: egui::MouseWheelUnit::Point, .. } => (l, p + delta.y),
-                _ => (l, p),
-            })
-        });
-        let acc_id = ui.id().with("fv_wheel_px");
-        let mut acc: f32 = ui.ctx().data(|d| d.get_temp(acc_id)).unwrap_or(0.0) + px;
-        let rows = (acc / row_pitch()).trunc();
-        acc -= rows * row_pitch();
-        ui.ctx().data_mut(|d| d.insert_temp(acc_id, acc));
-        *scroll -= (lines + rows) * row_pitch();
-    }
+    *scroll -= panel::cut::wheel_rows(ui, id, ui.max_rect()) * row_pitch();
     let top_on = *scroll > 0.5;
     let body = room - if top_on { band } else { 0.0 };
     let bottom_on = *scroll < rows_h - body - 0.5;
@@ -782,37 +612,18 @@ pub fn reveal(ctx: &egui::Context, id: egui::Id, at: Pos2, anchor: Option<f32>, 
 
 /// Show an open menu for one frame.
 pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entries: &[Entry<C>]) -> Outcome<C> {
-    let mut chosen = None;
-    // The keys of a Win32 popup: ↑ / ↓ over the selectable items, Enter picks, Esc closes (← and → do nothing here).
-    // The open popup owns these keys (Win32's menu loop): taken from the
-    // input, so a dialog the chosen item opens in this pass does not see
-    // the Enter that chose it.
-    let (up, down, _, _, enter, esc, home, end) = ctx.input_mut(|i| {
-        let mut k = |key| i.consume_key(egui::Modifiers::NONE, key);
-        (k(egui::Key::ArrowUp), k(egui::Key::ArrowDown), k(egui::Key::ArrowRight), k(egui::Key::ArrowLeft), k(egui::Key::Enter), k(egui::Key::Escape), k(egui::Key::Home), k(egui::Key::End))
-    });
-    // A mnemonic's letter picks its item when one has it (Win32's menu loop).
-    let typed: Option<String> = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Text(t) = e { Some(t.clone()) } else { None }));
-    if let Some(t) = typed {
-        if let Some(Entry::Item { cmd, enabled: true, .. }) = mnemonic_entry(entries, &t).and_then(|h| entries.get(h)) {
-            chosen = Some(cmd.clone());
-        }
-    }
-    if up || down {
-        menu.hot = step(entries, menu.hot, down);
-    }
-    // Home and End: the first and the last row (e.g. the Help menu).
-    if home || end {
-        menu.hot = step(entries, None, home);
-    }
+    // The keys are the menu's while it is open: taken from the input, so a dialog the chosen item opens in this pass does
+    // not see the Enter that chose it.
+    let mut keys = Keys::at(menu.hot.map(Spot::row));
+    let did = keys.run(ctx, &stops(entries), &|_| Vec::new());
+    menu.hot = keys.hot.map(|h| h.row);
+    let mut chosen = match did {
+        Did::Press { at, .. } => entries.get(at.row).and_then(|e| if let Entry::Item { cmd, .. } = e { Some(cmd.clone()) } else { None }),
+        _ => None,
+    };
     // The highlight stays in view in a cut menu (the keys move it, the scroll follows).
-    if let (true, Some(h), true) = (menu.tall, menu.hot, up || down || home || end) {
+    if let (true, Some(h), Did::Moved) = (menu.tall, menu.hot, did) {
         menu.scroll = scroll_to_show(menu.scroll, row_top(entries, h, menu.pad), row_pitch(), view_height(menu_avail(ctx, area_id(base, menu.serial), menu.pos, menu.anchor_top)));
-    }
-    if enter {
-        if let Some(Entry::Item { cmd, enabled: true, .. }) = menu.hot.and_then(|h| entries.get(h)) {
-            chosen = Some(cmd.clone());
-        }
     }
     let pad = menu.pad;
     let frame_ui = |ui: &mut egui::Ui, f: &mut dyn FnMut(&mut egui::Ui)| {
@@ -854,9 +665,9 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
     let rect = root.response.rect;
     // The press of the click that opened it, in this very pass, is not a press outside it.
     let first = !std::mem::replace(&mut menu.shown, true);
-    let opening = first && menu.opened == Some(ctx.cumulative_pass_nr()) && ctx.input(|i| opening_click_last(&i.events) && i.pointer.interact_pos().is_some_and(|p| p.distance(menu.pos) <= OPENING_SLOP));
+    let opening = first && menu.opened == Some(ctx.cumulative_pass_nr()) && panel::opening_press(ctx, menu.pos);
     let outside = !opening && ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
-    Outcome { close: chosen.is_some() || esc || outside, chosen, eat: outside }
+    Outcome { close: chosen.is_some() || did == Did::Close || outside, chosen, eat: outside }
 }
 
 #[cfg(test)]
@@ -897,15 +708,6 @@ mod tests {
     /// No separator first, after another one,
     /// or last.
     #[test]
-    fn a_mnemonic_is_split_out_and_picks_its_item() {
-        assert_eq!(split_mnemonic("&Сховати"), ("Сховати".into(), Some(0)));
-        assert_eq!(split_mnemonic("R && X"), ("R & X".into(), None));
-        assert_eq!(split_mnemonic("Плава&юче"), ("Плаваюче".into(), Some(5)));
-        let e = vec![Entry::item("&Плаваюче", true, Mark::None, 1), Entry::Sep, Entry::item("&Сховати", true, Mark::None, 2)];
-        assert_eq!((mnemonic_entry(&e, "с"), mnemonic_entry(&e, "С"), mnemonic_entry(&e, "x")), (Some(2), Some(2), None));
-    }
-
-    #[test]
     fn leading_doubled_and_trailing_separators_are_hidden() {
         let i = |n: u8| Entry::item(n.to_string(), true, Mark::None, n);
         let e = vec![Entry::Sep, i(1), Entry::Sep, Entry::Sep, i(2), Entry::Sep];
@@ -926,9 +728,6 @@ mod tests {
             Entry::Sep,
             Entry::item("b", true, Mark::None, 8),
         ];
-        assert_eq!(step(&e, None, true), Some(0), "the disabled item is a stop");
-        assert_eq!(step(&e, Some(1), true), Some(3), "the separator skipped");
-        assert_eq!(step(&e, Some(3), true), Some(0), "wraps to the disabled item");
         let ctx = egui::Context::default();
         let mut m = PopMenu::new(1, Pos2::new(10.0, 10.0));
         let frame = |m: &mut PopMenu, keys: &[egui::Key]| {
@@ -1246,15 +1045,6 @@ mod tests {
         assert_eq!(menu_window(egui::ViewportId::ROOT, Some(0x1111), known), Some(0x1111));
         assert_eq!(menu_window(vp, Some(0x1111), known), Some(0x2222));
         assert_eq!(menu_window(crate::views::outside::viewport_id(8), Some(0x1111), known), None);
-    }
-
-    /// The arrow's timer: a row per 80 ms, the remainder carried.
-    #[test]
-    fn the_scroll_arrow_steps_whole_rows_every_80_ms() {
-        let mut last = 0.0;
-        let rows: f32 = (1..=10).map(|n| scroll_ticks(&mut last, n as f64 * 0.05)).sum();
-        assert_eq!(rows, 6.0, "0.5 s: 6 ticks of 80 ms");
-        assert_eq!(scroll_ticks(&mut last, 0.5 + 0.239), 3.0, "a late frame takes the ticks it missed");
     }
 
     /// A touchpad's pixel deltas pile up to whole rows.
