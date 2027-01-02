@@ -1071,6 +1071,8 @@ dw-harmonics-short = H
 dw-harmonics-tip = How many harmonics to show
 # The sentence above with the numbers the field takes ($max: the largest), when a record is open.
 dw-field-range = { $tip }: 1 to { $max }
+# A tip beside a number field while the number typed is one it does not take: its limits, with the unit when it has one.
+field-limits = from { $least } to { $most }
 # Its tables: the columns of the fundamental and of the RMS value, the title of the chosen channel's harmonics.
 dw-h1 = H1
 dw-rms = RMS

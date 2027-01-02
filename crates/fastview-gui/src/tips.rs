@@ -26,6 +26,18 @@ pub fn pointer_tip_inset(ui: &egui::Ui, r: &egui::Response, title: &str, desc: &
     tip(ui, r, (Rect::from_min_max(at, at), crate::dpi::s(18.0)), title, desc, bold, inset);
 }
 
+/// A one-line tip at the side of `of` (at its right; at its left, then under it, where there is no room), shown as long as it
+/// is asked for: what is wrong with a field, not what it is.
+pub fn beside(ctx: &egui::Context, of: Rect, text: &str) {
+    let gap = crate::dpi::s(6.0);
+    let at = |screen: Rect, size: Vec2| {
+        let x = [of.right() + gap, of.left() - gap - size.x].into_iter().find(|&x| x >= screen.left() && x + size.x <= screen.right() - 2.0);
+        let y = (of.center().y - size.y / 2.0).min(screen.bottom() - size.y).max(screen.top());
+        x.map_or_else(|| place(screen, (of, gap), size, 2.0), |x| Pos2::new(x, y))
+    };
+    paint(ctx, &at, "", text, false, 2.0);
+}
+
 /// The hover timing: shown after 0.5 s over `r` (restarted on entering it
 /// again), not after a press until the pointer leaves.
 #[allow(clippy::too_many_arguments)]
@@ -56,7 +68,7 @@ fn tip(ui: &egui::Ui, r: &egui::Response, under: (Rect, f32), title: &str, desc:
     }
     // The visible tip's owner, for the auto-hide check.
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tip_anchor"), (r.rect, pass)));
-    paint(ctx, under, title, desc, bold_title, inset);
+    paint(ctx, &|screen, size| place(screen, under, size, inset), title, desc, bold_title, inset);
 }
 
 /// The rect of the element whose tooltip is up, when one was painted this
@@ -169,7 +181,8 @@ fn place(screen: Rect, (of, gap): (Rect, f32), size: Vec2, inset: f32) -> Pos2 {
     }
 }
 
-fn paint(ctx: &egui::Context, under: (Rect, f32), title: &str, desc: &str, bold_title: bool, inset: f32) {
+/// Paints a tip where `at` puts its box on the screen.
+fn paint(ctx: &egui::Context, at: &dyn Fn(Rect, Vec2) -> Pos2, title: &str, desc: &str, bold_title: bool, inset: f32) {
     use crate::dpi::s;
     let p = crate::theme::palette();
     let pitch = s(16.0);
@@ -191,7 +204,7 @@ fn paint(ctx: &egui::Context, under: (Rect, f32), title: &str, desc: &str, bold_
         Some(l) => l.frame,
         None => Vec2::new((text_x + text_w + s(12.0)).round(), s(14.0) + s(18.0) + pitch * lines.len() as f32),
     };
-    let at = place(screen, under, size, inset).round();
+    let at = at(screen, size).round();
     let r = Rect::from_min_size(at, size);
     // Painted alone, no `Area`: egui would count one among what the pointer is over (at its first pass as 600 × 400), and
     // the element under it would not know of the pointer.
@@ -392,7 +405,7 @@ mod tests {
         for dpi in [96, 158] {
             crate::dpi::with_dpi(dpi, || {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(4000.0, 800.0))), ..Default::default() };
-                let out = ctx.run(raw, |ctx| paint(ctx, (Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::ZERO), 0.0), "", desc, true, 2.0));
+                let out = ctx.run(raw, |ctx| paint(ctx, &|_, _| Pos2::new(20.0, 20.0), "", desc, true, 2.0));
                 let (mut rects, mut texts) = (Vec::new(), Vec::new());
                 for cs in &out.shapes {
                     collect(&cs.shape, &mut rects, &mut texts);
