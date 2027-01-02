@@ -40,6 +40,8 @@ const AT_ONCE_ALL: u64 = 20_000_000;
 thread_local! {
     /// On this thread no work is done at once, little as it may be ([`Harmonics::test_all_later`]).
     static ALL_LATER: Cell<bool> = const { Cell::new(false) };
+    /// Nor is it given to a thread ([`Harmonics::test_no_threads`]).
+    static NO_THREADS: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The threads that work at a time, for all documents: the PC has other things to do.
@@ -90,14 +92,23 @@ impl Clone for Harmonics {
 impl Harmonics {
     /// Until the guard goes every series of this thread's documents is worked out beside the window, as a long one is.
     pub fn test_all_later() -> impl Drop {
-        struct Guard;
+        Self::test_set(&ALL_LATER)
+    }
+
+    /// Until the guard goes this thread's documents find no free thread.
+    pub fn test_no_threads() -> impl Drop {
+        Self::test_set(&NO_THREADS)
+    }
+
+    fn test_set(flag: &'static std::thread::LocalKey<Cell<bool>>) -> impl Drop {
+        struct Guard(&'static std::thread::LocalKey<Cell<bool>>);
         impl Drop for Guard {
             fn drop(&mut self) {
-                ALL_LATER.set(false);
+                self.0.set(false);
             }
         }
-        ALL_LATER.set(true);
-        Guard
+        flag.set(true);
+        Guard(flag)
     }
 
     /// The channels whose series are there or on their way.
@@ -134,6 +145,10 @@ impl Kept {
 
     /// Gives the work to a thread when one is free; `ctx` is woken when it is done.
     fn start(&mut self, ctx: &egui::Context) {
+        #[cfg(test)]
+        if NO_THREADS.get() {
+            return;
+        }
         if !matches!(self.state, State::Waiting) || WORKING.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < THREADS).then_some(n + 1)).is_err() {
             return;
         }

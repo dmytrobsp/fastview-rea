@@ -304,11 +304,20 @@ fn a_long_harmonic_is_worked_out_beside_the_window() {
     show(&mut h.app, &[U], ValueMode::Instant);
     h.idle(1);
     assert_eq!(h.doc().harmonics.kept_channels(), [TWICE]);
-    // A picture made once has them all.
-    show(&mut h.app, &[U, I], harm(3, 1, Norm::Absolute));
-    assert!(h.doc().values_of(U).working());
-    h.app.view_picture().unwrap();
-    assert!([U, I, TWICE].iter().all(|&k| !h.doc().values_of(k).working()));
+    // A picture and a page, which are made once, have them all, though no thread is free.
+    let _none = Harmonics::test_no_threads();
+    for page in [false, true] {
+        show(&mut h.app, &[U, I], harm(3, if page { 2 } else { 1 }, Norm::Absolute));
+        h.idle(2);
+        assert!([U, I].iter().all(|&k| h.doc().values_of(k).working()));
+        if page {
+            let (serial, paper) = (h.doc().serial, crate::spool::Paper::whole("A4", crate::printout::A4_MM));
+            h.app.miniature(serial, crate::printout::PageSetup::default(), &paper, [200, 280]).unwrap();
+        } else {
+            h.app.view_picture().unwrap();
+        }
+        assert!([U, I, TWICE].iter().all(|&k| !h.doc().values_of(k).working()), "page {page}");
+    }
     // A copy of the document has what is there and no thread.
     assert_eq!(h.doc().harmonics.clone().kept_channels(), [U, I, TWICE]);
 }
