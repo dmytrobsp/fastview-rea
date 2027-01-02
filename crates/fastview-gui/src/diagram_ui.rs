@@ -2532,7 +2532,9 @@ pub(crate) fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
         let (a, b) = if z.norm() == 0.0 { ("0.0".to_string(), "0.0".to_string()) } else { (format!("{:.3}", re * k), format!("{:.3}", (im * k).abs())) };
         [format!("{a}{sign}j{b} {unit}"), String::new()]
     } else {
-        [format!("{:.3} {unit}", z.norm() * k), format!("{:.2}º", im.atan2(re).to_degrees())]
+        // (What reads 0 has no angle, #703.)
+        let angle = if z == Complex64::default() { NONE.into() } else { format!("{:.2}º", im.atan2(re).to_degrees()) };
+        [format!("{:.3} {unit}", z.norm() * k), angle]
     }
 }
 
@@ -2737,6 +2739,11 @@ impl VectorReading {
         !c.lacks && !self.no_angles
     }
 
+    /// Whether the tables give a phasor's angle: one that reads 0 has none (#703).
+    pub fn has_angle(&self, c: &Phasor) -> bool {
+        self.has_arrow(c) && c.z != Complex64::default()
+    }
+
     /// The length of a phasor's arrow in a circle of radius `r`; 0 without one.
     pub fn length(&self, c: &Phasor, r: f32) -> f32 {
         let scale = if c.is_current() { self.i_scale } else { self.u_scale };
@@ -2913,7 +2920,7 @@ impl VectorPaint<'_> {
                 .iter()
                 .map(|c| {
                     let value = if c.lacks { NONE.into() } else { fvb_core::views::vector_value_text(c.z.norm(), &c.shown, &crate::i18n::tr) };
-                    [value, if self.r.has_arrow(c) { fvb_core::views::angle_text(self.r.angle(c), self.r.radians) } else { NONE.into() }]
+                    [value, if self.r.has_angle(c) { fvb_core::views::angle_text(self.r.angle(c), self.r.radians) } else { NONE.into() }]
                 })
                 .collect()
         } else {
@@ -3632,13 +3639,16 @@ mod tests {
         // the values stay.
         d.toggle_vizir(0, 500.0, 0.0);
         assert!(d.v_shown[0] && d.v1_placed);
+        d.main_cursor = 100;
         let t = texts(&mut app);
         assert!(value(&t), "{t:?}");
         let d = app.active_doc_mut().unwrap();
         d.main_cursor = 0;
         d.toggle_vizir(0, 500.0, 0.0);
         assert!(!d.v_shown[0]);
-        assert!(value(&texts(&mut app)), "hidden again: the values stay");
+        // (At sample 0 the phasor is 0, which has no angle, #703.)
+        let t = texts(&mut app);
+        assert!(t.iter().any(|s| s == NONE) && !value(&t), "hidden again: the values stay, {t:?}");
     }
 
     /// #115: the frequency diagram's painter prints the fundamental bar's label as «100» in «% of the

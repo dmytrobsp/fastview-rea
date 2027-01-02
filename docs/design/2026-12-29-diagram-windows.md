@@ -62,6 +62,7 @@ layout), the wheel over a table scrolls it. Whole rows only. When any of a panel
 gutter, so columns stay aligned. A name that does not fit is cut with «…» and its tooltip has it whole.
 In a narrow table the name gives way first, down to its sample and «…», before any number is cut. The number columns are as
 wide as fixed widest samples need, not the values of the moment, so they do not jump as a visor moves (#481).
+The scale in a header gives way like a number: fewer digits, then «…» beside its name. Where a phasor reads 0 its angle is «—» (#703).
 - Docked: at most four rows a table.
 - Window: two tables share the height: each gets half, and what one leaves goes to the other.
 - A table without channels is not drawn, header included.

@@ -68,9 +68,10 @@ fn scale_parts(current: bool, v: f64) -> [String; 3] {
     [tr(name), number(v), unit]
 }
 
-/// The scale as its table's header has it: «U макс 150.0 кВ».
-fn scale_text(current: bool, v: f64) -> String {
-    scale_parts(current, v).join(" ").trim_end().to_string()
+/// The scale as its table's header has it: «U макс», «150.0 кВ».
+fn scale_text(current: bool, v: f64) -> [String; 2] {
+    let [name, number, unit] = scale_parts(current, v);
+    [name, format!("{number} {unit}").trim_end().to_string()]
 }
 
 /// The values of the circles from 1 (the innermost) to [`RINGS`] − 1 at the scale `v`, all with the prefix that the outermost
@@ -181,10 +182,10 @@ fn table_of(r: &VectorReading, current: bool) -> Table {
     Table { key, title: tr(title), of: None, scale: scale_text(current, r.said_scale(current)), cols, rows, numbered: false }
 }
 
-/// The magnitude and the angle of `p`, «—» for what is not known.
+/// The magnitude and the angle of `p`, «—» for what is not known, or not there.
 fn cells(r: &VectorReading, p: &Phasor) -> Vec<String> {
     let value = if p.lacks { NONE.into() } else { table::value_text(p.z.norm(), p.z.norm(), &p.shown) };
-    vec![value, if r.has_arrow(p) { angle_text(r.angle(p), r.radians) } else { NONE.into() }]
+    vec![value, if r.has_angle(p) { angle_text(r.angle(p), r.radians) } else { NONE.into() }]
 }
 
 /// A channel's sample: an arrow, dashed for a current.
