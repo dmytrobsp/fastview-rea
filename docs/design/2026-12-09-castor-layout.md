@@ -215,6 +215,10 @@ Directly under the last lane; when the lanes are taller than the view it is pinn
 today). Major ticks with labels "value unit" (Roboto Mono 10), minor ticks between, as drawn. The difference band
 («Разница между визирами») stays above it, restyled.
 
+Since 0.12.0 ([#645](https://github.com/dmytrobsp/fastview-rea/issues/645)) the labels stand at round times, whatever the
+scroll, their step automatic, by periods of the network or the user's own, and keep inside the plot at its edges
+(`ruler.rs`).
+
 ### 3.5 Status bar (47)
 
 A field per shown visor: «Верт. візор N: xxx ms» for each shown vertical visor, «Верт. інтервал: xxx ms» while two or

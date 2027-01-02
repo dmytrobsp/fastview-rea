@@ -415,62 +415,6 @@ impl Window {
     }
 }
 
-/// One ruler tick: x, length, and whether it carries a label (every `label_stride()`-th).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Tick {
-    pub i: usize,
-    pub x: f32,
-    pub len: f32,
-    pub labelled: bool,
-}
-
-/// Every how many ticks a label stands: every 4th, at every scale (the pitch of the ticks and the labels grow together
-/// with the work-area scale, so the ruler looks the same at 100 % and at 165 % x 150 %).
-pub fn label_stride() -> usize {
-    4
-}
-
-/// The pitch of the ruler's ticks in pixels: 25 at f = 1 and 100 %, times the work-area scale (exact, not rounded: the
-/// sample mapping keeps its fractions).
-pub fn tick_pitch() -> f32 {
-    25.0 * crate::dpi::kz()
-}
-
-/// The length of the `i`-th tick from a labelled one: 10 / 5 / 7 / 5 at 100 %.
-pub fn tick_len(i: i64) -> f32 {
-    crate::dpi::zs(match i.rem_euclid(4) {
-        0 => 10.0,
-        2 => 7.0,
-        _ => 5.0,
-    })
-}
-
-/// Ticks every [`tick_pitch`] pixels from the stats panel edge: length 10 / 5 / 7 / 5, a
-/// label on every `label_stride()`-th.
-pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
-    let stride = label_stride();
-    let pitch = tick_pitch();
-    let n = ((width - left).max(0.0) / pitch) as usize;
-    (0..=n)
-        .map(|i| Tick {
-            i,
-            x: left + (pitch * i as f32).round(),
-            len: tick_len(i as i64),
-            labelled: i % stride == 0,
-        })
-        .collect()
-}
-
-/// The grid's x positions: the labelled major ticks of the ruler (design §3.4, as drawn), the plot's own edge left out.
-pub fn grid_xs(left: f32, width: f32) -> Vec<f32> {
-    ruler_ticks(left, width).into_iter().filter(|t| t.labelled && t.i > 0 && t.x < width).map(|t| t.x).collect()
-}
-
-/// The sample a ruler tick stands for: `first + i·⌊1/f⌋`.
-pub fn tick_sample(first: usize, i: usize, f: f64) -> usize {
-    first + i * (1.0 / f).floor().max(1.0) as usize
-}
-
 /// An integer with spaces between thousands groups (`-12 345`).
 pub fn group_thousands(v: i64) -> String {
     let digits = v.unsigned_abs().to_string();
@@ -513,21 +457,6 @@ pub fn time_of_day_text(x: f64) -> String {
     let s = x - (mins * 60) as f64;
     let ms = round_half_up((s - s.floor()) * 1000.0);
     format!("{:02}:{:02}:{:02}.{:03}", mins.div_euclid(60).rem_euclid(24), mins.rem_euclid(60), s.floor() as i64, ms)
-}
-
-/// A ruler label: time `t` (seconds) and sample `k`, both relative to the
-/// trigger, in the ruler unit; the unit follows every label
-/// (design §3.4, "value unit" under each major tick). `start_tod` = the record's start time of day for
-/// «Абсолютний час», which has no unit.
-pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, start_tod: f64) -> String {
-    let (text, suffix) = match unit {
-        TimeUnit::Micro => (group_thousands(micros(t)), format!(" {}", crate::i18n::tr("unit-us"))),
-        TimeUnit::Milli => (group_thousands(round_half_up(micros(t) as f64 / 1000.0)), format!(" {}", crate::i18n::tr("unit-ms"))),
-        TimeUnit::Sec => (if t.abs() < 0.0005 { "0.000".to_string() } else { format!("{t:.3}") }, format!(" {}", crate::i18n::tr("unit-s"))),
-        TimeUnit::Absolute => (time_of_day_text(start_tod + micros(t) as f64 / 1e6), String::new()),
-        TimeUnit::Samples => (format!("{}", k + 1), String::new()),
-    };
-    format!("{text}{suffix}")
 }
 
 /// A marker's label in the difference band (not a difference):
@@ -736,41 +665,12 @@ mod tests {
     }
 
     #[test]
-    fn ruler_ticks_and_labels() {
-        let t = ruler_ticks(125.0, 330.0);
-        let lens: Vec<f32> = t.iter().map(|t| t.len).collect();
-        assert_eq!(lens, [10.0, 5.0, 7.0, 5.0, 10.0, 5.0, 7.0, 5.0, 10.0]);
-        assert_eq!(t.iter().filter(|t| t.labelled).map(|t| t.x).collect::<Vec<_>>(), [125.0, 225.0, 325.0]);
-        assert_eq!(tick_sample(10, 4, 0.25), 26);
-        assert_eq!(ruler_label(TimeUnit::Milli, 0.0123, 0, 0.0), "12 мс");
-        assert_eq!(ruler_label(TimeUnit::Micro, 1.2345678, 0, 0.0), "1 234 568 мкс");
-        assert_eq!(ruler_label(TimeUnit::Sec, 0.0004, 0, 0.0), "0.000 с");
-        assert_eq!(ruler_label(TimeUnit::Samples, 0.0, 41, 0.0), "42");
-        // The grid sits on the labelled major ticks, the plot's edge left out.
-        assert_eq!(grid_xs(125.0, 330.0), [225.0, 325.0]);
-        assert_eq!(grid_xs(125.0, 330.0), t.iter().filter(|t| t.labelled && t.i > 0).map(|t| t.x).collect::<Vec<_>>());
-        // The pitch follows the work-area scale and the stride stays 4 at every scale: the same ruler, larger.
-        for (dpi, k) in [(96u32, 1.0f32), (120, 1.25), (158, 1.65), (192, 2.0)] {
-            crate::dpi::set(dpi);
-            let t = ruler_ticks(0.0, 1000.0);
-            crate::dpi::set(96);
-            let labelled: Vec<&Tick> = t.iter().filter(|t| t.labelled).collect();
-            assert!(labelled.iter().all(|t| t.i % 4 == 0) && labelled.len() == t.iter().filter(|t| t.i % 4 == 0).count(), "{dpi} dpi");
-            assert!((labelled[1].x - 100.0 * k).abs() < 1.0, "{dpi} dpi: {}", labelled[1].x);
-            assert_eq!(t.len(), (1000.0 / (25.0 * k)) as usize + 1, "{dpi} dpi: the ticks that fit");
-        }
-        // The units are keys.
-        assert!(ruler_label(TimeUnit::Micro, 0.001, 0, 0.0).ends_with("мкс") && ruler_label(TimeUnit::Milli, 0.5, 0, 0.0).ends_with("мс"));
-    }
-
-    #[test]
     fn absolute_time_labels() {
-        // Start stamp 23:59:59.9995 → the ruler wraps the hours, rounds the
-        // milliseconds half up (to 1000, printed as such) and has no unit.
+        // Start stamp 23:59:59.9995: the hours wrap, the milliseconds are rounded half up (to 1000, printed as such).
         let tod = fvb_core::comtrade::time_of_day("23:59:59.9995");
         assert!((tod - 86_399.999_5).abs() < 1e-9);
-        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0, 0, tod), "23:59:59.1000");
-        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0105, 0, tod), "00:00:00.010");
+        assert_eq!(mark_label(TimeUnit::Absolute, 0.0, 0, tod), "23:59:59.1000");
+        assert_eq!(mark_label(TimeUnit::Absolute, 0.0105, 0, tod), "00:00:00.010");
         assert_eq!(fvb_core::comtrade::time_of_day("10:05"), 36_300.0);
         assert_eq!(fvb_core::comtrade::time_of_day("1:2:3.5x"), 3723.5);
         assert_eq!(time_of_day_text(3723.25), "01:02:03.250");
@@ -2025,12 +1925,12 @@ mod draw_tests {
     }
 
     /// The channel area's own scale (display scale times item 35): the margins of `value_y` / `y_value` / `level_y`
-    /// (5 and 10 at 100 %) scale with it and stay each other's inverse; the ruler's heights and tick lengths grow, the
-    /// time axis follows it too (pitch `25·kz`), and the label stride stays 4 at every scale.
+    /// (5 and 10 at 100 %) scale with it and stay each other's inverse; the ruler's heights grow, and the time axis follows it
+    /// too (`25·kz` pixels a sample).
     #[test]
-    fn the_channel_area_scale_moves_margins_ticks_and_the_label_stride() {
+    fn the_channel_area_scale_moves_margins_and_the_time_axis() {
         crate::dpi::set(96);
-        assert_eq!((label_stride(), ruler_h(), diff_band_h()), (4, 30.0, 45.0));
+        assert_eq!((ruler_h(), diff_band_h()), (30.0, 45.0));
         for (dpi, zoom) in [(96, 1.0), (120, 1.0), (158, 1.0), (96, 2.0), (158, 1.5), (192, 2.0)] {
             crate::dpi::set(dpi);
             crate::dpi::with_zoom(zoom, || {
@@ -2042,13 +1942,7 @@ mod draw_tests {
                 assert!((y_value(100.0 + h - m5, 100.0, h, 0.0, 4.0)).abs() < 1e-9);
                 let ly = level_y(2.0, 0.0, h, 0.0, 4.0, false).unwrap();
                 assert!((ly.draw - (h - m5 - (h - m10) / 2.0).trunc()).abs() < 1.0, "{dpi} dpi, zoom {zoom}");
-                let ticks = ruler_ticks(0.0, 400.0);
-                assert_eq!((ticks[0].len, ticks[2].len, ticks[1].len), (crate::dpi::zs(10.0), crate::dpi::zs(7.0), crate::dpi::zs(5.0)));
-                assert_eq!(ticks[1].x, (25.0 * crate::dpi::kz()).round(), "the pitch follows the work-area scale");
                 assert_eq!((ruler_h(), diff_band_h()), (crate::dpi::zs(30.0), crate::dpi::zs(45.0)));
-                // The label stride is the 100 % rule at every scale.
-                assert_eq!(label_stride(), 4, "{dpi} dpi, zoom {zoom}");
-                assert!(ruler_ticks(0.0, 800.0).iter().filter(|t| t.labelled).all(|t| t.i % 4 == 0));
                 let px = 25.0 * f64::from(crate::dpi::kz());
                 assert_eq!(px_per_sample(), px);
                 assert_eq!(x_of(3.0, 1, 1.0, 10.0), 10.0 + (2.0 * px).round() as f32, "{dpi} dpi, zoom {zoom}");

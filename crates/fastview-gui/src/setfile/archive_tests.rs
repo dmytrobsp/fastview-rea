@@ -200,7 +200,7 @@ fn check(app: &App, b: &App, merged: Option<f64>, tag: &str) {
     assert_eq!(levels(d), levels(e), "{tag}");
     let axes = |d: &Doc| d.axes.iter().map(|a| (a.name.clone(), a.unit, a.zero, a.visible)).collect::<Vec<_>>();
     assert_eq!(axes(d), axes(e), "{tag}");
-    assert_eq!((d.y_analog, d.time_unit, d.show_grid), (e.y_analog, e.time_unit, e.show_grid), "{tag}");
+    assert_eq!((d.y_analog, d.time_unit, d.ruler_step, d.show_grid), (e.y_analog, e.time_unit, e.ruler_step, e.show_grid), "{tag}");
     let corrected = |d: &Doc| fvb_core::freqcorr::candidate_names(&d.osc).get((d.osc.freq_sel as usize).wrapping_sub(1)).cloned();
     assert_eq!(corrected(d), corrected(e), "{tag}: the correction");
     // The diagrams' settings; of a record that is its file, all the settings.

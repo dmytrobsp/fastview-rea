@@ -1094,11 +1094,12 @@ pub struct Doc {
     /// with them; [`Doc::set_panel_w`] writes it back); `None`: the content's width. Each tab group draws and drags its
     /// own document's width (#456).
     pub panel_w: Option<f32>,
-    /// The analog lanes' height at 100 % (`View/YAnalogSize`), the time axis's unit (`View/RulerState`) and whether
+    /// The analog lanes' height at 100 % (`View/YAnalogSize`), the time axis's unit (`View/RulerState`) and step (`View/RulerStep`) and whether
     /// the grid shows (`View/Sells`), as this document's settings hold them (read with them; [`Doc::set_y_analog`] and
     /// [`Doc::set_ruler`] write them back). Each tab group draws its own document's values (#464).
     pub y_analog: f32,
     pub time_unit: TimeUnit,
+    pub ruler_step: crate::ruler::Step,
     pub show_grid: bool,
     /// Vertical scroll offset of the lanes (≤ 0).
     pub vscroll: f32,
@@ -1299,6 +1300,7 @@ impl Doc {
             panel_w: None,
             y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
             time_unit: TimeUnit::Milli,
+            ruler_step: Default::default(),
             show_grid: true,
             vscroll: 0.0,
             vbar_pos: None,
@@ -2331,7 +2333,7 @@ impl DocSnapshot {
             // The other steps': the view steps' (`UndoStep::View`: the panel's width, the lane height), and a settings
             // load's (`UndoStep::Settings`: these two too, and `set`'s whole tree).
             panel_w: _, y_analog: _,
-            time_unit: _, show_grid: _, dif_pairs: _, rx_pairs: _, codepage: _, cp_raw: _,
+            time_unit: _, ruler_step: _, show_grid: _, dif_pairs: _, rx_pairs: _, codepage: _, cp_raw: _,
             // Not copied, but settled by `App::restore_with` after the fields are put back: the horizontal visors and
             // the comments find their channels again, the selection's anchor goes, the places are kept inside the record and,
             // with the hidden visors' ones, at their moment when its times change, as the view's scale keeps its stretch.

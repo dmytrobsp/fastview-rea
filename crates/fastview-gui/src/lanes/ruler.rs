@@ -8,13 +8,12 @@ impl OscView<'_> {
         t.get(k).copied().unwrap_or(0.0) - t.first().copied().unwrap_or(0.0)
     }
 
-    /// A ruler / band label's time and sample: relative to the trigger
+    /// A band label's time and sample: relative to the trigger
     /// sample (0 for COMTRADE) — the tick's µs is
     /// t(k) − t(trigger) for every unit, so
     /// «Абсолютний час» is the start's time of day plus it (a quirk with
     /// a trigger sample, which no record we open has now, #59); samples print k − trigger + 1.
-    /// Past the record's end the times run on at its rate:
-    /// the ruler labels the ticks out to the plot's edge.
+    /// Past the record's end the times run on at its rate.
     fn label_at(&self, k: usize) -> (f64, i64) {
         let (osc, trig) = (&self.doc.osc, self.doc.osc.trigger_sample);
         let us = |i| g::time_us(&osc.time, osc.rate_r, i);
@@ -23,11 +22,10 @@ impl OscView<'_> {
 
     /// The time ruler (flat: design §3.4) with its bottom at `bottom`: a white
     /// rectangle `height` high (30, or 75 over the difference band)
-    /// with a `LANE_BORDER` top line across, ticks every `tick_pitch()` (25 px at 100 %, times the work-area scale) from 30 px up,
-    /// labels every 4th tick (100 px at 100 %) in Roboto Mono 10; in absolute mode the start date under the stats
-    /// panel.
+    /// with a `LANE_BORDER` top line across, the scale's ticks ([`crate::ruler`]) down from it and the labels in Roboto Mono 10
+    /// under theirs, within the plot; in absolute mode the start date under the stats panel.
     pub fn ruler(&self, painter: &egui::Painter, bottom: f32, client_right: f32, height: f32) {
-        let (doc, left, plot_right, first, f) = (self.doc, self.left, self.right, self.first, self.f);
+        let (doc, left, plot_right) = (self.doc, self.left, self.right);
         let ruler_top = bottom - g::ruler_h();
         let rect_top = bottom - height;
         painter.rect_filled(Rect::from_min_max(Pos2::new(self.x0, rect_top), Pos2::new(client_right, bottom)), 0.0, crate::theme::WINDOW);
@@ -39,20 +37,28 @@ impl OscView<'_> {
             painter.px_hline(self.x0..=client_right, g::px_at(rect_top, w), Stroke::new(w, crate::theme::LANE_BORDER));
         }
         let (text_col, font) = (crate::theme::TEXT, ruler_font());
-        let start_tod = fvb_core::comtrade::time_of_day(&doc.osc.stamps.start_time);
         if self.unit == TimeUnit::Absolute {
             // The start date at (5, H − 20) under the stats panel.
             if let Some(date) = fvb_core::comtrade::stamp_date_text(&doc.osc.stamps.start_date, doc.osc.rev_year) {
                 painter.text(Pos2::new(self.x0 + crate::dpi::zs(5.0), bottom - crate::dpi::zs(20.0)), Align2::LEFT_TOP, date, font.clone(), text_col);
             }
         }
-        for t in g::ruler_ticks(left, plot_right) {
+        for t in self.time.main() {
             painter.px_vline(g::px_at(t.x, w), ruler_top..=ruler_top + t.len, Stroke::new(w, crate::theme::ICON));
-            if t.labelled {
-                let k = g::tick_sample(first, t.i, f);
-                let (tk, kr) = self.label_at(k);
-                let s = g::ruler_label(self.unit, tk, kr, start_tod);
-                painter.text(Pos2::new(t.x, bottom - crate::dpi::zs(20.0)), Align2::CENTER_TOP, s, font.clone(), text_col);
+        }
+        let edge = crate::dpi::zs(3.0);
+        self.labels(painter, self.time.main(), (left + edge, plot_right - edge), bottom - crate::dpi::zs(20.0), None);
+    }
+
+    /// The values of `ticks` between the edges, their tops at `y`. `line`: the columns of a visor's line on the zero's tick.
+    pub(crate) fn labels(&self, painter: &egui::Painter, ticks: &[crate::ruler::Tick], (left, right): (f32, f32), y: f32, line: Option<(f32, f32)>) {
+        let (ink, font) = (crate::theme::TEXT, ruler_font());
+        let with_text = || ticks.iter().filter_map(|t| t.label.as_ref().map(|s| (t, s)));
+        let galleys: Vec<_> = with_text().map(|(_, s)| painter.layout_no_wrap(s.clone(), font.clone(), ink)).collect();
+        let sizes: Vec<_> = with_text().zip(&galleys).map(|((t, _), l)| crate::timeaxis::Label { x: t.x, w: l.size().x, zero: t.zero, line: line.filter(|_| t.zero) }).collect();
+        for (at, l) in crate::timeaxis::place_labels(&sizes, left, right, crate::dpi::zs(4.0)).into_iter().zip(galleys) {
+            if let Some(x) = at {
+                painter.galley(Pos2::new(x, y), l, ink);
             }
         }
     }
@@ -70,13 +76,13 @@ impl OscView<'_> {
     /// `ruler_top`, on the ruler's white: a `LANE_BORDER` line across at its top,
     /// the (230) grid on through it, marker labels and Δt dimension lines.
     pub fn band(&self, painter: &egui::Painter, ruler_top: f32, client_right: f32, grid: bool) {
-        let (doc, left, plot_right) = (self.doc, self.left, self.right);
+        let (doc, left) = (self.doc, self.left);
         let (text_col, font) = (crate::theme::TEXT, ruler_font());
         let start_tod = fvb_core::comtrade::time_of_day(&doc.osc.stamps.start_time);
         let band_top = ruler_top - g::diff_band_h();
         let lw = g::line_w();
         if grid {
-            for x in g::grid_xs(left, plot_right) {
+            for x in self.time.grid() {
                 painter.px_vline(g::px_at(x, lw), band_top..=ruler_top, Stroke::new(lw, crate::theme::GRID));
             }
         }
@@ -209,7 +215,7 @@ impl OscView<'_> {
 
 /// The ruler's, the difference band's and the visor badges' font: Roboto Mono 10.
 pub(crate) fn ruler_font() -> FontId {
-    FontId::new(crate::dpi::zfont(10.0), egui::FontFamily::Monospace)
+    FontId::new(crate::dpi::zfont(crate::ruler::FONT), egui::FontFamily::Monospace)
 }
 
 /// The horizontal visors over the view whose client

@@ -453,8 +453,8 @@ impl App {
         // Flat white like the screen: no alternating background, no selected highlight.
         let grid_bottom = ruler_top;
         if doc.show_grid {
-            // On the labelled major ticks, as on the screen.
-            for x in g::grid_xs(left, right) {
+            // On the labelled ticks of the page's own scale, as on the screen.
+            for x in fr.time.grid() {
                 painter.vline(x, dy..=grid_bottom, Stroke::new(1.0f32, crate::theme::GRID));
             }
         }
@@ -1990,6 +1990,35 @@ mod dump {
         assert!(second.0 > first.0, "the other document's taller lanes take more pages: {first:?} {second:?}");
     }
 
+    /// #645: the page has the document's step; an automatic one is that of the page's own scale.
+    #[test]
+    fn a_printed_scale_has_the_documents_step() {
+        use crate::ruler::Step;
+        crate::dpi::set(96);
+        let _iso = crate::i18n::isolate();
+        let setup = PageSetup::default();
+        let printed = |step: Step, at_100: bool| {
+            let mut app = demo_app();
+            let d = app.active_doc_mut().unwrap();
+            (d.xscale, d.first, d.ruler_step) = (Some(0.5), 7, step);
+            app.dispatch(Command::AreaScale(200));
+            let job = app.print_job(0, Device::sheet(&setup, 96.0), PageSetup { at_100, ..setup });
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &job.plan, 0, 0.0));
+            out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()).filter(|t| t.ends_with(" Т") || t.ends_with(" мс")) } else { None }).collect::<Vec<_>>()
+        };
+        let step = |t: &[String]| {
+            let v: Vec<i32> = t.iter().map(|t| t.split(' ').next().unwrap().parse().unwrap()).collect();
+            assert!(v.len() > 1 && v.windows(2).all(|w| w[1] - w[0] == v[1] - v[0]) && v[0] % (v[1] - v[0]) == 0, "{t:?}");
+            v[1] - v[0]
+        };
+        assert!(printed(Step::Periods, false).iter().all(|t| t.ends_with(" Т")));
+        assert_eq!(step(&printed(Step::Time(7000), false)) % 7, 0);
+        // With the channel area's 200 % a millisecond is twice as wide, and so are the texts.
+        assert_eq!([false, true].map(|at_100| step(&printed(Step::Auto, at_100))), [5, 5]);
+    }
+
     /// The printed plot's grid stands on the ruler's labelled major ticks, as on the screen (no GRID-coloured vertical
     /// line anywhere else).
     #[test]
@@ -2013,8 +2042,10 @@ mod dump {
             if width.is_some() {
                 assert!(left < crate::laneheader::panel_width(&app.docs[0]), "the cap binds on a narrow view: {left}");
             }
-            let want = g::grid_xs(left, job.plan.client_w);
-            assert!(want.len() >= 2 && want[1] - want[0] > 99.0, "the labelled pitch: {want:?}");
+            let doc = &app.docs[0];
+            let scales = crate::ruler::Scales::new(doc, doc.first, doc.xscale.unwrap_or(1.0), (left, job.plan.client_w));
+            let want: Vec<f32> = scales.grid().collect();
+            assert!(want.len() >= 2 && want[1] - want[0] > 69.0, "the labels' distance: {want:?}");
             let mut got: Vec<f32> = out.shapes.iter().filter_map(|s| match &s.shape {
                 egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::GRID) && points[0].x == points[1].x => Some(points[0].x.floor()),
                 _ => None,

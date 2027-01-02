@@ -1,8 +1,9 @@
 //! The added time axes (#357): rows with a time ruler among the lanes, each with its own name, unit and zero.
 //!
 //! - **Zero**: the record's start, which the main axis counts from; the trigger, by the time stamps; or a vertical visor,
-//!   which the axis follows ([`Doc::axis_origin`]). From the start the ticks are the main axis' ones; from any other zero
-//!   they go to both sides of it, so that 0 is a labelled tick. With absolute time there is no zero.
+//!   which the axis follows ([`Doc::axis_origin`]). The ticks ([`crate::ruler`]) go to both sides of it, so that 0 is a
+//!   labelled one. With absolute time there is no zero.
+//! - **Step**: the main axis' one, or its own.
 //! - **Place**: among the analog-kind lanes, and anywhere in a view whose rows are mixed, an axis has a place number as the
 //!   rows there have (`lanesize`), so it is moved with them; among discrete rows in the record's order it stands before one
 //!   of them ([`AxisPlace`]).
@@ -15,7 +16,8 @@ use crate::app::{App, ChanKey, Doc, TimeUnit};
 use crate::i18n::tr;
 use crate::lanes::OscView;
 use crate::oscgeom::{self as g, PixelLines};
-use eframe::egui::{self, Pos2, Stroke};
+use crate::ruler::Step;
+use eframe::egui::{self, Stroke};
 
 /// What an axis counts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,8 +59,8 @@ pub const UNITS: [(TimeUnit, &str); 5] = [
     (TimeUnit::Micro, "rmenu-microseconds"),
     (TimeUnit::Milli, "rmenu-milliseconds"),
     (TimeUnit::Sec, "rmenu-seconds"),
-    (TimeUnit::Absolute, "rmenu-absolute"),
     (TimeUnit::Samples, "rmenu-samples"),
+    (TimeUnit::Absolute, "rmenu-absolute"),
 ];
 
 /// Where an axis stands.
@@ -87,6 +89,8 @@ pub struct TimeAxis {
     pub name: String,
     pub unit: TimeUnit,
     pub zero: AxisZero,
+    /// `None`: as the main scale's.
+    pub step: Option<Step>,
     pub place: AxisPlace,
     pub visible: bool,
 }
@@ -97,37 +101,6 @@ pub struct TimeAxis {
 pub struct Origin {
     pub sample: f64,
     pub us: f64,
-}
-
-/// A tick of an axis: `n` ticks from its zero, at `sample` (a fraction beside a trigger between two samples).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AxisTick {
-    pub n: i64,
-    pub sample: f64,
-    pub x: f32,
-    /// How far it reaches to each side of the line.
-    pub len: f32,
-    pub labelled: bool,
-}
-
-/// The ticks of an axis in the plot `left ..= right` whose first sample is `first`. `zero`: the sample they start from, to
-/// both sides, at the main axis' step, wherever it lies; `None`: the main axis' own ticks.
-pub fn axis_ticks(zero: Option<f64>, first: usize, f: f64, left: f32, right: f32) -> Vec<AxisTick> {
-    let Some(zero) = zero else {
-        return g::ruler_ticks(left, right).into_iter().map(|t| AxisTick { n: t.i as i64, sample: g::tick_sample(first, t.i, f) as f64, x: t.x, len: t.len, labelled: t.labelled }).collect();
-    };
-    let step = g::tick_sample(0, 1, f) as f64;
-    let from = first as f64 - zero;
-    let to = from + f64::from((right - left).max(0.0)) / (g::px_per_sample() * f);
-    // A tick on the plot's very edge stays, whatever the last bit of the division.
-    let (lo, hi) = ((from / step - 1e-6).ceil() as i64, (to / step + 1e-6).floor() as i64);
-    let stride = g::label_stride() as i64;
-    (lo..=hi)
-        .map(|n| {
-            let sample = zero + n as f64 * step;
-            AxisTick { n, sample, x: g::x_of(sample, first, f, left).clamp(left, right), len: g::tick_len(n), labelled: n.rem_euclid(stride) == 0 }
-        })
-        .collect()
 }
 
 /// A label to place: its tick's x, its width, whether it is the zero's, and the columns `(from, to)` of a visor's line on
@@ -141,12 +114,15 @@ pub struct Label {
 }
 
 /// Where the labels start. A label is centred on its tick, moved into `left ..= right` at an edge, and left out where it
-/// would come nearer than `gap` to another; the zero's is placed first. One with a visor's line on its tick stands `gap`
+/// would come nearer than `gap` to another; the zero's is placed first and those moved at an edge last, so that a label
+/// that comes into view or leaves it takes no other's place. One with a visor's line on its tick stands `gap`
 /// to the right of the line, or to the left of it where there is no room.
 pub fn place_labels(labels: &[Label], left: f32, right: f32, gap: f32) -> Vec<Option<f32>> {
     let mut out = vec![None; labels.len()];
     let mut taken: Vec<(f32, f32)> = Vec::new();
-    let order = (0..labels.len()).filter(|&i| labels[i].zero).chain((0..labels.len()).filter(|&i| !labels[i].zero));
+    let rank = |l: &Label| if l.zero { 0 } else { 1 + i32::from(l.x - l.w / 2.0 < left || l.x + l.w / 2.0 > right) };
+    let mut order: Vec<usize> = (0..labels.len()).collect();
+    order.sort_by_key(|&i| rank(&labels[i]));
     for i in order {
         let Label { x, w, line, .. } = labels[i];
         if w > right - left {
@@ -194,13 +170,6 @@ impl Doc {
         g::time_us(&self.osc.time, self.osc.rate_r, k)
     }
 
-    /// The time in µs from the record's start at `sample`, which may lie between two.
-    fn us_at(&self, sample: f64) -> f64 {
-        let k = sample.max(0.0).floor();
-        let (a, part) = (self.sample_us(k as usize), sample.max(0.0) - k);
-        if part == 0.0 { a } else { a + (self.sample_us(k as usize + 1) - a) * part }
-    }
-
     /// Whether an axis can count from `z`: the trigger only while its moment is known.
     pub fn zero_known(&self, z: AxisZero) -> bool {
         z != AxisZero::Trigger || self.trigger_us().is_some()
@@ -226,23 +195,6 @@ impl Doc {
             AxisZero::Visor(k) => {
                 let k = self.visor_place(k).min(self.osc.sample_count().saturating_sub(1));
                 Some(Origin { sample: k as f64, us: self.sample_us(k) })
-            }
-        }
-    }
-
-    /// The text of tick `t` of axis `a`, whose zero is `origin`.
-    pub fn axis_label(&self, a: &TimeAxis, origin: Option<Origin>, t: &AxisTick) -> String {
-        let start = fvb_core::comtrade::time_of_day(&self.osc.stamps.start_time);
-        match origin {
-            None => {
-                let trig = self.osc.trigger_sample;
-                let us = self.us_at(t.sample) - self.sample_us(trig);
-                g::ruler_label(a.unit, us / 1e6, t.sample as i64 - trig as i64, start)
-            }
-            // The main axis numbers the samples from 1; from a zero they are counted, 0 at it.
-            Some(o) => {
-                let us = if t.n == 0 { 0.0 } else { self.us_at(t.sample) - o.us };
-                g::ruler_label(a.unit, us / 1e6, (t.sample - o.sample).round() as i64 - 1, start)
             }
         }
     }
@@ -300,6 +252,13 @@ impl Doc {
         }
     }
 
+    /// Axis `id` has the unit `unit`; a step of its own goes on in it where it can.
+    pub fn set_axis_unit(&mut self, id: u32, unit: TimeUnit) {
+        if let Some(a) = self.axis_mut(id) {
+            (a.unit, a.step) = (unit, a.step.map(|s| s.in_unit(unit)));
+        }
+    }
+
     /// Adds an axis: right below the selected row (the last of them), or after the last row. Returns its id.
     pub fn add_axis(&mut self, name: &str, unit: TimeUnit, zero: AxisZero, below_selected: bool) -> u32 {
         let slot = self.selected_slot().filter(|_| below_selected);
@@ -309,7 +268,7 @@ impl Doc {
         let nd = self.osc.digital.len();
         let last = self.axes.iter().filter_map(|a| if let AxisPlace::Discrete { order, .. } = a.place { Some(order) } else { None }).max().map_or(0, |o| o + 1);
         let place = if nd == 0 { AxisPlace::Analog(None) } else { AxisPlace::Discrete { before: nd, order: last } };
-        self.axes.push(TimeAxis { id, name: name.into(), unit, zero: AxisZero::Start, place, visible: true });
+        self.axes.push(TimeAxis { id, name: name.into(), unit, zero: AxisZero::Start, step: None, place, visible: true });
         self.set_axis_zero(id, zero);
         if let Some(slot) = slot {
             self.move_lanes(&[ChanKey::Axis(id)], slot);
@@ -391,25 +350,16 @@ impl OscView<'_> {
         let st = Stroke::new(w, crate::theme::ICON);
         let y = g::px_at(top + z(26.0), w);
         p.px_hline(self.left..=self.right, y, st);
-        let origin = doc.axis_origin(a);
-        let ticks = axis_ticks(origin.map(|o| o.sample), self.first, self.f, self.left, self.right);
+        let ticks = self.time.axis(a);
         for t in &ticks {
             p.px_vline(g::px_at(t.x, w), y - t.len..=y + t.len, st);
         }
-        let (font, ink) = (crate::lanes::ruler_font(), crate::theme::TEXT);
-        let labels: Vec<_> = ticks.iter().filter(|t| t.labelled).map(|t| (t, p.layout_no_wrap(doc.axis_label(a, origin, t), font.clone(), ink))).collect();
         // The line of the visor the axis counts from, while it is shown.
         let line = match a.zero {
-            AxisZero::Visor(k) if origin.is_some() && doc.v_shown[k] => Some(self.vizir_x(doc.cursor(k))).map(|x| (x, x + w)),
+            AxisZero::Visor(k) if a.unit != TimeUnit::Absolute && doc.v_shown[k] => Some(self.vizir_x(doc.cursor(k))).map(|x| (x, x + w)),
             _ => None,
         };
-        let sizes: Vec<Label> = labels.iter().map(|(t, l)| Label { x: t.x, w: l.size().x, zero: t.n == 0, line: line.filter(|_| t.n == 0) }).collect();
-        let edge = z(4.0);
-        for (at, (_, l)) in place_labels(&sizes, self.left + edge, self.right - edge, edge).into_iter().zip(labels) {
-            if let Some(x) = at {
-                p.galley(Pos2::new(x, top + z(39.0)), l, ink);
-            }
-        }
+        self.labels(p, &ticks, (self.left + z(4.0), self.right - z(4.0)), top + z(39.0), line);
     }
 }
 
@@ -448,45 +398,57 @@ mod tests {
 
     /// The labels of axis `id` that lie in a plot 1000 points wide: (x, text).
     fn labels(d: &Doc, id: u32, first: usize, f: f64) -> Vec<(f32, String)> {
-        let a = d.axis(id).unwrap();
-        let o = d.axis_origin(a);
-        axis_ticks(o.map(|o| o.sample), first, f, 100.0, 1100.0).iter().filter(|t| t.labelled).map(|t| (t.x, d.axis_label(a, o, t))).collect()
+        crate::ruler::Scales::new(d, first, f, (100.0, 1100.0)).axis(d.axis(id).unwrap()).into_iter().filter_map(|t| Some((t.x, t.label?))).collect()
     }
 
     #[test]
     fn from_the_records_start_the_ticks_are_the_main_axis_ones() {
-        for (first, f) in [(0, 1.0), (7, 1.0), (33, 0.25)] {
-            let got = axis_ticks(None, first, f, 100.0, 1100.0);
-            let main = g::ruler_ticks(100.0, 1100.0);
-            assert_eq!(got.len(), main.len());
-            for (t, m) in got.iter().zip(main) {
-                assert_eq!((t.x, t.len, t.labelled, t.sample), (m.x, m.len, m.labelled, g::tick_sample(first, m.i, f) as f64));
-            }
+        let mut app = app();
+        let d = app.active_doc_mut().unwrap();
+        let id = d.add_axis("t", TimeUnit::Milli, AxisZero::Start, false);
+        for (step, first, f) in [(Step::Auto, 0, 1.0), (Step::Auto, 7, 0.7), (Step::Periods, 33, 0.25), (Step::Time(7000), 0, 1.0), (Step::Time(7000), 5, 0.1)] {
+            d.ruler_step = step;
+            let scales = crate::ruler::Scales::new(d, first, f, (100.0, 1100.0));
+            assert!(scales.main().len() > 5);
+            assert_eq!(scales.axis(d.axis(id).unwrap()), scales.main(), "{step:?} from {first} at {f}");
         }
     }
 
+    /// The axis takes the main one's step, but its labels count from its own zero; with a step of its own it keeps that.
     #[test]
-    fn from_another_zero_the_ticks_go_to_both_sides_and_zero_is_labelled() {
-        // 25 points a sample: 40 samples in the plot, the zero on the 10th.
-        let t = axis_ticks(Some(10.0), 0, 1.0, 100.0, 1100.0);
-        assert_eq!((t[0].n, t[0].x), (-10, 100.0));
-        assert_eq!((t.last().unwrap().n, t.last().unwrap().x), (30, 1100.0));
-        let zero = t.iter().find(|t| t.n == 0).unwrap();
-        assert!(zero.labelled && zero.x == 350.0 && zero.len == 10.0);
-        assert!(t.iter().all(|t| t.labelled == (t.n % 4 == 0)), "each fourth one to both sides");
-        assert_eq!(t.iter().find(|t| t.n == -2).unwrap().len, 7.0);
-        // Four samples a tick when zoomed out; the ticks count from the zero, not from the view's edge.
-        let t = axis_ticks(Some(10.0), 1, 0.25, 100.0, 1100.0);
-        assert_eq!(t.iter().take(3).map(|t| (t.n, t.sample)).collect::<Vec<_>>(), vec![(-2, 2.0), (-1, 6.0), (0, 10.0)]);
-        // A zero off the screen, on either side: the ticks in view keep their numbers.
-        let t = axis_ticks(Some(10.0), 100, 1.0, 100.0, 1100.0);
-        assert_eq!((t[0].n, t[0].x, t.len()), (90, 100.0, 41));
-        let t = axis_ticks(Some(500.0), 100, 1.0, 100.0, 1100.0);
-        assert_eq!((t[0].n, t.last().unwrap().n), (-400, -360));
-        // A zero between two samples.
-        let t = axis_ticks(Some(10.5), 10, 1.0, 100.0, 1100.0);
-        assert_eq!((t[0].n, t[0].sample), (0, 10.5));
-        assert!((t[0].x - 112.5).abs() <= 0.5);
+    fn an_axis_has_the_main_step_or_its_own() {
+        let _iso = crate::i18n::isolate();
+        let mut app = app();
+        let d = app.active_doc_mut().unwrap();
+        let n = d.osc.sample_count();
+        d.osc.time = (0..n).map(|k| k as f64 * 0.001).collect();
+        (d.osc.rate_r, d.osc.line_freq) = (1000.0, 50.0);
+        (d.main_cursor, d.v_shown[0]) = (13, true);
+        let id = d.add_axis("t", TimeUnit::Milli, AxisZero::Visor(0), false);
+        // 25 points a sample.
+        let of = |d: &mut Doc, main: Step, unit: TimeUnit, step: Option<Step>| {
+            d.ruler_step = main;
+            d.axis_mut(id).unwrap().step = step;
+            d.axis_mut(id).unwrap().unit = unit;
+            labels(d, id, 0, 1.0).into_iter().map(|l| l.1).collect::<Vec<_>>().join(", ")
+        };
+        let ms = TimeUnit::Milli;
+        assert_eq!(of(d, Step::Auto, ms, None), "-10 мс, -5 мс, 0 мс, 5 мс, 10 мс, 15 мс, 20 мс, 25 мс");
+        assert_eq!(of(d, Step::Time(8000), ms, None), "-8 мс, 0 мс, 8 мс, 16 мс, 24 мс");
+        assert_eq!(of(d, Step::Time(8000), ms, Some(Step::Auto)), of(d, Step::Auto, ms, None));
+        assert_eq!(of(d, Step::Auto, ms, Some(Step::Time(6000))), "-12 мс, -6 мс, 0 мс, 6 мс, 12 мс, 18 мс, 24 мс");
+        assert_eq!(of(d, Step::Periods, ms, None), "0 Т, 1 Т");
+        assert_eq!(of(d, Step::Auto, ms, Some(Step::Periods)), "0 Т, 1 Т");
+        // In another unit it is the same time.
+        assert_eq!(of(d, Step::Time(8000), TimeUnit::Sec, None), "-0.008 с, 0.000 с, 0.008 с, 0.016 с, 0.024 с");
+        // A time is no number of samples: the axis chooses by itself.
+        assert_eq!(of(d, Step::Time(8000), TimeUnit::Samples, None), "-10, -5, 0, 5, 10, 15, 20, 25");
+        // Another unit keeps a step of its own, samples do not.
+        d.axis_mut(id).unwrap().step = Some(Step::Time(6000));
+        d.set_axis_unit(id, TimeUnit::Sec);
+        assert_eq!(d.axis(id).unwrap().step, Some(Step::Time(6000)));
+        d.set_axis_unit(id, TimeUnit::Samples);
+        assert_eq!(d.axis(id).unwrap().step, Some(Step::Auto));
     }
 
     #[test]
@@ -502,22 +464,22 @@ mod tests {
         (d.main_cursor, d.aux_cursor, d.v3_cursor, d.v_shown) = (8, 12, 20, [true; 3]);
         let id = d.add_axis("t", TimeUnit::Milli, AxisZero::Start, false);
         let at = |d: &mut Doc, unit: TimeUnit, zero: AxisZero| {
-            d.axis_mut(id).unwrap().unit = unit;
+            d.set_axis_unit(id, unit);
             d.set_axis_zero(id, zero);
             labels(d, id, 0, 1.0).into_iter().take(4).collect::<Vec<_>>()
         };
         let want = |v: [(f32, &str); 4]| v.map(|(x, t)| (x, t.to_owned())).to_vec();
-        assert_eq!(at(d, TimeUnit::Milli, AxisZero::Start), want([(100.0, "0 мс"), (200.0, "4 мс"), (300.0, "8 мс"), (400.0, "12 мс")]));
-        assert_eq!(at(d, TimeUnit::Milli, AxisZero::Visor(0)), want([(100.0, "-8 мс"), (200.0, "-4 мс"), (300.0, "0 мс"), (400.0, "4 мс")]));
-        assert_eq!(at(d, TimeUnit::Milli, AxisZero::Visor(1)), want([(100.0, "-12 мс"), (200.0, "-8 мс"), (300.0, "-4 мс"), (400.0, "0 мс")]));
-        assert_eq!(at(d, TimeUnit::Sec, AxisZero::Visor(2))[3].1, "-0.008 с");
+        assert_eq!(at(d, TimeUnit::Milli, AxisZero::Start), want([(100.0, "0 мс"), (225.0, "5 мс"), (350.0, "10 мс"), (475.0, "15 мс")]));
+        assert_eq!(at(d, TimeUnit::Milli, AxisZero::Visor(0)), want([(175.0, "-5 мс"), (300.0, "0 мс"), (425.0, "5 мс"), (550.0, "10 мс")]));
+        assert_eq!(at(d, TimeUnit::Milli, AxisZero::Visor(1)), want([(150.0, "-10 мс"), (275.0, "-5 мс"), (400.0, "0 мс"), (525.0, "5 мс")]));
+        assert_eq!(at(d, TimeUnit::Sec, AxisZero::Visor(2))[2], (350.0, "-0.010 с".to_owned()));
         // The trigger between two samples: 0 at it.
-        assert_eq!(at(d, TimeUnit::Micro, AxisZero::Trigger), want([(163.0, "-8 000 мкс"), (263.0, "-4 000 мкс"), (363.0, "0 мкс"), (463.0, "4 000 мкс")]));
+        assert_eq!(at(d, TimeUnit::Micro, AxisZero::Trigger), want([(113.0, "-10 000 мкс"), (238.0, "-5 000 мкс"), (363.0, "0 мкс"), (488.0, "5 000 мкс")]));
         // Samples: from the start as the main axis, from 1; from a zero counted from it.
-        assert_eq!(at(d, TimeUnit::Samples, AxisZero::Start)[1].1, "5");
-        assert_eq!(at(d, TimeUnit::Samples, AxisZero::Visor(0)), want([(100.0, "-8"), (200.0, "-4"), (300.0, "0"), (400.0, "4")]));
+        assert_eq!(at(d, TimeUnit::Samples, AxisZero::Start)[0], (200.0, "5".to_owned()));
+        assert_eq!(at(d, TimeUnit::Samples, AxisZero::Visor(0)), want([(175.0, "-5"), (300.0, "0"), (425.0, "5"), (550.0, "10")]));
         // Absolute time has no zero.
-        assert_eq!(at(d, TimeUnit::Absolute, AxisZero::Visor(0))[1], (200.0, "10:00:00.004".to_owned()));
+        assert_eq!(at(d, TimeUnit::Absolute, AxisZero::Visor(0))[1], (225.0, "10:00:00.005".to_owned()));
     }
 
     #[test]
@@ -550,6 +512,8 @@ mod tests {
         assert_eq!(place(&[(0.0, 20.0, false), (50.0, 20.0, false), (100.0, 20.0, false)], 4.0, 96.0), vec![Some(4.0), Some(40.0), Some(76.0)]);
         // The zero's stands where it is; a neighbour that would touch it is left out.
         assert_eq!(place(&[(20.0, 30.0, false), (40.0, 30.0, true), (90.0, 30.0, false)], 0.0, 100.0), vec![None, Some(25.0), Some(70.0)]);
+        // One moved at an edge gives way to its neighbour, whose place no scroll changes.
+        assert_eq!(place(&[(2.0, 30.0, false), (40.0, 30.0, false), (82.0, 30.0, false), (99.0, 30.0, false)], 0.0, 100.0), vec![None, Some(25.0), Some(67.0), None]);
         // Wider than the plot: none.
         assert_eq!(place(&[(5.0, 30.0, true)], 0.0, 10.0), vec![None]);
         // On a visor's line: right of it, left of it without room there, its neighbour left out where they would touch.
@@ -748,12 +712,13 @@ mod tests {
         app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
         let mut seen = vec![doc(&app).axes.clone()];
         let id = doc(&app).next_axis;
-        let steps: [fn(&mut Doc, u32); 6] = [
+        let steps: [fn(&mut Doc, u32); 7] = [
             |d, _| {
                 d.add_axis("x", TimeUnit::Milli, AxisZero::Start, true);
             },
             |d, id| d.axis_mut(id).unwrap().unit = TimeUnit::Sec,
             |d, id| d.set_axis_zero(id, AxisZero::Visor(1)),
+            |d, id| d.axis_mut(id).unwrap().step = Some(Step::Periods),
             |d, id| d.axis_mut(id).unwrap().name = "renamed".into(),
             |d, id| d.show_axis(id, false),
             |d, id| d.delete_axis(id),
@@ -762,7 +727,7 @@ mod tests {
             app.axis_step(0, |d| s(d, id));
             seen.push(doc(&app).axes.clone());
         }
-        assert_eq!(doc(&app).undo.len(), 6);
+        assert_eq!(doc(&app).undo.len(), 7);
         assert!(!keys(&app).contains(&ChanKey::Axis(id)));
         for want in seen.iter().rev().skip(1) {
             app.undo();

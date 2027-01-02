@@ -92,6 +92,9 @@ Pixels per sample do not change. The ruler keeps its 25 px tick pitch (it *is* t
 `25·stride ≥` the widest label (at `zfont`) plus a gap. The grid (`grid_xs` = labelled ticks) thins with it on screen;
 print keeps stride 4 under `with_dpi`. Horizontal zoom stays with buttons 34 / 37.
 
+Since 0.12.0 ([#645](https://github.com/dmytrobsp/fastview-rea/issues/645)) there is no fixed pitch and no stride: a step is
+a round time, and its labels stand at least 70 pixels at 100 % apart, times the area's scale (`ruler.rs`).
+
 ### 3.3 Heights
 `y_analog`, Alt+wheel limits, the per-lane factors and their clamp, `View/YAnalogSize` and `.set` stay in **100 %
 units**; `lane_layout` scales once: `h = max(zs(lane_base_h(..)), lane_need)`, `digital_row_h = zs(47)`. So at 165 %

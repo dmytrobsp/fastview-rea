@@ -273,11 +273,6 @@ fn the_time_axis_scales_with_the_work_area() {
             let want = first + ((f64::from(to - left) / px) + 0.5).floor() as usize;
             assert_eq!(h.doc().main_cursor, want, "{dpi} dpi, zoom {zoom}: dragged to x {to}");
             assert_eq!(g::x_of(30.0, first, f, 100.0), 100.0 + ((30.0 - first as f64) * px).round() as f32);
-            // The ruler: every 4th tick is labelled, the grid stands on them, 4 pitches apart.
-            let pitch = g::tick_pitch();
-            assert_eq!(pitch, (25.0 * kz) as f32);
-            let grid = g::grid_xs(100.0, 100.0 + 12.0 * pitch);
-            assert_eq!(grid, [100.0 + (4.0 * pitch).round(), 100.0 + (8.0 * pitch).round()], "{dpi} dpi, zoom {zoom}");
         });
     }
     crate::dpi::set(96);

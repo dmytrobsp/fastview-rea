@@ -490,6 +490,8 @@ lane-marker-rms-tip = Turn off the RMS display
 unit-us = µs
 unit-ms = ms
 unit-s = s
+# A period of the network, the step «by periods».
+unit-period = T
 # The badges of the vertical visors 1-3 and the horizontal visors 1-2.
 visor-v1 = V1
 visor-v2 = V2
@@ -977,6 +979,19 @@ rmenu-samples = Samples
 rmenu-grid = Grid
 
 rmenu-diff-band = Difference between visors
+
+# The step of a time scale: the item of the ruler's menu and of an added axis', and its submenu.
+step-scale = Scale step
+step-main = As the main axis
+step-auto = Automatic: 1, 2, 5, 10…
+step-periods = By network periods
+step-own = Own step
+# The present choice beside the item, grey (an own step stands there as its number and unit).
+step-main-note = as the main axis
+step-auto-note = auto
+step-periods-note = periods
+# The unit of an own step in samples.
+unit-samples = smpl.
 
 # The context menu of a diagram comment.
 kmenu-edit = Edit the comment
@@ -1539,6 +1554,11 @@ axis-zero-trigger = Trigger moment
 axis-zero-v1 = Vertical visor 1
 axis-zero-v2 = Vertical visor 2
 axis-zero-v3 = Vertical visor 3
+# The same, and the unit, in short: grey beside the items of the axis' menu.
+axis-zero-start-note = start
+axis-zero-trigger-note = trigger
+axis-unit-absolute-note = time of day
+axis-unit-samples-note = samples
 # Where the new axis goes.
 axis-place = Place
 axis-place-below = Below the selected channel

@@ -79,6 +79,7 @@ mod samefile;
 mod langs;
 mod ribbon;
 mod ribbon_items;
+mod ruler;
 mod setfile;
 #[cfg(windows)]
 mod softrun;

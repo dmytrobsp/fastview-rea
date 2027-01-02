@@ -27,7 +27,8 @@ fn curve(app: &App, k: ChanKey, first: usize, f: f64, vector: bool) -> (Vec<Pos2
     let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 800.0));
     let out = ctx.run(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ctx| {
         let p = egui::Painter::new(ctx.clone(), egui::LayerId::background(), area);
-        let view = OscView { doc: d, unit: TimeUnit::Samples, f, first, n: d.osc.time.len(), left: LEFT, right: LEFT + 1000.0, x0: 0.0, print: true, hover: None };
+        let time = std::rc::Rc::new(crate::ruler::Scales::new(d, first, f, (LEFT, LEFT + 1000.0)));
+        let view = OscView { time, doc: d, unit: TimeUnit::Samples, f, first, n: d.osc.time.len(), left: LEFT, right: LEFT + 1000.0, x0: 0.0, print: true, hover: None };
         let draw = || { view.row(&p, &p, &row, 10.0, (-200.0, 200.0)); };
         if vector { crate::scene::with_vector(draw) } else { draw() }
     });

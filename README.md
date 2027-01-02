@@ -61,8 +61,8 @@ What CASTOR does not do (yet, or on purpose) is in [docs/KNOWN-LIMITS.md](docs/K
   the single-file `.cff` (2013), read and written, with the `.hdr` and the other sections that come with a record.
   Names are read as UTF-8 or in the Cyrillic code pages (1251, 866, KOI8-R). The rules CASTOR follows at each
   revision are in [docs/comtrade.md](docs/comtrade.md).
-- **`.set`** record settings (channel colours, scales and limits, computed channels, added time axes, comments, the
-  diagrams), read and written beside a record.
+- **`.set`** record settings (channel colours, scales and limits, computed channels, the time scale's step, added time
+  axes, comments, the diagrams), read and written beside a record.
 - **`.fvb`** characteristic libraries: XML (UTF-8 or UTF-16) of blocks, characteristics, their parameters and
   geometry, every number an expression in the formula language. The bundled `assets/library.uk.fvb` and
   `assets/library.en.fvb` are such files.
@@ -139,6 +139,7 @@ crates/
     lanes/         its context menus, input, painting and ruler, what a visor stands on (snapping.rs), and its tests
     snap.rs        the nearest change of a discrete channel, the nearest peak of a curve
     limits.rs limits_dlg.rs selkeys.rs   display limits, selecting channels by kind and quantity
+    ruler.rs       the time scale: its step, ticks and labels
     timeaxis.rs axis_page.rs   the added time axes, the page that adds one
     diagram.rs diagram_ui.rs   the diagrams' model, their printed pages and copied pictures
     diagwin/       the diagram windows: toolbar, drop-down lists, tables, the characteristics' panel, a file per diagram

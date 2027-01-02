@@ -41,6 +41,7 @@ pub(crate) use menu::{AxisCmd, MenuCmd};
 pub use paint::OscView;
 pub use ruler::paint_hvizirs;
 pub use snapping::Snapped;
+#[cfg(test)]
 pub(crate) use ruler::ruler_font;
 
 /// Stats-panel width before the first measurement: the header's minimum.
@@ -229,6 +230,8 @@ pub struct LaneFrame<'a> {
     /// The window the horizontal visors read their value from: the lane's min / max as the loop left
     /// them, which for a lane without a finite sample is (DBL_MAX, -DBL_MAX) (#244).
     pub vranges: Vec<(f64, f64)>,
+    /// The time scales.
+    pub time: std::rc::Rc<crate::ruler::Scales<'a>>,
 }
 
 impl<'a> LaneFrame<'a> {
@@ -239,7 +242,8 @@ impl<'a> LaneFrame<'a> {
         let ruler_top = ruler_bottom - g::ruler_h();
         let v_bottom = if doc.diff_band { g::band_visor_end(ruler_top) } else { ruler_top };
         let (f, n) = (doc.xscale.unwrap_or(1.0), doc.osc.sample_count());
-        LaneFrame { doc, f, first, n, x0, left, right, top, plot_bottom: ruler_bottom - band_h(doc), v_bottom, ruler_top, ruler_bottom, rows, tops, ranges, vranges }
+        let time = std::rc::Rc::new(crate::ruler::Scales::new(doc, first, f, (left, right)));
+        LaneFrame { doc, f, first, n, x0, left, right, top, time, plot_bottom: ruler_bottom - band_h(doc), v_bottom, ruler_top, ruler_bottom, rows, tops, ranges, vranges }
     }
 
     /// The frame for [`hit_test`] and the lanes under a point.
@@ -249,7 +253,7 @@ impl<'a> LaneFrame<'a> {
 
     /// The painter of the lanes, the ruler, the band and the vertical visors on this frame.
     pub fn osc_view(&self, print: bool, hover: Option<Pos2>) -> OscView<'a> {
-        OscView { doc: self.doc, unit: self.doc.time_unit, f: self.f, first: self.first, n: self.n, left: self.left, right: self.right, x0: self.x0, print, hover }
+        OscView { doc: self.doc, unit: self.doc.time_unit, f: self.f, first: self.first, n: self.n, left: self.left, right: self.right, x0: self.x0, print, hover, time: self.time.clone() }
     }
 
     /// The row of horizontal visor `j`; none without a channel of a lane laid out, or before its first show gave it a
@@ -1050,6 +1054,8 @@ pub(crate) fn lane_lacks(doc: &crate::app::Doc, lane: &Lane, k_main: usize) -> N
 mod harness;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod scale_tests;
 #[cfg(test)]
 mod menu_tests;
 #[cfg(test)]

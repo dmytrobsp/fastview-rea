@@ -491,6 +491,8 @@ lane-marker-rms-tip = Вимкнути показ діючого значенн�
 unit-us = мкс
 unit-ms = мс
 unit-s = с
+# A period of the network, the step «by periods».
+unit-period = Т
 # The badges of the vertical visors 1-3 and the horizontal visors 1-2.
 visor-v1 = В1
 visor-v2 = В2
@@ -979,6 +981,19 @@ rmenu-samples = Відліки
 rmenu-grid = Сітка
 
 rmenu-diff-band = Різниця між візирами
+
+# The step of a time scale: the item of the ruler's menu and of an added axis', and its submenu.
+step-scale = Крок шкали
+step-main = Як в основної осі
+step-auto = Автоматично: 1, 2, 5, 10…
+step-periods = За періодами мережі
+step-own = Свій крок
+# The present choice beside the item, grey (an own step stands there as its number and unit).
+step-main-note = як в основної
+step-auto-note = авто
+step-periods-note = періоди
+# The unit of an own step in samples.
+unit-samples = відл.
 
 # The context menu of a diagram comment.
 kmenu-edit = Змінити коментар
@@ -1537,6 +1552,11 @@ axis-zero-trigger = Момент пуску
 axis-zero-v1 = Вертикальний візир 1
 axis-zero-v2 = Вертикальний візир 2
 axis-zero-v3 = Вертикальний візир 3
+# The same, and the unit, in short: grey beside the items of the axis' menu.
+axis-zero-start-note = початок
+axis-zero-trigger-note = пуск
+axis-unit-absolute-note = час доби
+axis-unit-samples-note = відліки
 # Where the new axis goes.
 axis-place = Розташування
 axis-place-below = Під вибраним каналом

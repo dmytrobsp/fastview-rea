@@ -78,7 +78,7 @@ impl<'a> LanePaint<'a> {
         }
         // This group's document's own grid (and time unit, `osc_view`), #464.
         if doc.show_grid {
-            for x in g::grid_xs(left, plot_right) {
+            for x in fr.time.grid() {
                 painter.px_vline(g::px_at(x, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::GRID));
             }
         }
@@ -217,6 +217,8 @@ pub struct OscView<'a> {
     pub print: bool,
     /// The pointer, for the toggles' hover face (never in a print).
     pub hover: Option<Pos2>,
+    /// The time scales.
+    pub time: std::rc::Rc<crate::ruler::Scales<'a>>,
 }
 
 impl OscView<'_> {

@@ -20,6 +20,7 @@
 use crate::app::{App, ChanKey, Command, Doc, NameStyle, PaneId, TimeUnit, UndoStep, ValueMode};
 use crate::comments::{Comment, CommentKind};
 use crate::oscgeom::Window;
+use crate::ruler::Step;
 use crate::timeaxis::{AxisPlace, AxisZero, TimeAxis};
 use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
@@ -260,7 +261,7 @@ fn read_limits(sec: &SetNode) -> Option<Window> {
 }
 
 /// The added time axes (#357), a child of `View` ([`crate::timeaxis`]): one node each, named by its place in the list,
-/// with `Name`, `Units` (as `RulerState`), `Zero` (`AxisZero::code`), `Sample` (where the visor of a visor's zero was
+/// with `Name`, `Units` (as `RulerState`), `Zero` (`AxisZero::code`), `Step` (`Step::code`; absent: as the main scale's), `Sample` (where the visor of a visor's zero was
 /// last), `Visible`, and its place: `Before`, the discrete channel it stands before (their number: after the last one),
 /// with `Order` among the axes there, or for an axis among the lanes that have places `LaneOrder` as these have it. The node
 /// is there only while there are axes; a version that does not know it leaves it as it is.
@@ -279,6 +280,9 @@ fn write_axes(view: &mut SetNode, d: &Doc, print: bool) {
         n.set_str("Name", &a.name);
         n.set_int("Units", i32::from(crate::persist::ruler_state(a.unit)));
         n.set_int("Zero", a.zero.code());
+        if let Some(s) = a.step {
+            n.set_str("Step", &s.code());
+        }
         n.set_bool("Visible", a.visible);
         if !print {
             n.set_int("Sample", i32::try_from(d.axis_at(a)).unwrap_or(i32::MAX));
@@ -308,10 +312,12 @@ fn read_axes(view: &SetNode, digital: usize, mut next: impl FnMut() -> u32) -> V
         .filter_map(|(_, n)| {
             let name = n.get_str("Name", "");
             let sample = usize::try_from(n.get_int("Sample", 0)).unwrap_or(0);
+            let unit = u8::try_from(n.get_int("Units", 1)).ok().and_then(crate::persist::time_unit).unwrap_or(TimeUnit::Milli);
             let axis = (!name.trim().is_empty()).then(|| TimeAxis {
                 id: next(),
                 name,
-                unit: u8::try_from(n.get_int("Units", 1)).ok().and_then(crate::persist::time_unit).unwrap_or(TimeUnit::Milli),
+                unit,
+                step: n.attrs.get("Step").and_then(|s| Step::of_code(s)).map(|s| s.in_unit(unit)),
                 zero: AxisZero::of_code(n.get_int("Zero", 0)).unwrap_or(AxisZero::Start),
                 place: place(n),
                 visible: n.get_bool("Visible", true),
@@ -334,6 +340,9 @@ fn read_view_extras(sec: &SetNode) -> (Option<f32>, Option<egui::Color32>, NameS
 /// `View/PanelWidth` (ours): the channel panel's width at 100 %, a whole number, set by dragging the panel's edge;
 /// absent = automatic.
 const KEY_PANEL_WIDTH: &str = "PanelWidth";
+
+/// `View/RulerStep` (ours): the step of the main time scale ([`Step::code`]); absent = automatic.
+const KEY_RULER_STEP: &str = "RulerStep";
 
 /// The panel width a document's settings hold ([`KEY_PANEL_WIDTH`]).
 fn stored_panel_w(t: &SetTree) -> Option<i32> {
@@ -522,12 +531,26 @@ impl Doc {
     }
 
     /// Set the time axis's unit and the grid and write both into the document's settings (`View/RulerState`,
-    /// `View/Sells`), marking it modified: the time-axis menu does this on every pick, the ticked one too.
+    /// `View/Sells`), marking it modified: the time-axis menu does this on every pick, the ticked one too. A step of one's
+    /// own goes on in the new unit, where that can have it.
     pub fn set_ruler(&mut self, unit: TimeUnit, grid: bool) {
         (self.time_unit, self.show_grid) = (unit, grid);
+        self.set_ruler_step(self.ruler_step.in_unit(unit));
         let v = self.set.tree.section_mut("View");
         v.set_bool("Sells", grid);
         v.set_int("RulerState", i32::from(crate::persist::ruler_state(unit)));
+        self.set.modified = true;
+    }
+
+    /// Set the time axis's step and write it (`View/RulerStep`), marking the document modified.
+    pub fn set_ruler_step(&mut self, step: Step) {
+        self.ruler_step = step;
+        let v = self.set.tree.section_mut("View");
+        if step == Step::Auto {
+            v.attrs.remove(KEY_RULER_STEP);
+        } else {
+            v.set_str(KEY_RULER_STEP, &step.code());
+        }
         self.set.modified = true;
     }
 
@@ -1433,6 +1456,8 @@ impl Doc {
             d.axes.push(a);
         }
         d.time_unit = crate::persist::time_unit(view.ruler_state.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
+        let step = d.set.tree.section("View").and_then(|s| s.attrs.get(KEY_RULER_STEP)).and_then(|s| Step::of_code(s));
+        d.ruler_step = step.unwrap_or_default().in_unit(d.time_unit);
         d.show_grid = view.sells;
         d.read_complex();
         d.copies_have_angles();
@@ -2191,6 +2216,7 @@ pub struct SettingsSnapshot {
     panel_w: Option<f32>,
     y_analog: f32,
     time_unit: TimeUnit,
+    ruler_step: Step,
     show_grid: bool,
     xscale: Option<f64>,
     open_fit: Option<crate::app::OpenFit>,
@@ -2298,6 +2324,7 @@ impl Doc {
             panel_w: self.panel_w,
             y_analog: self.y_analog,
             time_unit: self.time_unit,
+            ruler_step: self.ruler_step,
             show_grid: self.show_grid,
             xscale: self.xscale,
             open_fit: self.open_fit,
@@ -2500,7 +2527,7 @@ impl App {
         self.tell_renamed(&left.moved.names());
         let d = &mut self.docs[di];
         d.set.tree = s.tree;
-        (d.panel_w, d.y_analog, d.time_unit, d.show_grid, d.xscale) = (s.panel_w, s.y_analog, s.time_unit, s.show_grid, s.xscale);
+        (d.panel_w, d.y_analog, d.time_unit, d.ruler_step, d.show_grid, d.xscale) = (s.panel_w, s.y_analog, s.time_unit, s.ruler_step, s.show_grid, s.xscale);
         // A scale that was still following its narrow pane goes on, from the record's beginning as it was then (#620).
         d.open_fit = s.open_fit;
         if d.open_fit.is_some() {
@@ -3997,6 +4024,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #645: the step of the main scale and of an added axis are saved and read; a damaged or foreign one is the default one
+    /// (automatic, the main scale's); the automatic one writes no key, so that the file is one of 0.11's.
+    #[test]
+    fn the_steps_of_the_time_scales_survive_save_and_reopen() {
+        let dir = temp_dir("ruler_step");
+        let cfg = write_record(&dir);
+        let text = || fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        app.track_settings();
+        assert_eq!(app.docs[di].ruler_step, Step::Auto);
+        for (unit, step) in [(TimeUnit::Milli, Step::Periods), (TimeUnit::Sec, Step::Time(2500)), (TimeUnit::Samples, Step::Samples(40)), (TimeUnit::Milli, Step::Auto)] {
+            let d = &mut app.docs[di];
+            d.set_ruler(unit, true);
+            d.set.modified = false;
+            d.set_ruler_step(step);
+            assert!(d.set.modified);
+            d.axes.clear();
+            for s in [None, Some(step)] {
+                let id = d.add_axis("t", unit, AxisZero::Start, false);
+                d.axis_mut(id).unwrap().step = s;
+            }
+            assert!(app.save_active());
+            assert_eq!(text().contains("RulerStep"), step != Step::Auto, "{}", text());
+            let mut back = App::new();
+            let bi = open(&mut back, &cfg);
+            let d = &back.docs[bi];
+            assert_eq!((d.ruler_step, d.axes.iter().map(|a| a.step).collect::<Vec<_>>(), d.set.modified), (step, vec![None, Some(step)], false));
+        }
+        // An axis' step alone marks the document.
+        app.docs[di].set.modified = false;
+        app.docs[di].axes[0].step = Some(Step::Periods);
+        app.track_settings();
+        assert!(app.docs[di].set.modified);
+        // A step in samples of a scale in ms, and texts that are none.
+        for (bad, want) in [("40 samples", Some(Step::Auto)), ("x", None), ("-5 us", None), ("0 us", None)] {
+            let xml = format!("<settings><category name=\"View\" RulerStep=\"{bad}\"><category name=\"TimeAxes\"><category name=\"0\" Name=\"a\" Step=\"{bad}\"/></category></category></settings>");
+            std::fs::write(dir.join("rec.set"), fvb_core::settree::utf16le_crlf(&xml)).unwrap();
+            let mut app = App::new();
+            let di = open(&mut app, &cfg);
+            assert_eq!((app.docs[di].ruler_step, app.docs[di].axes[0].step), (Step::Auto, want), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #464: the lane height, the time axis's unit and the grid are the document's own: written into its settings by
     /// its setters (the height only when its stored whole number changes, the unit and the grid on every pick), saved,
     /// and read with the settings at the next open.
@@ -4358,7 +4430,7 @@ mod tests {
     struct Seen {
         y: f32,
         panel: Option<f32>,
-        ruler: (TimeUnit, bool),
+        ruler: (TimeUnit, bool, Step),
         heights: Vec<Option<f32>>,
         limits: Vec<Option<(f64, f64)>>,
         colours: Vec<(egui::Color32, egui::Color32, egui::Color32)>,
@@ -4378,7 +4450,7 @@ mod tests {
         Seen {
             y: d.y_analog,
             panel: d.panel_w,
-            ruler: (d.time_unit, d.show_grid),
+            ruler: (d.time_unit, d.show_grid, d.ruler_step),
             heights: d.chans.iter().map(|c| c.height).collect(),
             limits: (0..d.chans.len()).map(|i| d.shown_window(ChanKey::Analog(i))).collect(),
             colours: d.colour_state(),
@@ -4425,6 +4497,7 @@ mod tests {
         assert_eq!(app.docs[di].y_analog, 121.0);
         // Outside the history: the time axis's unit and the grid, the code page.
         app.docs[di].set_ruler(TimeUnit::Samples, false);
+        app.docs[di].set_ruler_step(Step::Samples(40));
         app.apply_codepage(di, Encoding::Cp866);
         // A redo entry the load clears: a lane step made and undone.
         let serial = app.docs[di].serial;
@@ -4437,7 +4510,7 @@ mod tests {
         app.docs[di].set.modified = false;
         app.load_settings_from(di, &set);
         let loaded = seen(&app, di);
-        assert_eq!((loaded.y, loaded.panel, loaded.ruler), (200.0, Some(250.0), (TimeUnit::Milli, true)));
+        assert_eq!((loaded.y, loaded.panel, loaded.ruler), (200.0, Some(250.0), (TimeUnit::Milli, true, Step::Auto)));
         assert_eq!((loaded.codepage, loaded.xscale), ((Encoding::Cp1251, Some(65001)), Some(0.25)), "65001: ANSI, the value kept");
         assert!(pre.codepage != loaded.codepage && pre.xscale != loaded.xscale);
         assert_eq!((loaded.names[0].as_str(), loaded.heights[0], loaded.formulas.clone()), ("Phase A", Some(2.0), vec!["I0".to_string()]));
