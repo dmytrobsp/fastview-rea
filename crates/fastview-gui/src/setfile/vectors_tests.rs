@@ -529,3 +529,25 @@ fn a_merged_curve_has_no_angle_where_its_formula_is_far() {
         assert!(y.is_nan() || (y.norm() - 20.0).abs() < 0.5, "{k}: {y}");
     }
 }
+
+/// What stands for missing samples at 1991, the limit, makes no other formula near: here the current goes to nothing in the file, for a
+/// single peak, and the formula gives a third of an ohm for next to none.
+#[test]
+fn the_limit_of_an_impedance_makes_no_formula_near() {
+    let dir = tempfile::tempdir().unwrap();
+    let none = -f64::from(f32::MAX);
+    let path = line(dir.path(), file(2013, DataFormat::Float32), 600, |k| (if (100..105).contains(&k) { none } else { wave(k, 1.0, 0.0) }, if k == 599 { 1e13 } else { wave(k, 1e5, 30.0) }));
+    let mut app = new_app();
+    open(&mut app, &path);
+    app.append_computed(&[("Z".into(), "Mod:(U/(I+3))[Ohm]".into())]).unwrap();
+    app.save_doc_to(0, &dir.path().join("first.cfg")).unwrap();
+    assert!(has_angle(&app, "Z"));
+    let how = SaveHow { file: file(1991, DataFormat::Int16), complex: ComplexAs::One };
+    let mut w = window(&mut app);
+    w.how = how;
+    w.told.look(how, &mut app.docs[0], Encoding::Cp1251, true);
+    assert!(w.notes().contains(&crate::i18n::tr_args("save-note-no-angle", &[("names", "Z".into())])), "{:?}", w.notes());
+    let new = dir.path().join("new.cfg");
+    app.save_doc_with(0, &new, how).unwrap();
+    assert!(!has_angle(&app, "Z") && !has_angle(&again(&new), "Z"));
+}

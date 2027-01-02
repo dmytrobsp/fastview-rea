@@ -482,7 +482,7 @@ fn complex_of(format: &str, c: &comtrade::AnalogChannel, mut w: Worked, merged: 
     }
     if merged || w.rounded.is_some() || settled {
         let step = file_step(format, c);
-        let middle = middle_of(c, |k| !stands(c, &w, step, k));
+        let middle = middle_of(c, |k| !stands(c, &w, step, k)).unwrap_or(0.0);
         let other = |k: usize| {
             let (x, v) = (c.samples[k], w.values.get(k).copied().unwrap_or(f64::NAN));
             !stands(c, &w, step, k) && !(merged && silent(c, &w, k)) && (x - v).abs() > step + OTHER * (x.abs() + middle)
@@ -764,7 +764,7 @@ fn fits(format: &str, c: &comtrade::AnalogChannel, w: &Worked, merged: bool, rou
     }
     let step = file_step(format, c);
     // (What stands for no value is none of them: the limit of an impedance would make everything near.)
-    let middle = if merged { middle_of(c, |k| !stands(c, w, step, k)) } else { 0.0 };
+    let middle = if merged { middle_of(c, |k| !stands(c, w, step, k)).unwrap_or(0.0) } else { 0.0 };
     let near = |x: f64| if merged { NEAR * (x.abs() + middle) } else { 0.0 };
     let off = |(k, (&x, &v)): &(usize, (&f64, &f64))| !same(c, w, step, near(x), (*k, x, v));
     let all = || c.samples.iter().zip(&w.values).enumerate();
@@ -799,14 +799,14 @@ fn file_step(format: &str, c: &comtrade::AnalogChannel) -> f64 {
 
 /// The middle one of the magnitudes of `c` that are not 0.
 fn middle(c: &comtrade::AnalogChannel) -> f64 {
-    middle_of(c, |_| true)
+    middle_of(c, |_| true).unwrap_or(1.0)
 }
 
-/// [`middle`] of the samples that `counts` says.
-fn middle_of(c: &comtrade::AnalogChannel, counts: impl Fn(usize) -> bool) -> f64 {
+/// [`middle`] of the samples that `counts` says; `None` where all of them are 0.
+fn middle_of(c: &comtrade::AnalogChannel, counts: impl Fn(usize) -> bool) -> Option<f64> {
     let mut sizes: Vec<f64> = c.samples.iter().enumerate().filter(|(k, v)| !c.is_missing(*k) && **v != 0.0 && counts(*k)).map(|(_, v)| v.abs()).collect();
     let mid = sizes.len() / 2;
-    if sizes.is_empty() { 1.0 } else { *sizes.select_nth_unstable_by(mid, f64::total_cmp).1 }
+    (!sizes.is_empty()).then(|| *sizes.select_nth_unstable_by(mid, f64::total_cmp).1)
 }
 
 /// How far the values of `w` are from the samples of `c`, each beyond the steps of a file of `format`, as a part of the sample and
@@ -827,7 +827,13 @@ fn distance(format: &str, c: &comtrade::AnalogChannel, w: &Worked, merged: bool)
     let at = all.len().checked_sub(1 + all.len() / (2 * FAR_ONES))?;
     let near = *all.select_nth_unstable_by(at, f64::total_cmp).1 * 1.01 + 1e-9;
     let d = Distance { near, off: all.iter().filter(|x| **x > near).count(), most: all.iter().copied().fold(0.0, f64::max) };
-    (near <= APART && d.off <= all.len() / FAR_ONES).then_some(d)
+    // (What is noted goes by all there is, as 0.11.0 has it. Where much of that is the limit of an impedance, everything is near
+    // beside it: the samples that say something tell.)
+    let step = file_step(format, c);
+    let level = middle_of(c, |k| !stands(c, w, step, k)).unwrap_or(0.0);
+    let apart = |k: usize| !stands(c, w, step, k) && !(merged && silent(c, w, k)) && !((c.samples[k] - w.values[k]).abs() - step - 1e-6 * c.samples[k].abs() <= APART * (c.samples[k].abs() + level));
+    let others = (0..c.samples.len()).filter(|&k| apart(k)).count();
+    (near <= APART && d.off.max(others) <= all.len() / FAR_ONES).then_some(d)
 }
 
 /// One of so many samples may be farther: a quotient has poles where the current is nearly zero.
