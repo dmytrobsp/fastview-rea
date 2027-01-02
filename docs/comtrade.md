@@ -34,7 +34,7 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
   `a · x + b` in the line's unit, `x` being the number in the data file. CASTOR keeps values in the unit without its SI
   prefix, so for a channel in kV it is `(a · x + b) · 1000` V: the prefix goes with the offset as with the scale. ADC
   counts and the writer go the same way back. `min` and `max` are not used when reading.
-  `skew` is kept and written back, but the samples are not shifted by it.
+  `skew` is counted in the angles and written back as it is ([below](#the-skew-of-a-channel)).
 - **Digital lines**, `Dn,ch_id,ph,ccbm,y` (1991: `Dn,ch_id,y`). The normal state `y` is kept and written back.
 - **`lf`**, the line frequency. It may be 0 (a DC or simulated record). The record's integer rate is then its
   sample rate itself, the nominal frequency track is 0 throughout (never NaN), and the analysis window has the
@@ -54,10 +54,43 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
   field means unknown. The record parameters show the stamps in UTC (the stamp less `time_code`; an unknown
   `time_code` counts as UTC) or in the site's local time (UTC plus `local_code`; an unknown `local_code` leaves
   the stamp in its own zone). With neither code the stamp is shown as written.
-- **`tmq_code,leapsec`** (2013): the clock's time quality and the leap-second indicator. They are kept and written
-  back, and nothing else uses them.
+- **`tmq_code,leapsec`** (2013): the clock's time quality and the leap-second indicator. They are kept, written back and shown
+  as text in «Параметри файлу», each where the file has it ([#468](https://github.com/dmytrobsp/fastview-rea/issues/468)); no value
+  depends on them. The time quality is the indicator of IEEE C37.118, a hexadecimal digit: `0` the clock is locked to its source,
+  `1` to `B` it is not and its time is within 10⁻⁹ s, 10⁻⁸ s … 10 s of UTC, ten times more with each, `F` the clock has failed
+  and the time is not reliable. The leap second: `0` none, `1` one added in the record, `2` one deleted, `3` the time source
+  cannot say. Another code is shown as it is.
 - At 2013 the lines after the data-file type are read by position. An empty `timemult` line reads as 1, and an
   empty time-code line keeps the time-quality line in its place.
+
+### The skew of a channel
+
+A recorder with one converter takes the samples of a row one after another: each channel has its `skew`, how many µs after the
+start of the sample period, the time of the row, its samples were taken. Up to 0.11 it was kept only, and at 50 Hz the angle
+between two channels 200 µs apart was 3.6° off. Now it is counted ([#467](https://github.com/dmytrobsp/fastview-rea/issues/467)):
+
+- **The phasor** of a channel is that of its samples turned back by 2π · f · skew, `f` being the network frequency, and under the
+  frequency correction the measured one at that sample; in a record that names no network frequency, that of the window. So it is
+  the phasor at the time of the row, and the angles between channels are right wherever one is read: the vector, the circle and
+  the differential diagram, the quick analysis, `arg:`, impedances, powers, symmetrical components and every other formula over
+  phasors.
+- **What has no angle stays**: the samples, RMS, the size of a harmonic, the mean, `fault:`, the numbers at the visor, the CSV.
+- **The curve** is drawn at the times the samples were taken, where that is half a pixel or more at the zoom; the numbers at the
+  visor are those of the row all the same. So is a pasted channel's.
+- **«Параметри файлу»** says the skews, from the least to the largest, where a channel has one, and which do not count.
+- **An instantaneous formula** (`Ua-Ub`) is over the samples of a row as they are, and its curve stands at the time of the row:
+  where its channels have other skews its samples, and the RMS over them, are of moments that much apart. Its phasor is worked
+  out from the phasors, and is right.
+- **A skew that all channels of the file have** says nothing of the angles between them: it is not counted, and not one bit is
+  other than without it. Nor is one longer than both a sample period and a period of the network: it is no skew but a damaged number.
+- **A merge** puts the rows of the records together, and each channel keeps its skew beside them, one that is resampled too: its
+  values are then of moments that much after the grid's times. So a sample that falls on a time of the grid is there as it was. A
+  copied channel takes its skew along; the merge bar counts it.
+- **A new record** has the skews of its own channels. A formula channel that is a wave over channels of one skew gets that one; over
+  several, its formula goes into the `.set` for the angle, and it stays one channel. Without the
+  `.set` its angle is that of its samples.
+- **A file of 0.11**: each channel with an angle of its own (an impedance, a power) opens with it. Where its curve is the same with
+  the skew and without, as an impedance's is, the angle is the right one, else the one that 0.11 gave.
 
 ## The data file
 
@@ -176,8 +209,10 @@ line frequency of 0 it is the rate itself, rounded to a whole number (1234.5 Hz 
 of samples. It counts with the rate of the file itself, not with R, while none was typed
 ([#658](https://github.com/dmytrobsp/fastview-rea/issues/658)): else a steady wave would read differently by its phase, at
 1000 Hz and 60 Hz by 1 % and 4°. Without a rate in the `.cfg` that is the mean rate of even stamps; where these agree with R
-to their rounding it is R, and with uneven steps too. A pasted channel has the rate of its own file, a merged one that of the
-record it is in. A record with several rate sections has no such correction.
+to their rounding it is R; it is R, too, where all steps are equal and R is within the rounding of one (a recorder that rounds
+its step once, 833 µs for 1200 Hz), and where the steps are uneven. A pasted channel has the rate of its own file, a merged one that of the
+record it is in. A record with several rate sections has no such correction: its list is off in «Параметри файлу», with a tip,
+and a choice that an older `.set` stored is kept ([#681](https://github.com/dmytrobsp/fastview-rea/issues/681)).
 
 ## Writing
 
@@ -268,7 +303,8 @@ the comma for it in the first line (else the revision would be read as the devic
   reliable) and the leap second `3` (not known to the source), for an older record says nothing of its clock; both zones unknown
   show the stamp as written. Before 2013 a time of day has at most six digits of the second; the rest is cut. The time zone
   and the quality of a 2013 record go. The day and the time stay the same ones as CASTOR reads them.
-- **The names** keep their code page. At 2013 names that would read there as UTF-8 by chance are written in UTF-8; a record
+- **The names** keep their code page ([below](#text)). At 2013 names that would read there as UTF-8 by chance, also one a
+  channel gets in the program, are written in UTF-8; a record
   read as UTF-8 goes into an older revision in the program's code page when that has all its characters, else in UTF-8 with
   a BOM.
 - **The times** are written as above, with a `timemult` of 1. A type whose file would not say them, to a microsecond (in a long record a hundredth of a
@@ -360,24 +396,37 @@ program's encoding setting decides (Windows-1251 by default, or 866, KOI8-R, UTF
 be valid UTF-8, and at 2013 then reads as UTF-8. A record read as UTF-8 is written back all in UTF-8, with the BOM
 it came with.
 
+A new record has its names as they were shown, whatever page «Кодування» showed them in, and is read back with them. Of a
+record read in 1251 or 866 they go in the page shown, or in 1251 when that holds more of them; of one read in UTF-8 or
+KOI8-R in that encoding again (#683), and «Кодування» says that one afterwards. Two channels whose names only read alike in the
+page shown («Фаз» and «Фаза» of 866 in 1251) are told apart in the file: the second is «…_2» there, and shown as before; the
+Save As window says so. What KOI8-R has no letter for is in full in
+the `.set`. Save keeps the page shown, 1251 of such a record too. (An archive of a record that is read in KOI8-R by the
+program's setting alone, and shown in another page, is made as a new record: no other program reads those names from its bytes.)
+The texts that are no names (the phase, the circuit, the unit) and the INF section go back in the encoding they
+were read in, the program's setting.
+
 Blanks around a station, recorder or channel name go. U+00A0 is one too, but in a file read in 1251 a single one at a
 name's end is the byte 0xA0, which is «а» of 866 (#652). The program keeps the byte, and shows the name without it while
 the record's page is 1251, with «а» in 866: at the open (the guess, then the `.set`), after «Кодування», a loaded `.set`
-and an undo alike. Two or more in a row are blanks. The settings key of such a name has the byte in either page. A `.set`
-that has the key without it (written before «а» was kept, for one) is still applied, and what it says of that name
-(settings, formulas, pairs, marks, not the texts typed) goes to the channel; of «Фаз» and «Фаза» in one record, what it
-says of «Фаз» belongs to «Фаз». A new record that would have a name beginning or ending with the byte 0xA0 is written in
-1251 when that holds the names.
+and an undo alike. Two or more in a row are blanks. A new record that would have a name beginning or ending with the byte
+0xA0 is written in 1251 when that holds the names.
 
-## What is not supported
-
-- A channel's `skew` is kept but the samples are not shifted by it
-  ([#467](https://github.com/dmytrobsp/fastview-rea/issues/467)).
-- `tmq_code` and `leapsec` are kept but not shown or used
-  ([#468](https://github.com/dmytrobsp/fastview-rea/issues/468)).
+A channel's key in the `.set` is its name's bytes as read, whatever page shows it (#667). Older versions cut the byte 0xA0
+at an end, or had «?» or a look-alike where the page guessed has no such letter: «Uі» of 1251 read as 866; of a record in KOI8-R they had «?» for every sign that is no Russian letter. A `.set` with
+such a key is still applied, and what it says of that name (settings, formulas, pairs, marks, not the texts typed) goes to
+the channel, unless two channels would fit («Фаза» and «аФаз», both «Фаз» in the older key); of «Фаз» and «Фаза» in
+one record, what it says of «Фаз» belongs to «Фаз».
 
 ## The standard
 
 IEEE C37.111-1999 and IEEE C37.111-2013 / IEC 60255-24:2013, "Common format for transient data exchange
 (COMTRADE) for power systems". The publishers sell the texts; a preview of the first pages of IEC 60255-24:2013 is
 public: <https://cdn.standards.iteh.ai/samples/18630/bd064b107fa141a0b814bf73e8a5c86d/IEC-60255-24-2013.pdf>.
+
+Public sources for two fields that the preview does not reach. The skew: B. Cockerham, J. Town, "Understanding the Limitations of
+Replaying Relay-Created COMTRADE Event Files Through Microprocessor-Based Relays", a timing offset in microseconds for each
+analog channel, <https://selinc.com/api/download/119832>. Its direction, later than the row: an open reader takes the times of each
+analog channel as the sample's time plus the skew, <https://github.com/dparrini/python-comtrade>. The time quality and the leap second: the documentation of an open
+reader of COMTRADE 2013, <https://docs.rs/crate/comtrade/0.2.1/source/src/lib.rs>; the same time quality codes in IEEE 1344,
+which IEEE C37.118 replaced: <https://en.wikipedia.org/wiki/IEEE_1344>.

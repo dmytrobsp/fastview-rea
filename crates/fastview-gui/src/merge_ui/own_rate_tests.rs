@@ -286,3 +286,40 @@ fn the_clipboard_says_the_rate_of_the_file() {
     assert_eq!(rates(&d), (1200.0, 0.0));
     assert_eq!(rates(&Doc::new(steady(1200, 60.0, 0.0), "b".into())), (1200.0, 0.0), "nothing to say");
 }
+
+/// Two seconds of a 60 Hz sine at `rate` that grows threefold at `jump` s.
+fn with_a_fault(rate: f64, jump: f64) -> Oscillogram {
+    let n = (2.0 * rate) as usize;
+    let mut cfg = String::from("S,D,1999\n1,1A,0D\n1,U,A,,V,0.0001,0,0,-9999999,9999999,1,1,S\n");
+    cfg += &format!("60\n1\n{rate},{n}\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
+    let value = |t: f64| (std::f64::consts::TAU * 60.0 * t).sin() * if t < jump - 1e-9 { 1.0 } else { 3.0 };
+    let dat: String = (0..n).map(|k| k as f64 / rate).enumerate().map(|(k, t)| format!("{},{},{}\n", k + 1, (t * 1e6).round(), (value(t) * 1e4).round())).collect();
+    fvb_core::comtrade::parse(&cfg, dat.as_bytes()).unwrap()
+}
+
+/// The merge bar takes the visor's moment in the pasted channel by the times of both (#678): with an offset of a second the
+/// rates rounded to a multiple of 60 Hz put it over a period off, and the jump there was not found. So with a rate typed in
+/// «Параметри файлу», which leaves the times.
+#[test]
+fn the_merge_bar_finds_the_visors_moment() {
+    for (what, base, from, typed) in [
+        ("1000 Hz both", 1000.0, 1000.0, None),
+        ("1000 and 2000 Hz", 1000.0, 2000.0, None),
+        ("1200 Hz both", 1200.0, 1200.0, None),
+        ("2400 Hz typed for 1200", 1200.0, 1200.0, Some("2400")),
+    ] {
+        let mut app = pasted(with_a_fault(base, 1.5), with_a_fault(from, 0.505));
+        if let Some(rate) = typed {
+            assert_eq!(app.apply_file_rate(0, rate), Ok(()));
+        }
+        let d = &mut app.docs[0];
+        d.set_merge_offset(1.0);
+        d.main_cursor = d.osc.time.iter().position(|t| *t >= 1.5 - 1e-6).unwrap();
+        let bar = app.merge.get_or_insert_with(MergeBar::default);
+        (bar.method, bar.ch1, bar.ch2) = (1, Some(ChanKey::Analog(0)), Some(0));
+        app.synchronise();
+        assert_eq!(app.merge.as_ref().unwrap().status, crate::i18n::tr(SyncMsg::Done.key()), "{what}");
+        let offset = app.docs[0].merge_offset;
+        assert!((offset - 0.995).abs() < 1.1e-3, "{what}: {offset} s");
+    }
+}

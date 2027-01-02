@@ -873,7 +873,15 @@ impl OscView<'_> {
                             // A lane of nothing but NaN (a 0 / 0 ratio) shows nothing, not even sample marks.
                             if !doc.shown_samples(i).iter().all(|v| v.is_nan()) {
                                 let finite = doc.shown_samples(i).iter().any(|v| v.is_finite());
-                                draw_series(series_painter, (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite, (doc.shown_gaps(m), n));
+                                let draw = |p: &egui::Painter, span, x_of: &dyn Fn(f64) -> f32| draw_series(p, span, &|k| mode_disp(doc, i, k), x_of, top, h, (lo, hi), c, f, finite, (doc.shown_gaps(m), n));
+                                match self.skewed(i, (first, last)) {
+                                    Some((from, places)) => {
+                                        // With the samples that it brings into the view, cut at the plot's left edge.
+                                        let p = series_painter.with_clip_rect(Rect::from_min_max(Pos2::new(left, f32::NEG_INFINITY), Pos2::new(f32::INFINITY, f32::INFINITY)).intersect(series_painter.clip_rect()));
+                                        draw(&p, (from, from + places.len() - 1), &|k| x_of(places[k as usize - from]));
+                                    }
+                                    None => draw(series_painter, (first, last), &x_of),
+                                }
                             }
                         }
                         // A pasted lane's curve goes through the same painter as a file lane's (it has no limits, so
@@ -893,6 +901,13 @@ impl OscView<'_> {
         name_rect
     }
 
+    /// Where the samples of analog channel `i` are drawn for its skew, when of those in view, `first..=last`, one is half a pixel or
+    /// more from its row by it ([`g::skewed_places`]); the numbers at the visor are its rows' all the same (#467).
+    fn skewed(&self, i: usize, span: (usize, usize)) -> Option<(usize, Vec<f64>)> {
+        let osc = &self.doc.osc;
+        g::skewed_places(&osc.time, 1.0 / osc.int_rate_hz(), osc.counted_skew(i), span, 0.5 / (g::px_per_sample() * self.f))
+    }
+
     /// The times of pending lane `j` against the record.
     fn pasted_times(&self, j: usize) -> Option<(g::PastedTimes<'_>, &crate::merge_ui::ClipChan)> {
         self.doc.pasted_times(j)
@@ -902,8 +917,17 @@ impl OscView<'_> {
     /// top + h − 21) first, then its own samples k..min(N, ⌈W/(25f·R/r)⌉ + k)
     /// at their times (`PastedTimes::xs`), marks above 4 px per sample.
     fn pasted_analog(&self, pp: &egui::Painter, j: usize, top: f32, h: f32, range: (f64, f64), color: Color32) {
-        let Some((t, p)) = self.pasted_times(j) else { return };
+        let Some((mut t, p)) = self.pasted_times(j) else { return };
         let Ok(a) = &p.pasted.channel else { return };
+        // At the times of its samples, as a channel of the record ([`OscView::skewed`]).
+        if p.pasted.skew() != 0.0 {
+            let moved = g::PastedTimes { offset: t.offset + p.pasted.skew(), ..t };
+            let k = moved.first(self.first, a.samples.len());
+            let end = moved.analog_end(a.samples.len(), k, self.f, self.right - self.left).max(k);
+            if t.places(k, end).iter().zip(moved.places(k, end)).any(|(a, b)| (b - a).abs() * g::px_per_sample() * self.f >= 0.5) {
+                t = moved;
+            }
+        }
         paste_icon(pp, Pos2::new(self.left + crate::dpi::zs(2.0), top + h - crate::dpi::zs(21.0)), true);
         let n = a.samples.len();
         let k = t.first(self.first, n);
@@ -1639,13 +1663,14 @@ fn draw_series(
     }
 }
 
-/// The dots of the runs of samples with values among `first..=last` that fall on one pixel between two gaps: no line of theirs
-/// would be seen. Of the runs on the same pixel one is drawn; a run that goes on outside the view is not one of them.
+/// The dots of the runs of samples with values among `first..=last` that fall on one pixel between two gaps (on a vector
+/// page: that are shorter than the pen is wide, across whichever pixels): no line of theirs would be seen. Of the runs on the same pixel one is drawn; a run that goes on outside the view is not one of them.
 fn small_runs(p: &egui::Painter, (first, last): (usize, usize), gaps: &Gaps, n: usize, at: &dyn Fn(usize) -> Pos2, color: Color32) {
     if gaps.is_empty() {
         return;
     }
-    let ppp = if crate::scene::vector() { p.ctx().pixels_per_point() } else { crate::dpi::device() };
+    let vector = crate::scene::vector();
+    let (ppp, pen) = (if vector { p.ctx().pixels_per_point() } else { crate::dpi::device() }, g::line_w());
     let pixel = |k: usize| {
         let q = at(k);
         ((q.x * ppp).round() as i64, (q.y * ppp).round() as i64)
@@ -1657,7 +1682,17 @@ fn small_runs(p: &egui::Painter, (first, last): (usize, usize), gaps: &Gaps, n: 
         }
         let (x, y) = pixel(a);
         // (The last one first: most runs are longer than a pixel.)
-        if (a < b && pixel(b) != (x, y)) || (a + 1..b).any(|k| pixel(k) != (x, y)) {
+        let unseen = if vector {
+            let mut all = Rect::from_two_pos(at(a), at(b));
+            let short = |r: Rect| r.width() < pen && r.height() < pen;
+            short(all) && (a + 1..b).all(|k| {
+                all.extend_with(at(k));
+                short(all)
+            })
+        } else {
+            !((a < b && pixel(b) != (x, y)) || (a + 1..b).any(|k| pixel(k) != (x, y)))
+        };
+        if !unseen {
             continue;
         }
         if x != column {
@@ -3095,25 +3130,12 @@ impl App {
         // (MB_OK); an empty one shows the file's name again;
         // the document is marked modified
         // either way.
-        let d = &mut self.docs[ai];
-        let key = crate::app::ChanKey::Analog(i);
-        if crate::chandlg::name_taken(d, key, text) {
-            self.dlg.push_alert(tr(crate::chandlg::MSG_NAME_TAKEN));
-        } else if d.unsayable(key, &crate::chandlg::shown_after_rename(d, key, text)) {
-            self.dlg.push_alert(tr(crate::chandlg::MSG_NAME_IN_FORMULA));
-        } else {
-            // The levels and areas keep the names they were made on,
-            // as after a rename in the channels dialog.
-            let recs: Vec<_> = d.comments.iter().map(|c| d.comment_rec(c)).collect();
-            d.ensure_name_raw();
-            let new = crate::chandlg::shown_after_rename(d, key, text);
-            d.formulas_follow(key, &new);
-            let old = std::mem::replace(&mut d.osc.analog[i].id, new.clone());
-            d.mark_alias(key, !text.is_empty());
-            d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
+        match crate::chandlg::rename_noted(&mut self.docs[ai], crate::app::ChanKey::Analog(i), text) {
             // Every diagram keeps it under its new name: №1's pairs, the angle references, the copies' choices
             // (#156: all diagrams equal).
-            self.rename_channel(ai, &old, &new);
+            Ok(Some((old, new))) => self.rename_channel(ai, &old, &new),
+            Ok(None) => {}
+            Err(why) => self.dlg.push_alert(tr(why)),
         }
         self.docs[ai].set.modified = true;
         // The rename ends in the refresh-all.
@@ -3927,6 +3949,34 @@ pub(crate) fn analog_unit(doc: &crate::app::Doc, i: usize) -> fvb_core::units::S
     }
 }
 
+/// A lane's (max, min, RMS, A1, value) as its header shows them: what is only rounding of samples as large as `scale`,
+/// their size in the window at the visor, reads 0 (#695). Max and Min are of the whole record, so they are judged by the
+/// range as well (but where there is none, ±`f64::MAX`); the others never by it: a peak elsewhere says nothing of them.
+pub(crate) fn shown_quiet(scale: f64, values: [f64; 5]) -> [f64; 5] {
+    let size = |v: f64| if v.abs() < f64::MAX { v.abs() } else { 0.0 };
+    let [max, min, rms, a1, val] = values;
+    let range = scale.max(size(max)).max(size(min));
+    let [rms, a1, val] = [rms, a1, val].map(|v| fvb_core::views::quiet(v, scale));
+    [fvb_core::views::quiet(max, range), fvb_core::views::quiet(min, range), rms, a1, val]
+}
+
+/// The size of channel `k`'s samples over the whole record, what a level on its lane is rounding against: its shown
+/// range, and a DC taken off.
+pub(crate) fn level_scale(doc: &crate::app::Doc, k: Lane) -> f64 {
+    let range = match k {
+        Lane::Analog(i) if i < doc.osc.analog.len() => {
+            let [lo, hi, ..] = scaled_minmax(doc, i);
+            [lo, hi]
+        }
+        Lane::Computed(j) if j < doc.computed.len() => {
+            let (lo, hi) = doc.computed.shown_range(j).all;
+            [lo, hi]
+        }
+        _ => return 0.0,
+    };
+    range.into_iter().filter(|v| v.is_finite() && v.abs() < f64::MAX).fold(doc.noise_scale(k, 0, 1), |m, v| m.max(v.abs()))
+}
+
 /// Compute (name, unit, color, max, min, rms, a1, value@cursor) for a lane.
 pub(crate) fn lane_stats(
     doc: &crate::app::Doc,
@@ -3942,6 +3992,7 @@ pub(crate) fn lane_stats(
             let rms = doc.stat_rms(*i, k_main);
             let a1 = doc.stat_a1(*i, k_main) * doc.osc.harmonic1_gain;
             let val = mode_disp(doc, *i, k_main);
+            let [mx, mn, rms, a1, val] = shown_quiet(doc.noise_scale(*lane, k_main, 1), [mx, mn, rms, a1, val]);
             (ch.id.clone(), analog_unit(doc, *i), doc.chans[*i].color, mx, mn, rms, a1, val)
         }
         Lane::Computed(i) => {
@@ -3975,6 +4026,7 @@ pub(crate) fn lane_stats(
                 let (lo, hi) = doc.computed.own_range(*i).finite;
                 let (mx, mn) = (hi.max(f64::MIN), lo.min(f64::MAX));
                 let unit = if c.adc_counts { fvb_core::units::Shown::default() } else { fvb_core::units::Shown::computed(&c.unit) };
+                let [mx, mn, rms, a1, val] = shown_quiet(doc.noise_scale(*lane, i_hi, 1), [mx, mn, rms, a1, val]);
                 return (c.name.clone(), unit, c.color, mx, mn, rms, a1, val);
             }
             let rms = fvb_core::freqcorr::rms_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k_main, n_own, 1);
@@ -3982,6 +4034,7 @@ pub(crate) fn lane_stats(
             // A NaN sample reads 0 through the accessor: the header shows «0 В» for an all-NaN
             // formula lane (#243).
             let val = Some(series(k_main)).filter(|v| !v.is_nan()).unwrap_or(0.0);
+            let [mx, mn, rms, a1, val] = shown_quiet(doc.noise_scale(*lane, k_main, 1), [mx, mn, rms, a1, val]);
             (c.name.clone(), fvb_core::units::Shown::computed(&c.unit), c.color, mx, mn, rms, a1, val)
         }
         Lane::Digital(i) => {
@@ -5889,7 +5942,8 @@ mod menu_tests {
         let mut differs = false;
         for j in 0..d.osc.sample_count() {
             let x = d.osc.analog[0].samples[j];
-            let want = x * k - dc * k;
+            // (What is only rounding reads 0, #695.)
+            let want = fvb_core::views::quiet(x * k - dc * k, d.noise_scale(Lane::Analog(0), j, 1));
             differs |= want.to_bits() != ((x - dc) * k).to_bits();
             let (.., val) = lane_stats(d, &Lane::Analog(0), j);
             assert_eq!(val.to_bits(), want.to_bits(), "sample {j}");
@@ -11429,3 +11483,6 @@ mod scan_tests;
 
 #[cfg(test)]
 mod gap_tests;
+
+#[cfg(test)]
+mod skew_tests;

@@ -346,6 +346,19 @@ pub struct LaneViewState {
 }
 
 impl LaneViewState {
+    /// The analog channels whose automatic colour would be another one from now on have the colour `kept` says as their own.
+    pub(crate) fn keep_colours(&mut self, kept: &[Option<Color32>]) {
+        if self.chans.len() != kept.len() {
+            return;
+        }
+        for (v, colour) in self.chans.iter_mut().zip(kept) {
+            let look = v.as_mut().and_then(|v| v.look.as_mut()).filter(|l| !l.custom);
+            if let (Some(l), Some(_)) = (look, colour) {
+                (l.color, l.custom) = (*colour, true);
+            }
+        }
+    }
+
     fn each(&mut self, f: impl Fn(LaneView) -> LaneView) {
         for v in self.chans.iter_mut().chain(&mut self.digs).flatten().chain(self.computed.iter_mut().map(|c| &mut c.1)) {
             *v = f(*v);

@@ -140,11 +140,14 @@ pub fn ansi_fold(b: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// The value of our `Oscillogram/CodepageEnc` key (#325) for a code page 0 / 1 cannot name.
-fn enc_key(e: Encoding) -> Option<&'static str> {
-    match e {
+/// The value of our `Oscillogram/CodepageEnc` key (#325) for a code page that 0 / 1 cannot name in the settings of a record
+/// read in `read`: there 1 is 1251, but of a record read in UTF-8 or KOI8-R that encoding itself (#683).
+fn enc_key(page: Encoding, read: Encoding) -> Option<&'static str> {
+    match page {
+        _ if page == read => None,
         Encoding::Utf8 => Some("utf-8"),
         Encoding::Koi8r => Some("koi8-r"),
+        Encoding::Cp1251 if matches!(read, Encoding::Utf8 | Encoding::Koi8r) => Some("windows-1251"),
         _ => None,
     }
 }
@@ -154,6 +157,7 @@ fn enc_of_key(v: &str) -> Option<Encoding> {
     match v.trim().to_ascii_lowercase().as_str() {
         "utf-8" => Some(Encoding::Utf8),
         "koi8-r" => Some(Encoding::Koi8r),
+        "windows-1251" => Some(Encoding::Cp1251),
         _ => None,
     }
 }
@@ -552,20 +556,14 @@ impl Doc {
         self.set.keys = a;
     }
 
-    /// Remember the channels' file names (after the names were decoded).
+    /// Remember the channels' file names: the keys are the bytes as read, whatever page they show in, for that page may
+    /// have no letter for a byte (#667), nor show a 0xA0 at an end.
     pub fn init_set_keys(&mut self) {
         self.set.keys.clear();
+        self.ensure_name_raw();
         let n = self.osc.analog.len() + self.osc.digital.len();
         let raw = |i: usize| self.name_raw.get(2 + i).filter(|r| !r.alias && self.name_raw.len() == 2 + n);
-        // A name with a byte 0xA0 at an end has it in its key in any page, whether it shows or not.
-        let keys: Vec<String> = (0..n)
-            .map(|i| match raw(i).filter(|r| crate::recdlg::guessed(&r.bytes).len() < r.bytes.len()) {
-                Some(r) => comtrade::decode_bytes(&r.bytes, Encoding::Cp1251),
-                None => self.file_key(i),
-            })
-            .collect();
-        self.set.keys = keys;
-        self.ensure_name_raw();
+        self.set.keys = (0..n).map(|i| raw(i).map_or_else(|| self.file_key(i), |r| comtrade::decode_bytes(&r.bytes, Encoding::Cp1251))).collect();
     }
 
     /// The names as read, taken from the names shown now when none were
@@ -603,11 +601,28 @@ impl Doc {
         }
     }
 
+    /// Channel `k` of the record gets the name the settings give it: the alias they have, no alias when that is the name in
+    /// its file, which older settings say of a channel whose key had lost a letter (#667). Without one it has its file's
+    /// name, when they say so (`said`): a channel renamed since these settings were saved is called so in all of them.
+    fn take_alias(&mut self, k: ChanKey, alias: String, said: bool) {
+        let name = match alias.is_empty() {
+            false => alias,
+            true if said => self.original_name(k).unwrap_or_else(|| self.key_name(k)),
+            true => return,
+        };
+        match k {
+            ChanKey::Analog(i) => self.osc.analog[i].id = name,
+            ChanKey::Digital(i) => self.osc.digital[i].id = name,
+            ChanKey::Computed(_) | ChanKey::Axis(_) => return,
+        }
+        let on = self.original_name(k).is_some();
+        self.mark_alias(k, on);
+    }
+
     /// File channel `i`'s name as read, in the record's code page (as
     /// `Doc::set_codepage` decodes the names).
     fn file_name(&self, i: usize) -> String {
-        // The keys are the names' bytes as read, as 1251 text (taken at the
-        // open, `init_set_keys`, while the names showed as read).
+        // The keys are the names' bytes as read, as 1251 text (`init_set_keys`).
         let bytes = comtrade::encode_text(&self.file_key(i), Encoding::Cp1251);
         crate::recdlg::decode_name(&bytes, self.read_enc, self.codepage)
     }
@@ -622,8 +637,7 @@ impl Doc {
             ChanKey::Computed(j) => return self.computed.get(j).and_then(|c| c.key.clone()),
             ChanKey::Axis(_) => return None,
         };
-        // After a switch the name's bytes decoded now (the keys are lossy
-        // once an 866 reading best-fitted them: «¦» comes back as «?»).
+        // The name's bytes decoded now.
         let kept = (self.name_raw.len() == 2 + self.osc.analog.len() + self.osc.digital.len()).then(|| self.name_raw.get(2 + i)).flatten();
         let file = kept.map_or_else(|| self.file_name(i), |r| r.seen.clone());
         (file != *id).then_some(file)
@@ -657,7 +671,7 @@ impl Doc {
     /// [`Doc::hviz_names`], taken before): a key that still names the channel stays (so a duplicate name never moves
     /// it), else the channel is found by name; one that is gone — or a key that never resolved — is "never placed".
     /// `computed_only`: record channels do not change, only their keys are left alone.
-    /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
+    /// `renamed` (the old name, the channel): a name no channel has any more finds the channel that had it before by its
     /// place, as for the comments ([`Doc::rebind_comments`]).
     pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool, renamed: &[(String, ChanKey)]) {
         for (j, n) in names.into_iter().enumerate() {
@@ -702,34 +716,11 @@ impl Doc {
             .collect()
     }
 
-    /// Every channel's key and displayed name, for [`Doc::renamed_since`] after the channel lists changed.
-    pub(crate) fn comment_keys(&self) -> Vec<(ChanKey, String)> {
-        let a = (0..self.osc.analog.len().min(self.chans.len())).map(ChanKey::Analog);
-        let c = (0..self.computed.len()).map(ChanKey::Computed);
-        a.chain(c).chain((0..self.osc.digital.len()).map(ChanKey::Digital)).map(|k| (k, self.key_name(k))).collect()
-    }
-
-    /// The channels the change since `before` ([`Doc::comment_keys`]) renamed in place, by place (the channel's key),
-    /// as the diagrams' choices are carried ([`App::carry_restored_names`]): for each kind of channel whose list kept
-    /// its length, the old name of each channel whose name is another now, with its key. A swap of two names is listed as
-    /// two renames, but [`Doc::rebind_hviz`] and [`Doc::rebind_comments`] read this list only for a name no channel has
-    /// any more, so what named a swapped channel follows the name.
-    pub(crate) fn renamed_since(&self, before: &[(ChanKey, String)]) -> Vec<(String, ChanKey)> {
-        let now = self.comment_keys();
-        let kind = |k: &ChanKey| std::mem::discriminant(k);
-        let count = |v: &[(ChanKey, String)], k: &ChanKey| v.iter().filter(|(x, _)| kind(x) == kind(k)).count();
-        before
-            .iter()
-            .filter(|(k, _)| count(before, k) == count(&now, k))
-            .filter_map(|(k, old)| now.iter().find(|(x, _)| x == k).filter(|(_, n)| n != old).map(|_| (old.clone(), *k)))
-            .collect()
-    }
-
     /// Puts each level / area comment back on its channel(s) after the channel lists changed (`names` from
     /// [`Doc::comment_names`], taken before), as [`Doc::rebind_hviz`] does; one whose channel is gone is dropped (a
     /// comment must name a channel) and returned as it was, for [`Doc::put_back_comments`] when the channel comes back
     /// (an undo / redo keeps them in the step it leaves, #414). A moment stays.
-    /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
+    /// `renamed` (the old name, the channel): a name no channel has any more finds the channel that had it before by its
     /// place, so a comment follows its channel across a rename that the restore took back or did again.
     /// A comment `gone` says of is dropped (and returned) whatever its names find.
     pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>, renamed: &[(String, ChanKey)], gone: impl Fn(&Comment) -> bool) -> Vec<DroppedComment> {
@@ -1087,12 +1078,25 @@ impl Doc {
 /// older layout still gets a valid value); the key is dropped when there is no need of it.
 fn write_codepage(o: &mut SetNode, number: i32, page: Encoding, read: Encoding) {
     o.set_int("Codepage", number);
-    match enc_key(page).filter(|_| page != read) {
+    match enc_key(page, read) {
         Some(k) => o.set_str("CodepageEnc", k),
         None => {
             o.attrs.remove("CodepageEnc");
         }
     }
+}
+
+/// The key a channel with the key `key` had in the settings of older versions, where that had lost letters (#667): of a record
+/// taken for an 866 one at the open the bytes of the name as 866 shows it, which shows some letters by others; of one read in
+/// KOI8-R «?» for every sign, as older versions knew its letters only.
+fn lossy_key(key: &str, read: Encoding) -> String {
+    let bytes = comtrade::encode_text(key, Encoding::Cp1251);
+    let old = match read {
+        Encoding::Cp1251 | Encoding::Cp866 => crate::recdlg::name_bytes_of(&crate::recdlg::decode_name(&bytes, read, Encoding::Cp866), read, Encoding::Cp866),
+        Encoding::Koi8r => bytes.into_iter().map(|b| if matches!(b, 0x80..=0xBF) && !matches!(b, 0xA3 | 0xB3) { b'?' } else { b }).collect(),
+        Encoding::Utf8 | Encoding::Auto => bytes,
+    };
+    comtrade::decode_bytes(&old, Encoding::Cp1251)
 }
 
 /// The sections of the settings that are no channel's.
@@ -1150,10 +1154,7 @@ fn rename_channels_in(t: &mut SetTree, keys: &[(String, String, bool)], names: &
             }
             page if crate::quick_ui::PAGE_KEYS.contains(&page) => {
                 for (child, node) in &mut section.children {
-                    rename(node, &["channelName"]);
-                    if child.starts_with("Leg_") {
-                        rename(node, &["IA", "IB", "IC"]);
-                    }
+                    rename(node, page_picks::pick_attrs(child));
                 }
             }
             _ => {}
@@ -1192,9 +1193,11 @@ pub(crate) struct SettingsPass {
 }
 
 impl Doc {
-    /// A channel's section is found under its key with or without the byte 0xA0 at an end (#652): a `.set` written
-    /// before «а» was kept cuts it, one written while the name showed without a blank has it not either. Such a section
-    /// moves to the channel's key, and what else names the channel there follows. Never another channel's section.
+    /// A channel's section is found under an older key too: with or without the byte 0xA0 at an end (#652: a `.set` written
+    /// before «а» was kept cuts it, one written while the name showed without a blank has it not either), or without some
+    /// of its letters (#667, [`lossy_key`]). Such a section moves
+    /// to the channel's key, and what else names the channel there follows. Never another channel's section, nor one that
+    /// two channels would fit.
     fn adopt_sections(&mut self) {
         let file: Vec<String> = (0..self.osc.analog.len() + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
         // Sections of channels that are no channels of the file: formulas' and copies'.
@@ -1202,22 +1205,32 @@ impl Doc {
         let copied = self.set.tree.section("View").and_then(|v| v.child(copies::COPIES));
         let taken: Vec<String> = file.iter().cloned().chain(calculated.into_iter().map(|c| c.0)).chain(copied.into_iter().flat_map(|c| c.children.values().map(|n| n.get_str("Name", "")))).collect();
         let bare = |k: &str| k.trim().to_string();
+        let lossy: Vec<String> = file.iter().map(|k| lossy_key(k, self.read_enc)).collect();
+        let fits = |i: usize, s: &str| bare(s) == bare(&file[i]) || bare(s) == bare(&lossy[i]);
+        let free: Vec<&String> = self.set.tree.sections.keys().filter(|s| !taken.contains(s) && !RESERVED.contains(&s.as_str()) && !crate::quick_ui::PAGE_KEYS.contains(&s.as_str())).collect();
         let mut keys: Vec<(String, String, bool)> = Vec::new();
         let mut names: Vec<(String, String)> = Vec::new();
         for (i, key) in file.iter().enumerate() {
-            if self.set.tree.section(key).is_some() || file.iter().filter(|k| bare(k) == bare(key)).count() > 1 {
+            if self.set.tree.section(key).is_some() {
                 continue;
             }
-            let mut found = self.set.tree.sections.keys().filter(|s| bare(s) == bare(key) && !taken.contains(s) && !RESERVED.contains(&s.as_str()) && !crate::quick_ui::PAGE_KEYS.contains(&s.as_str()));
-            let (Some(old), None) = (found.next().cloned(), found.next()) else { continue };
-            // (The name the settings call it by, and the one it shows now.)
+            let mut found = free.iter().filter(|s| fits(i, s));
+            let (Some(&old), None) = (found.next(), found.next()) else { continue };
+            if (0..file.len()).any(|j| j != i && fits(j, old)) {
+                continue;
+            }
+            // The name the settings call it by, and the one it shows now. (Of a name in 866 they have the letters the key has
+            // not; of one in KOI8-R they lack them too.)
             if let Some(raw) = self.name_raw.get(2 + i) {
-                let was = crate::recdlg::decode_name(&comtrade::encode_text(&old, Encoding::Cp1251), self.read_enc, self.codepage);
+                let cut = bare(&file[i]);
+                let koi8 = self.read_enc == Encoding::Koi8r;
+                let called = if bare(old) == cut || koi8 { old } else if *old == lossy[i] { key } else { &cut };
+                let was = crate::recdlg::decode_name(&comtrade::encode_text(called, Encoding::Cp1251), self.read_enc, self.codepage);
                 if was != raw.seen {
                     names.push((was, raw.seen.clone()));
                 }
             }
-            keys.push((old, key.clone(), false));
+            keys.push((old.clone(), key.clone(), false));
         }
         if keys.is_empty() {
             return;
@@ -1322,10 +1335,7 @@ impl Doc {
                 a.own_freq_gen = fvb_core::comtrade::next_freq_gen();
                 a.primary = r.primary_mul;
                 a.secondary = r.secondary_mul;
-                if !r.alias.is_empty() {
-                    a.id = r.alias;
-                    d.mark_alias(ChanKey::Analog(i), true);
-                }
+                d.take_alias(ChanKey::Analog(i), r.alias, sec.attrs.contains_key("AliasName"));
                 if let Some(c) = r.custom_color {
                     (d.chans[i].color, d.chans[i].custom_color) = (from_colorref(c), true);
                 }
@@ -1344,10 +1354,7 @@ impl Doc {
                 d.digital_visible[k] = r.show_flags & flag::VISIBLE != 0;
                 let (_, name_color, name_style, order) = read_view_extras(&sec);
                 *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color, name_style, order, ..d.dig(k) };
-                if !r.alias.is_empty() {
-                    d.osc.digital[k].id = r.alias;
-                    d.mark_alias(ChanKey::Digital(k), true);
-                }
+                d.take_alias(ChanKey::Digital(k), r.alias, sec.attrs.contains_key("AliasName"));
             }
         }
         // The formula channels, then the new channels' own sections.
@@ -1451,10 +1458,8 @@ impl Doc {
             }
             d.reflag_computed(j);
         }
-        // The copies among them give no places for the colours.
-        if d.computed.iter().any(|c| c.is_copy()) {
-            d.recolor();
-        }
+        // The automatic colours are those of the names as shown (#609), and the copies give no places for them.
+        d.recolor();
         alerts.extend(d.read_view_state_late(&late, used));
         if let Some(recs) = comment_recs {
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
@@ -1562,6 +1567,10 @@ impl App {
         let mut before = d.settings_snapshot();
         before.record.own = d.formula_seqs();
         let names = d.names_without_copies();
+        // The quick analysis's picks that the file does not say itself stay on their channels.
+        let mut own = SetTree::default();
+        own.load_path(path);
+        let picks = d.page_picks(Some(&own));
         d.set.tree = tree;
         before.record.dropped = self.apply_record_settings(di, true);
         // The renames carried as an undo / redo of the load carries them: file channels only, the pairs the file's own.
@@ -1571,6 +1580,7 @@ impl App {
         self.carry_restored_names(di, (names, Vec::new()), (after, Vec::new()));
         let d = &mut self.docs[di];
         (d.dif_pairs, d.rx_pairs) = pairs;
+        d.follow_page_picks(picks);
         d.undo.push(crate::app::UndoStep::Settings(Box::new(before)));
         d.redo.clear();
         d.set.modified = true;
@@ -1628,7 +1638,7 @@ impl App {
         let record = (!same).then(|| new.record(d, converted));
         let t = new.file_tree(&if same { Vec::new() } else { self.idle_charts(di) });
         self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage)), d.new_comment(), true)?;
-        if new.has_made() || put_in || converted.is_some() {
+        if new.has_made() || put_in || converted.is_some() || new.read_enc != self.docs[di].read_enc {
             self.open_new_record(di, target, &new)?;
             // The diagrams read the record in the tab anew.
             self.setfile.sync = self.setfile.sync.take().filter(|s| s.0 != di);
@@ -1682,7 +1692,7 @@ impl App {
         d.store_settings(&mut t, false);
         let rec = d.record_as_in_file();
         let comment = d.hdr.clone().filter(|_| !target.with_extension("hdr").exists());
-        self.write_record(di, target, &t, Some((&rec, d.codepage)), comment, false)?;
+        self.write_record(di, target, &t, Some((&rec, d.read_enc)), comment, false)?;
         let d = &mut self.docs[di];
         d.set.tree = t;
         d.is_file_now(target);
@@ -1836,6 +1846,11 @@ impl App {
     /// whether the record was saved. A record that will not be the one in its file ([`Doc::is_new_record`]) is proposed under a
     /// new name ([`new_stem`]), and so is one of another file type.
     pub(crate) fn ask_file(&mut self, ai: usize, how: SaveHow, cff: bool, then: AfterSave) {
+        self.ask_file_again(ai, how, cff, None, then);
+    }
+
+    /// [`App::ask_file`]; `typed`: what has been given in the dialog and was not taken, which it opens with again.
+    fn ask_file_again(&mut self, ai: usize, how: SaveHow, cff: bool, typed: Option<std::path::PathBuf>, then: AfterSave) {
         let Some(d) = self.docs.get(ai) else { return };
         let serial = d.serial;
         let [two, one] = save_filters();
@@ -1852,7 +1867,11 @@ impl App {
             stem = new_stem(d.path.as_ref().and_then(|p| p.parent()), &stem);
             name = format!("{stem}.{}", filters[0].1);
         }
-        let dir = d.path.as_ref().and_then(|p| p.parent()).filter(|p| !p.as_os_str().is_empty()).map(|p| lower(p.to_string_lossy().into_owned()));
+        let mut dir = d.path.as_ref().and_then(|p| p.parent()).filter(|p| !p.as_os_str().is_empty()).map(|p| lower(p.to_string_lossy().into_owned()));
+        if let Some((folder, file)) = typed.as_deref().and_then(|p| Some((p.parent()?, p.file_name()?))) {
+            (dir, name) = (Some(folder.to_string_lossy().into_owned()), file.to_string_lossy().into_owned());
+            stem = std::path::Path::new(&name).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        }
         let job = crate::sysdlg::Job::SaveTyped { filters: filters.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), filter: 0, dir, name, title: crate::i18n::tr("dialog-save-record"), owner: crate::sysdlg::owner() };
         self.pick(job, move |app, ctx, picked| {
             let Some((path, _)) = picked else { return then(app, ctx, false) };
@@ -1872,6 +1891,15 @@ impl App {
                 }
                 _ => path,
             };
+            if let Some(tab) = app.open_in_another_tab(serial, &path) {
+                let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let text = crate::i18n::tr_args("error-save-onto-open-file", &[("file", file.into()), ("tab", tab.into())]);
+                // Back to the dialog, for another name.
+                return app.pick(crate::sysdlg::Job::Notice { text, owner: crate::sysdlg::owner() }, move |app, ctx, _| match app.doc_by_serial(serial) {
+                    Some(ai) => app.ask_file_again(ai, how, cff, Some(asked), then),
+                    None => then(app, ctx, false),
+                });
+            }
             // (No goes back to the dialog.)
             let replaced = app.doc_by_serial(serial).map(|ai| app.docs[ai].replaced_unasked(&asked, &path, how)).unwrap_or_default();
             if replaced.is_empty() {
@@ -1882,11 +1910,23 @@ impl App {
             let owner = crate::sysdlg::owner();
             app.pick(crate::sysdlg::Job::Task(Box::new(move || crate::sysdlg::confirm(&text, owner))), move |app, ctx, yes| {
                 match app.doc_by_serial(serial) {
-                    Some(ai) if yes.is_none() => app.ask_file(ai, how, cff, then),
+                    Some(ai) if yes.is_none() => app.ask_file_again(ai, how, cff, Some(asked), then),
                     _ => app.save_picked(ctx, serial, &path, how, then),
                 }
             });
         });
+    }
+
+    /// The title of another tab than the one of the document with `serial` whose record a save to `target` would write over
+    /// (#573): one open from that file, or from the `.cfg` or `.dat` that go with it, or being opened from it.
+    fn open_in_another_tab(&self, serial: u64, target: &std::path::Path) -> Option<String> {
+        // (All the tabs' paths are asked about together: one of them may be on a share that is gone.)
+        let docs = self.docs.iter().filter(|d| d.serial != serial).filter_map(|d| Some((d.rec_path.as_ref().or(d.path.as_ref())?.clone(), d.title())));
+        let name = |p: &std::path::Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let (paths, titles): (Vec<_>, Vec<_>) = docs.chain(self.loading.iter().map(|l| (l.path.clone(), name(&l.path)))).unzip();
+        let mut places = crate::samefile::places_of_records(&std::iter::once(target.to_path_buf()).chain(paths).collect::<Vec<_>>()).into_iter();
+        let ours = places.next()?;
+        places.zip(titles).find(|(p, _)| p.iter().any(|a| ours.iter().any(|b| a.is(b)))).map(|(_, title)| title)
     }
 
     /// The save of the document with `serial` to the file picked for it; `then` gets whether it was saved.
@@ -2219,18 +2259,14 @@ impl Doc {
         comtrade::write_cff(rec, &sections, names).map_err(cff_refusal)
     }
 
-    /// The record as its file has it: the channels under their names there, without the copies, which are in the settings.
+    /// The record as its file has it: the channels under their names there, without the copies, which are in the settings. The
+    /// names are their bytes read in [`Doc::read_enc`], to be written in it: the page shown may have no letter for one (#667).
     fn record_as_in_file(&self) -> fvb_core::Oscillogram {
         let mut rec = self.osc.clone();
-        for i in 0..rec.analog.len() {
-            if let Some(n) = self.original_name(ChanKey::Analog(i)) {
-                rec.analog[i].id = n;
-            }
-        }
-        for k in 0..rec.digital.len() {
-            if let Some(n) = self.original_name(ChanKey::Digital(k)) {
-                rec.digital[k].id = n;
-            }
+        let names = [&mut rec.station, &mut rec.device].into_iter().chain(rec.analog.iter_mut().map(|c| &mut c.id)).chain(rec.digital.iter_mut().map(|c| &mut c.id));
+        for (i, name) in names.enumerate() {
+            let bytes = self.name_raw.get(i).filter(|r| r.alias || r.seen == *name).map_or_else(|| comtrade::encode_text(name, self.codepage), |r| r.bytes.clone());
+            *name = comtrade::decode_bytes(&bytes, self.read_enc);
         }
         for &k in self.copies().iter().rev() {
             match k {
@@ -2518,6 +2554,7 @@ mod delete;
 mod new_record;
 pub(crate) use new_record::lost_in;
 mod own_set;
+mod page_picks;
 mod save_window;
 mod view_state;
 
@@ -2546,7 +2583,13 @@ mod merged_tests;
 #[cfg(test)]
 mod complex_tests;
 #[cfg(test)]
+mod names_model_tests;
+#[cfg(test)]
+mod names_tests;
+#[cfg(test)]
 mod gap_tests;
+#[cfg(test)]
+mod skew_tests;
 #[cfg(test)]
 mod older_tests;
 #[cfg(test)]
@@ -2561,6 +2604,8 @@ mod history_model_tests;
 mod order_tests;
 #[cfg(test)]
 mod own_set_tests;
+#[cfg(test)]
+mod pages_tests;
 #[cfg(test)]
 mod pasted_tests;
 #[cfg(test)]

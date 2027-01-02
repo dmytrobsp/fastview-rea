@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 mod cff;
 mod cfg;
+mod clock;
 mod convert;
 mod dat;
 mod encoding;
@@ -21,6 +22,7 @@ mod write;
 
 pub use cff::{cff_with_comment, parse_cff, parse_cff_progress, write_cff, CffRevisionError, CffSections};
 pub use cfg::{read_int, DataFormat};
+pub use clock::{leap_second_text, time_quality_text};
 pub use convert::{is_single, FileType, OldHeader};
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
 pub use made::{field, made_channel};
@@ -116,7 +118,9 @@ pub struct AnalogChannel {
     /// `samples` go only [`AnalogChannel::value`] and [`AnalogChannel::number`], which know the unit's prefix (#593).
     pub a: f64,
     pub b: f64,
-    /// The skew field, written back with `%g`.
+    /// The skew of the `.cfg` line, written back as it is, µs: how much later than the time of its row each sample was taken.
+    /// What counts of it is [`Oscillogram::counted_skew`] (#467). A channel that is worked out at the record's times has the
+    /// record's [`Oscillogram::common_skew`]; one that a merge resamples keeps its own.
     pub skew: f64,
     pub primary: f64,
     pub secondary: f64,
@@ -330,10 +334,17 @@ pub struct Oscillogram {
     pub text_enc: Option<Encoding>,
     /// The `.cfg` (`.cff`) began with the UTF-8 BOM: written back with it.
     pub text_bom: bool,
+    /// What the texts that are no names (the phases, the circuits, the units) are in when `text_enc` does not say: the
+    /// encoding they were read in, and go back in.
+    pub rest_enc: Encoding,
+    /// The skew that all the analog channels of the file have, when it is one and the same, µs; else 0. It says nothing of the
+    /// angles between them and is not counted ([`Oscillogram::counted_skew`]); the record's times stand for the moments of a
+    /// channel with this one.
+    pub common_skew: f64,
     /// Its values are worked out as the release 0.11.0 worked them out, to tell a curve which that one saved from another
     /// (only then; no record shown has it). Whatever changes the values that formulas get goes behind this switch: the
     /// network frequency for a frequency channel that reads 0, the mean under the correction and the rate it counts with
-    /// ([`crate::freqcorr::FreqCorr`]), the DC part of ADC counts.
+    /// ([`crate::freqcorr::FreqCorr`]), the DC part of ADC counts, the channels' skew.
     pub as_0_11: bool,
 }
 
@@ -443,6 +454,8 @@ impl Oscillogram {
             extra_freq: Vec::new(),
             text_enc: self.text_enc,
             text_bom: self.text_bom,
+            rest_enc: self.rest_enc,
+            common_skew: self.common_skew,
             as_0_11: self.as_0_11,
         }
     }
@@ -497,6 +510,29 @@ impl Oscillogram {
         } else {
             self.samples_per_cycle()
         }
+    }
+
+    /// How much later than the record's times the samples of analog channel `i` were taken, in seconds: what its phasors are turned
+    /// back by. 0 where all the channels of the file have the same skew.
+    pub fn counted_skew(&self, i: usize) -> f64 {
+        self.counted_skew_us(i) * 1e-6
+    }
+
+    /// [`Oscillogram::counted_skew`] in microseconds, as the `.cfg` has it.
+    pub fn counted_skew_us(&self, i: usize) -> f64 {
+        let skew = self.analog.get(i).map_or(0.0, |c| c.skew - self.common_skew);
+        // It is a part of a sample period. What is longer than that and than a network period is no skew but a damaged number: it
+        // would take the channel out of its record.
+        let step = if let [a, b, ..] = self.time[..] { b - a } else { 0.0 };
+        let most = step.max(1.0 / crate::signal::nominal_freq(self.line_freq)) * 1e6;
+        if skew.abs() <= most && !self.as_0_11 { skew } else { 0.0 }
+    }
+
+    /// The frequency of the fundamental that a window without the frequency correction stands for, for a channel with the
+    /// sampling rate `own_rate` of its own, or 0: the network frequency; in a record that names none that of the window.
+    pub fn window_freq(&self, own_rate: f64) -> f64 {
+        let rate = if own_rate != 0.0 { own_rate } else { self.rate_of_file().unwrap_or_else(|| self.int_rate_hz()) };
+        if self.line_freq > 0.0 { self.line_freq } else { rate / self.period_of(own_rate).max(2) as f64 }
     }
 
     pub fn samples_per_cycle(&self) -> usize {
@@ -647,6 +683,8 @@ fn parse_cfg_bytes(cfg: &[u8], enc: Encoding) -> Result<(Oscillogram, DataFormat
     if utf8 {
         rec.text_enc = Some(Encoding::Utf8);
         rec.text_bom = cfg.starts_with(UTF8_BOM);
+    } else {
+        rec.rest_enc = encoding::read_in(cfg, enc);
     }
     Ok((rec, fmt))
 }

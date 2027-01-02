@@ -1292,6 +1292,40 @@ fileparams-start = Початок запису:
 
 fileparams-trigger = Момент запуску:
 
+fileparams-time-quality = Якість часу:
+
+fileparams-leap-second = Високосна секунда:
+
+# The clock of a record of COMTRADE 2013: how far its time may be off, $count being 1, 10 or 100 and $unit ns, us, ms or s, and
+# whether a second was put in or left out.
+time-quality-locked = Годинник синхронізовано
+
+time-quality-error = Годинник не синхронізовано, похибка до { $count } { $unit ->
+    [ns] нс
+    [us] мкс
+    [ms] мс
+   *[s] с
+ }
+
+time-quality-failed = Годинник несправний, час недостовірний
+
+leap-second-none = Не було
+
+leap-second-added = Додано в цьому записі
+
+leap-second-deleted = Вилучено в цьому записі
+
+leap-second-unknown = Джерело часу про неї не повідомляє
+
+# How much later than its row each channel is sampled: from $least to $most µs (-signed where $least is below 0, -one where they are
+# the same), $value where all channels have that; then, after a semicolon, $count channels whose number is too large to be one.
+fileparams-skew = Зсув часу каналів:
+fileparams-skew-range = { $least }–{ $most } мкс
+fileparams-skew-signed = від { $least } до { $most } мкс
+fileparams-skew-one = { $most } мкс
+fileparams-skew-alike = { $value } мкс у всіх каналах, кутів не змінює
+fileparams-skew-left = не враховано: { $count } (понад період мережі)
+
 fileparams-duration = Тривалість:
 
 fileparams-duration-value = { $duration } с
@@ -1303,6 +1337,9 @@ fileparams-encoding = Кодування:
 fileparams-correction = Частота для корекції розрахункових значень:
 
 fileparams-no-correction = Не коригувати
+
+# Why the list above is off.
+fileparams-correction-rates = Запис має кілька частот дискретизації: для такого запису корекції немає.
 
 settings-title = Налаштування програми
 
@@ -1387,6 +1424,8 @@ save-note-no-angle = Кут каналів { $names } не збережетьс�
 save-note-missing = Стандарт 1991 не позначає пропущених даних: на їх місці буде попереднє значення.
 save-note-ratios = Стандарт 1991 не має коефіцієнтів трансформації: їх у файлі не буде.
 save-note-zone = Часовий пояс є лише в стандарті 2013: у файлі його не буде.
+# Channels whose names read alike in the code page shown. $names: some of them by commas, each as «the name shown → its name in the file».
+save-note-alike = У показаному кодуванні імена деяких каналів збігаються. У файлі такі канали матимуть інші імена: { $names }. У програмі вони показуватимуться як зараз.
 save-note-newer = Старіші програми можуть не відкрити такий файл.
 save-note-lost = Для { $names } формули вже немає: канали, з яких їх обчислено, видалено. З «Один канал» їхній кут буде втрачено.
 
@@ -1802,6 +1841,8 @@ error-cfg-analog-count = У файлі .cfg не читається кількі
 error-bad-dat = Не вдалося прочитати дані файлу .dat
 # Save As: $error is the reason in a few words. The program adds the file to the line.
 error-new-record-unread = Файли нової осцилограми записано, але прочитати її не вдалося ({ $error }). У вкладці лишилася попередня осцилограма.
+# Save As onto a file that is open in another tab, which is refused; the file dialog opens again. $file is the file, $tab the title of the tab.
+error-save-onto-open-file = Файл { $file } відкрито в іншій вкладці («{ $tab }»). Виберіть іншу назву або спершу закрийте ту вкладку.
 # A failed save. The first line is $error, the system's reason, and the program adds the file to that line; then: the file $name could not be given its old contents back, which are in the file $kept beside it.
 error-old-file-kept =
     { $error }

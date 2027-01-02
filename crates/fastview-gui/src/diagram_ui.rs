@@ -579,6 +579,18 @@ struct DChan {
     pending: bool,
 }
 
+impl DChan {
+    fn key(&self) -> ChanKey {
+        self.analog.map_or_else(|| ChanKey::Computed(self.computed.unwrap_or_default()), ChanKey::Analog)
+    }
+}
+
+/// Channel `key`'s phasor at sample `k` as a diagram reads it: 0 where it is only rounding (#695).
+fn shown_phasor(d: &Doc, key: ChanKey, k: usize, z: Complex64) -> Complex64 {
+    let z = fvb_core::views::finite_or_zero(z);
+    if fvb_core::views::quiet(z.norm(), d.noise_scale(key, k, 1)) == 0.0 { Complex64::default() } else { z }
+}
+
 /// A channel in the «Канали» list of a diagram ([`App::diag_chans`]).
 pub(crate) struct DiagChan {
     /// Its number for [`DiagCmd::ToggleChan`].
@@ -631,6 +643,13 @@ fn inst_by_name<'a>(d: &'a Doc, name: &str) -> Option<(Series<'a>, Color32)> {
     }
     let c = d.computed.iter().find(|c| c.name == name)?;
     Some((Box::new(move |k| c.samples.get(k).copied().unwrap_or(f64::NAN)), c.color))
+}
+
+/// What a value of channel `name` at sample `k` is rounding against ([`Doc::noise_scale`]).
+fn scale_by_name(d: &Doc, name: &str, k: usize) -> f64 {
+    let analog = d.osc.analog.iter().position(|c| c.id == name).map(ChanKey::Analog);
+    let key = analog.or_else(|| d.computed.iter().position(|c| c.name == name).map(ChanKey::Computed));
+    key.map_or(0.0, |key| d.noise_scale(key, k, 1))
 }
 
 /// Where channel `name` has no value, for it lacks the sample or is worked out from one that is missing: the number there only
@@ -872,17 +891,23 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
                 let pair_units = Some([shown_by_name(d, &p.a), shown_by_name(d, &p.b)]);
                 // The table reads the raw values (a non-finite one empties
                 // the cells).
-                let raw = |k: usize| if lacks(k) { [f64::NAN; 2] } else if k < len { [tor(k), dif(k)] } else { [0.0, 0.0] };
+                let quiet = |v: f64, name: &str, k| fvb_core::views::quiet(v, scale_by_name(d, name, k));
+                let raw = |k: usize| if lacks(k) { [f64::NAN; 2] } else if k < len { [quiet(tor(k), &p.b, k), quiet(dif(k), &p.a, k)] } else { [0.0, 0.0] };
                 out.push(Locus { name: p.legend_label(), label: p.menu_label(), unit: Default::default(), color: col, power: false, pts: range.clone().map(f).collect(), c1: raw(k1), c2: raw(k2), lacks: lacks(k1), broken: range.clone().any(lacks), markers: true, pair_units });
             }
         }
         return out;
     }
-    let mut push = |(name, label): (String, String), unit: fvb_core::units::Shown, color: Color32, power: bool, markers: bool, lacks: &dyn Fn(usize) -> bool, f: &dyn Fn(usize) -> [f64; 2]| {
+    let mut push = |(name, label): (String, String), unit: fvb_core::units::Shown, color: Color32, power: bool, markers: bool, noise: &dyn Fn(usize) -> f64, lacks: &dyn Fn(usize) -> bool, f: &dyn Fn(usize) -> [f64; 2]| {
         // (Where there is no point the path is broken: at the origin it would be a fault.)
         let f = |k| if lacks(k) { [f64::NAN; 2] } else { f(k) };
+        // The values read at the visors: 0 where they are only rounding.
+        let at = |k| {
+            let [re, im] = f(k);
+            if fvb_core::views::quiet(re.hypot(im), noise(k)) == 0.0 { [0.0, 0.0] } else { [re, im] }
+        };
         let broken = range.clone().any(lacks);
-        out.push(Locus { name, label, unit, color, power, pts: range.clone().map(f).collect(), c1: f(k1), c2: f(k2), lacks: lacks(k1), broken, markers, pair_units: None });
+        out.push(Locus { name, label, unit, color, power, pts: range.clone().map(f).collect(), c1: at(k1), c2: at(k2), lacks: lacks(k1), broken, markers, pair_units: None });
     };
     for (i, ch) in d.osc.analog.iter().enumerate() {
         if sh.analog(i) && d.has_angle(ChanKey::Analog(i)) {
@@ -893,7 +918,7 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
             let unit = fvb_core::units::Shown::file(canon, ch.per_second);
             let at = |k: usize| ph.get(k).map_or([0.0, 0.0], |z| [z.re, z.im]);
             let gaps = d.phasor_gaps(ChanKey::Analog(i));
-            push((ch.id.clone(), ch.id.clone()), unit, d.chans[i].color, !dg::is_ohm(canon), true, &|k| gaps.at(k), &at);
+            push((ch.id.clone(), ch.id.clone()), unit, d.chans[i].color, !dg::is_ohm(canon), true, &|k| d.noise_scale(ChanKey::Analog(i), k, 1), &|k| gaps.at(k), &at);
         }
     }
     for (j, c) in d.computed.iter().enumerate().filter(|(j, _)| sh.computed(*j) && d.has_angle(ChanKey::Computed(*j))) {
@@ -911,14 +936,14 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
         let unit = c.canon_unit();
         let power = !dg::is_ohm(unit);
         let gaps = d.phasor_gaps(ChanKey::Computed(j));
-        push((c.name.clone(), c.name.clone()), fvb_core::units::Shown::computed(unit), c.color, power, true, &|k| gaps.at(k), &series);
+        push((c.name.clone(), c.name.clone()), fvb_core::units::Shown::computed(unit), c.color, power, true, &|k| d.noise_scale(ChanKey::Computed(j), k, 1), &|k| gaps.at(k), &series);
     }
     // R/X pairs: instantaneous values (as the channel math reads them: 0 past
     // the values or NaN, per coordinate), the Ω scale, the R channel's unit, no marks. No point where a sample is missing.
     for p in sh.rx_pairs().iter().filter(|p| p.on) {
         if let (Some((r, col)), Some((x, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
             let (of_r, of_x) = (gaps_by_name(d, &p.a), gaps_by_name(d, &p.b));
-            push((p.legend_label(), p.menu_label()), shown_by_name(d, &p.a), col, false, false, &|k| of_r.at(k) || of_x.at(k), &|k| [inst(&r, k), inst(&x, k)]);
+            push((p.legend_label(), p.menu_label()), shown_by_name(d, &p.a), col, false, false, &|k| scale_by_name(d, &p.a, k).max(scale_by_name(d, &p.b, k)), &|k| of_r.at(k) || of_x.at(k), &|k| [inst(&r, k), inst(&x, k)]);
         }
     }
     out
@@ -1251,8 +1276,13 @@ fn paint_plane_grid(p: &egui::Painter, f: &PlaneFrame) {
     }
 }
 
-/// Whether the part `run` of a broken path falls on one pixel of `ppp` a point: its line would not be seen, so it is a dot.
-pub(crate) fn on_one_pixel(run: &[Pos2], ppp: f32) -> bool {
+/// Whether the line of the part `run` of a broken path would not be seen, so that it is a dot: on the screen, when it falls on
+/// one pixel of `ppp` a point; on a vector page, when it is shorter than its `pen` is wide, across whichever pixels.
+pub(crate) fn on_one_pixel(run: &[Pos2], ppp: f32, pen: f32) -> bool {
+    if crate::scene::vector() {
+        let r = Rect::from_points(run);
+        return !run.is_empty() && r.width() < pen && r.height() < pen;
+    }
     let pixel = |q: &Pos2| ((q.x * ppp).round(), (q.y * ppp).round());
     run.first().is_some_and(|a| run.iter().all(|q| pixel(q) == pixel(a)))
 }
@@ -1270,7 +1300,7 @@ fn paint_plane_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: boo
         let Some(ppu) = f.sc.ppu[usize::from(l.power && !diff)] else { continue };
         let mut run: Vec<Pos2> = Vec::new();
         let flush = |run: &mut Vec<Pos2>| {
-            if l.broken && on_one_pixel(run, p.ctx().pixels_per_point()) {
+            if l.broken && on_one_pixel(run, p.ctx().pixels_per_point(), stroke(dline(1.0), l.color).width) {
                 p.circle_filled(run[0], dline(1.5), l.color);
             } else if run.len() >= 2 {
                 p.add(egui::Shape::line(std::mem::take(run), stroke(dline(1.0), l.color)));
@@ -2181,12 +2211,13 @@ impl App {
             .filter(|c| shown_flag(&sh, c) && sh.d.has_angle(c.analog.map_or_else(|| ChanKey::Computed(c.computed.unwrap_or_default()), ChanKey::Analog)))
             .map(|c| {
                 let at = phasor_of(sh.d, sh.k.0, &c.name);
-                let z = fvb_core::views::finite_or_zero(at.known().unwrap_or_default());
+                let z = shown_phasor(sh.d, c.key(), sh.k.0, at.known().unwrap_or_default());
                 Phasor { name: c.name, unit: c.unit, z, lacks: matches!(at, PhasorAt::Lacks), color: c.color, shown: c.shown }
             })
             .collect();
         let at = o.vec_angle_ref.as_deref().map_or(PhasorAt::NoChannel, |name| phasor_of(sh.d, sh.k.0, name));
-        let reference = at.known().map(fvb_core::views::finite_or_zero);
+        let key = o.vec_angle_ref.as_deref().and_then(|name| doc_chans(sh.d).into_iter().find(|c| c.name == name)).map(|c| c.key());
+        let reference = at.known().map(|z| key.map_or_else(|| fvb_core::views::finite_or_zero(z), |key| shown_phasor(sh.d, key, sh.k.0, z)));
         let no_angles = matches!(at, PhasorAt::Lacks);
         let group_max = |current: bool| phasors.iter().filter(|p| p.is_current() == current).map(|p| p.z.norm()).fold(0.0, f64::max);
         let (i_scale, u_scale) = (fvb_core::views::nice_scale(group_max(true)), fvb_core::views::nice_scale(group_max(false)));
@@ -2411,15 +2442,17 @@ fn legend(p: &egui::Painter, ui: &egui::Ui, rect: Rect, loci: &[Locus]) {
 /// A column of texts in cells `room` wide (#445): all at one size, the smallest any of them needs (down to the
 /// fitted texts' floor), and a text that still does not fit cut with an ellipsis at that size. Returns the texts and
 /// the size.
-fn fit_column(p: &egui::Painter, texts: &[String], room: f32) -> (Vec<String>, f32) {
+fn fit_column(p: &egui::Painter, texts: &[String], room: f32, numbers: bool) -> (Vec<String>, f32) {
     let family = font().family;
     let size = font().size;
     let measure = |t: &str, s: f32| p.layout_no_wrap(t.to_string(), FontId::new(s, family.clone()), Color32::WHITE).size().x;
     let room = room.max(0.0);
     let at = texts.iter().map(|t| crate::i18n::fit::fit_with(measure, t, size, room).size).fold(size, f32::min);
+    // (A value is never cut in the middle, #695; a name is.)
+    let face = FontId::new(at, family.clone());
     let cut = texts
         .iter()
-        .map(|t| if measure(t, at) <= room { t.clone() } else { crate::i18n::fit::fit_with(|t, _| measure(t, at), t, at, room).text })
+        .map(|t| if measure(t, at) <= room { t.clone() } else if numbers { crate::widgets::text::number_in(p.ctx(), t, &face, room).0 } else { crate::i18n::fit::fit_with(|t, _| measure(t, at), t, at, room).text })
         .collect();
     (cut, at)
 }
@@ -2474,7 +2507,7 @@ pub(crate) fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
 /// too). When that is wider than the pane less 6m at each side, [`dg::narrow_table_cols`] narrows the columns
 /// continuously to fill that room: the value columns first, down to the widest cell text (a mode 1 text spans both
 /// columns) and the angle «-0.00º» plus 2 × 3m of padding, then the names, down to `lead + 3cy` (`lead` the swatch
-/// and its gap); texts that still do not fit are drawn at one smaller size per column and then cut with «…»
+/// and its gap); texts that still do not fit are drawn at one smaller size per column and then cut with «…» (a value is not cut: fewer digits or «…»)
 /// ([`fit_column`]). The table is centred in the pane and the values are centred in their cells at every width. Top
 /// at the plot's bottom; rows ⌊3cy/2⌋ with the swatch a Rectangle (black pen, the colour's fill) from (⌊cy/3⌋,
 /// ⌊cy/3⌋) to (⌊cy/3⌋ + cy − 1, ⌊3cy/2⌋ − ⌊cy/3⌋), the name at ⌊cy/2⌋ + cy, text ⌊cy/4⌋ down; rules at the top, under
@@ -2505,9 +2538,9 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
     };
     let third = (cy / 3.0).floor();
     let px = dpx(1.0);
-    let (names, name_size) = fit_column(p, &loci.iter().map(|l| l.name.clone()).collect::<Vec<_>>(), name_col - lead - pad);
+    let (names, name_size) = fit_column(p, &loci.iter().map(|l| l.name.clone()).collect::<Vec<_>>(), name_col - lead - pad, false);
     // The value columns: mode 2 one each, mode 1 the first cell across both.
-    let cols: Vec<(Vec<String>, f32)> = (0..2).map(|c| fit_column(p, &cells.iter().map(|r| r[c].trim().to_string()).collect::<Vec<_>>(), spans * val_col - 2.0 * pad)).collect();
+    let cols: Vec<(Vec<String>, f32)> = (0..2).map(|c| fit_column(p, &cells.iter().map(|r| r[c].trim().to_string()).collect::<Vec<_>>(), spans * val_col - 2.0 * pad, true)).collect();
     for (ri, l) in loci.iter().enumerate() {
         let y = top + row_h * ri as f32;
         let sw = Rect::from_min_max(Pos2::new(left + third, y + third), Pos2::new(left + third + cy - ds(1.0), y + row_h - third));
@@ -2873,9 +2906,9 @@ impl VectorPaint<'_> {
         let y1 = b + self.r.phasors.len() as f32 * h;
         p.px_hline(x0..=x1, b, grid);
         let names: Vec<String> = self.r.phasors.iter().map(|c| c.name.clone()).collect();
-        let (names, name_size) = fit_column(p, &names, name_w - lead - pad);
-        let mag_col = fit_column(p, &cells.iter().map(|c| c[0].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad);
-        let ang_col = fit_column(p, &cells.iter().map(|c| c[1].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad);
+        let (names, name_size) = fit_column(p, &names, name_w - lead - pad, false);
+        let mag_col = fit_column(p, &cells.iter().map(|c| c[0].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad, true);
+        let ang_col = fit_column(p, &cells.iter().map(|c| c[1].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad, true);
         for (row, c) in self.r.phasors.iter().enumerate() {
             let y = b + row as f32 * h;
             p.px_hline(x0..=x1, y + h, grid);
@@ -3041,6 +3074,9 @@ impl FreqChan<'_> {
         // Over a missing sample there is no number in any of it.
         let lacks = if let Some(j) = self.pend { pos < samples.len() && d.pending_windows(j, periods).at(pos) } else { d.windows_of(key, periods).at(pos) };
         let (bins, rms) = if lacks { (vec![f64::NAN; bins.len()], f64::NAN) } else { (bins, rms) };
+        // What is only rounding is no harmonic (#695).
+        let scale = d.noise_scale(key, pos, periods);
+        let (bins, rms): (Vec<f64>, f64) = (bins.into_iter().map(|v| fvb_core::views::quiet(v, scale)).collect(), fvb_core::views::quiet(rms, scale));
         let shown = listed
             .iter()
             .find(|c| match key {

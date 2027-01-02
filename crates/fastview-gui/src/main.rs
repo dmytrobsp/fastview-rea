@@ -10,6 +10,8 @@ mod appmenu;
 mod axis_page;
 #[cfg(test)]
 mod banned_words;
+#[cfg(test)]
+mod noise_tests;
 mod chandlg;
 mod colordlg;
 mod crisp;
@@ -72,6 +74,7 @@ mod quick_ui;
 mod recdlg;
 mod selkeys;
 mod recfiles;
+mod samefile;
 mod langs;
 mod ribbon;
 mod ribbon_items;
