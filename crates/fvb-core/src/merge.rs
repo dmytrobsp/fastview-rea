@@ -46,7 +46,7 @@ impl SyncMsg {
 }
 
 /// One channel taking part in a synchronisation: its sample times (seconds
-/// from its own record start), its values (flagged) and its
+/// from its own record start, each later by the channel's skew), its values (flagged) and its
 /// samples per period.
 #[derive(Debug, Clone, Copy)]
 pub struct SyncChan<'a> {
@@ -144,13 +144,19 @@ pub fn period_samples(own_rate: f64, record_rate: f64, f_net: f64) -> usize {
     }
 }
 
-/// The cursor's sample in the pasted channel:
-/// `round(r₂·(c/R − offset))`, `c` the cursor's record sample, `R` the
-/// record rate, `r₂` the channel's own rate, the offset in seconds.
-pub fn cursor_in(c: usize, record_rate: f64, own_rate: f64, offset: f64) -> i64 {
-    let r2 = if own_rate != 0.0 { own_rate } else { record_rate };
-    let v = r2 * c as f64 / record_rate - r2 * offset;
-    (v + 0.5).floor() as i64
+/// The pasted channel's sample nearest to the cursor's moment `t`, in its own seconds: by its `times`, not by a rate, which may
+/// be a rounded or a typed one (#678). The later of two as near, to a microsecond, which a file rounds its times to. Before the
+/// first sample (below 0) and past the last one they go on at the step there.
+pub fn cursor_in(t: f64, times: &[f64]) -> i64 {
+    let n = times.len();
+    let (Some(&first), Some(&last)) = (times.first(), times.last()) else { return -1 };
+    let beyond = |off: f64, step: f64| (off / step + 0.5).floor().clamp(-1e15, 1e15) as i64;
+    if n < 2 || !(first..=last).contains(&t) {
+        let edge = if n < 2 { f64::INFINITY } else if t < first { times[1] - first } else { last - times[n - 2] };
+        return if t < first { beyond(t - first, edge) } else { n as i64 - 1 + beyond(t - last, edge) };
+    }
+    let j = times.partition_point(|&x| x < t).clamp(1, n - 1);
+    (if times[j] - t <= t - times[j - 1] + 1.001e-6 { j } else { j - 1 }) as i64
 }
 
 /// The population standard deviation.
@@ -354,7 +360,8 @@ fn pick_at(l: &Lane, x: &[bool], t: f64, j: usize) -> bool {
     x.get(k).copied().unwrap_or(false)
 }
 
-/// A pasted channel: its own times (from its record start) and values.
+/// A pasted channel: its own times (from its record start) and values. Its `skew` is what counts of it in its own record
+/// ([`Oscillogram::counted_skew`], in µs): its samples were taken that much after `times`.
 #[derive(Debug, Clone)]
 pub struct Pasted {
     pub channel: Result<AnalogChannel, DigitalChannel>,
@@ -369,6 +376,11 @@ impl Pasted {
     /// The rate its samples were taken at, for the frequency correction; 0: the document's.
     pub fn sampled_at(&self) -> f64 {
         if self.file_rate > 0.0 { self.file_rate } else { self.rate }
+    }
+
+    /// How much later than its times its samples were taken, in seconds.
+    pub fn skew(&self) -> f64 {
+        self.channel.as_ref().map_or(0.0, |a| a.skew * 1e-6)
     }
 
     fn len(&self) -> usize {
@@ -937,6 +949,10 @@ impl Lane<'_> {
 /// - One has: every channel goes onto an even grid at the highest rate, a multiple of the network frequency, on which the
 ///   record's first sample is one.
 ///
+/// A channel with a skew stands at the times of its record's rows, as any other, and keeps the skew, resampled or not: all its
+/// values, those worked out between its samples too, are of moments that much after the grid's times. So a sample on the grid is
+/// not worked out anew for it.
+///
 /// A sample the grid has a time for keeps its value; between samples an analog channel is a parabola through three of them
 /// and a digital one the nearest, the earlier where its steps differ (a list of events). Outside a channel's record there is
 /// no signal: a stored 0 (in the channel's unit, not in ADC counts), and off for a digital channel; an analog one has none in
@@ -1027,9 +1043,11 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         let sorted = order.as_ref().map(|o| in_order(times, o));
         let t = sorted.as_deref().unwrap_or(times);
         let l = Lane { t, step: 1.0 / rate_or_mean(p.rate, times).max(f64::MIN_POSITIVE), shift: offset - begin_of(times), rough: rough(t) };
+        // What a pasted channel's skew counts for in its own record it counts for here, beside the skew of this one's times.
+        let put = |a: AnalogChannel| AnalogChannel { skew: base.common_skew + a.skew, ..a };
         match (&p.channel, &order) {
-            (Ok(a), None) => out.analog.push(analog(&l, a)),
-            (Ok(a), Some(o)) => out.analog.push(analog(&l, &analog_in_order(a, o))),
+            (Ok(a), None) => out.analog.push(put(analog(&l, a))),
+            (Ok(a), Some(o)) => out.analog.push(put(analog(&l, &analog_in_order(a, o)))),
             (Err(d), None) => out.digital.push(digital(&l, d)),
             (Err(d), Some(o)) => out.digital.push(digital(&l, &digital_in_order(d, o))),
         }
@@ -1381,8 +1399,13 @@ mod tests {
         assert_eq!(period_samples(1000.0, 1200.0, 60.0), 17, "rounded");
         assert_eq!(period_samples(1200.0, 1000.0, 50.0), 24);
         assert_eq!(period_samples(1200.0, 1000.0, 0.0), 24, "no network frequency: as at 50 Hz");
-        assert_eq!(cursor_in(100, 1000.0, 2000.0, 0.01), 180);
-        assert_eq!(cursor_in(101, 1000.0, 500.0, 0.0), 51, "half up");
+        let times = |rate: f64| (0..200).map(|k| (f64::from(k) * 1e6 / rate).round() / 1e6).collect::<Vec<_>>();
+        assert_eq!(cursor_in(0.1 - 0.01, &times(2000.0)), 180);
+        assert_eq!(cursor_in(0.101, &times(500.0)), 51, "half up");
+        assert_eq!(cursor_in(0.000833, &times(600.0)), 1, "half up, of rounded times");
+        assert_eq!((cursor_in(0.0, &times(600.0)), cursor_in(-0.0004, &times(1000.0)), cursor_in(-0.01, &times(1000.0))), (0, 0, -10));
+        assert_eq!((cursor_in(0.1992, &times(1000.0)), cursor_in(0.25, &times(1000.0))), (199, 250), "past the last sample");
+        assert_eq!((cursor_in(0.5, &[]), cursor_in(0.5, &[0.0]), cursor_in(1.0, &[0.0, 0.0])), (-1, 0, 1_000_000_000_000_001), "no step");
     }
 
     #[test]

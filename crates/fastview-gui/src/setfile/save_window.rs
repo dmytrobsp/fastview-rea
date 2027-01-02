@@ -1,6 +1,7 @@
 //! The window of every Save As, before the system's file dialog (#624): the standard's revision, the data-file type, the kind of
 //! file, what becomes of the vector channels, and what the present choice cannot keep.
 
+use super::complex::of_kind;
 use super::new_record::is_ohm;
 use super::{ComplexAs, SaveHow, Then};
 use crate::app::{App, Doc};
@@ -21,6 +22,8 @@ pub struct SaveWindow {
     timed: Vec<FileType>,
     /// The vector channels: which they are among the computed ones, their names, and of those without a formula.
     complex: Vec<usize>,
+    /// The waves that have a formula for their angle, as their channels have several skews.
+    mixed: Vec<usize>,
     names: [String; 2],
     /// FLOAT32 is chosen beforehand, for impedances do not fit into the record's own type.
     beforehand: bool,
@@ -123,11 +126,12 @@ impl SaveWindow {
         // The times are those after the merge.
         let mut light = if waits && long { d.merged_header() } else { None };
         let timed = types_kept(light.as_mut().unwrap_or(&mut merged.as_deref_mut().unwrap_or(d).osc));
-        let complex = merged.as_deref().unwrap_or(d).complex_formulas();
+        let kinds = merged.as_deref().unwrap_or(d).kinds();
+        let (complex, mixed) = (of_kind(&kinds, super::complex::Kind::Complex), of_kind(&kinds, super::complex::Kind::Mixed));
         let names = merged.as_deref().unwrap_or(d).complex_names(&complex);
         let how = SaveHow { file: own, complex: ComplexAs::One };
         let cff = cff && own.rev >= LAST;
-        let mut w = SaveWindow { how, cff, own: (own, cff), timed, complex, names, beforehand: false, notes: Vec::new(), found: Vec::new(), long, merged: Copied(merged), fresh: true, news: None, then };
+        let mut w = SaveWindow { how, cff, own: (own, cff), timed, complex, mixed, names, beforehand: false, notes: Vec::new(), found: Vec::new(), long, merged: Copied(merged), fresh: true, news: None, then };
         w.look(d, page, false);
         let whole = FileType { rev: LAST, data: DataFormat::Float32 };
         if own != whole && w.offers(whole) && w.found.iter().any(|(_, f)| f.limits.iter().any(|(_, l)| l.cut)) {
@@ -168,7 +172,8 @@ impl SaveWindow {
         if all && self.merged.0.is_none() && !d.pending.is_empty() {
             self.merged = Copied(d.merged());
             if let Some(m) = &self.merged.0 {
-                (self.complex, self.found) = (m.complex_formulas(), Vec::new());
+                let kinds = m.kinds();
+                (self.complex, self.mixed, self.found) = (of_kind(&kinds, super::complex::Kind::Complex), of_kind(&kinds, super::complex::Kind::Mixed), Vec::new());
             }
         }
         // (In the record's own type a paste says something only when it is an impedance.)
@@ -217,7 +222,7 @@ impl SaveWindow {
         // FLOAT32 rounds is far under what an angle bears.)
         let one = how.complex == ComplexAs::One;
         let anew = |i: usize| found.rounded.contains(&i) || found.limits.iter().any(|l| l.0 == d.osc.analog[i].id);
-        if found.lost.is_none() && (single || !d.angles_are_over(if one { &self.complex } else { &[] }, &anew)) {
+        if found.lost.is_none() && (single || !d.angles_are_over(&[if one { &self.complex[..] } else { &[] }, &self.mixed].concat(), &anew)) {
             found.lost = Some(String::new());
         }
         if found.lost.is_none() && tried {

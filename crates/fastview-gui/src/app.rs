@@ -1778,6 +1778,11 @@ impl Doc {
     /// a channel reference after an analysis function reads its value through the late accessor
     /// ([`fvb_core::channels::late_series`], #30).
     pub fn eval_formulas_before(&self, existing: &[fvb_core::quick::ComputedChannel], batch: &[(String, String)], tail: &[String], show_primary: bool) -> Result<Vec<fvb_core::quick::ComputedChannel>, fvb_core::expr::FormulaError> {
+        self.eval_formulas_over(&self.flagged, existing, batch, tail, show_primary)
+    }
+
+    /// [`Doc::eval_formulas_before`] over `flagged`, [`Doc::flagged`] or a copy of it with other skews.
+    pub(crate) fn eval_formulas_over(&self, flagged: &Oscillogram, existing: &[fvb_core::quick::ComputedChannel], batch: &[(String, String)], tail: &[String], show_primary: bool) -> Result<Vec<fvb_core::quick::ComputedChannel>, fvb_core::expr::FormulaError> {
         let shown: Vec<&[f64]> = (0..self.flagged.analog.len()).map(|i| self.shown_samples(i)).collect();
         let late: Vec<Option<Vec<f64>>> = (0..self.osc.analog.len())
             .map(|i| {
@@ -1786,7 +1791,7 @@ impl Doc {
             })
             .collect();
         let late = late.iter().any(Option::is_some).then_some(late);
-        fvb_core::quick::evaluate_batch_late(&self.flagged, Some(&shown), late, fvb_core::freqcorr::of(&self.osc), existing, batch, tail, show_primary)
+        fvb_core::quick::evaluate_batch_late(flagged, Some(&shown), late, fvb_core::freqcorr::of(&self.osc), existing, batch, tail, show_primary)
     }
 
     /// Computed channel `j`'s flags over its evaluation (a bit-13
@@ -1821,6 +1826,7 @@ impl Doc {
                     c.pending_own = x.iter().map(|v| sign * (v - dc)).collect();
                     c.gaps.window = fvb_core::freqcorr::windows(own_corr, fvb_core::freqcorr::OTHER, &c.gaps.own, pn, 1).all(x.len());
                     c.pending_phasors = fvb_core::freqcorr::sliding_phasors(own_corr, fvb_core::freqcorr::OTHER, &c.pending_own, pn);
+                    fvb_core::freqcorr::turn_back(own_corr, fvb_core::freqcorr::OTHER, &mut c.pending_phasors, p.pasted.skew(), self.osc.window_freq(p.pasted.rate));
                     c.display = match c.mode {
                         ValueMode::Instant => Vec::new(),
                         ValueMode::Rms => (0..x.len()).map(|k| fvb_core::freqcorr::rms_at(own_corr, fvb_core::freqcorr::OTHER, &c.pending_own, k, pn, 1)).collect(),

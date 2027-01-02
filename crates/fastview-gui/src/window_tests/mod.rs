@@ -9,6 +9,7 @@ mod crisp_outlines;
 mod dialog_boxes;
 mod docked;
 mod dumps;
+mod file_params;
 mod flat_look;
 mod floating;
 mod focus;
