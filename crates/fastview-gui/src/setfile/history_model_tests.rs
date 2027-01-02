@@ -78,6 +78,9 @@ thread_local! {
     /// channel again, with that one's values from the next evaluation on, and it goes with that channel. Only what is not the
     /// formulas' is compared then.
     static UNREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The code page has been switched: a mark that a rename leaves without its channel says the channel's name as it read then,
+    /// and after the way down and up as it reads now. (The marks that have their channels are compared still.)
+    static PAGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A formula over a channel that is not there.
@@ -92,7 +95,7 @@ fn by_old_names(v: &[String]) -> Vec<String> {
     let told = TOLD.with_borrow(|t| t.clone());
     let of_formulas = |l: &String| UNREAD.get() && ["C ", "rows", "drawn", "groups", "set"].iter().any(|s| l.starts_with(s));
     v.iter()
-        .filter(|l| !of_formulas(l))
+        .filter(|l| !of_formulas(l) && !(PAGED.get() && l.starts_with("set") && l.contains("<category channel")))
         .map(|l| {
             if told.is_empty() { l.clone() } else { told.iter().rev().fold(l.to_lowercase(), |l, (old, new)| l.replace(&new.to_lowercase(), &old.to_lowercase())) }
         })
@@ -294,6 +297,7 @@ struct Opt { merges: bool, loads: bool, saves: bool, nonsteps: bool, ops: usize 
 fn run(seed: u64, o: &Opt) -> Result<(), String> {
     TOLD.with_borrow_mut(Vec::clear);
     UNREAD.set(false);
+    PAGED.set(false);
     let mut r = Rnd(777u64.wrapping_add(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)));
     let encoding = [None, None, Some(Encoding::Utf8), Some(Encoding::Koi8r)][(seed % 4) as usize];
     let (mut app, dir) = match encoding {
@@ -429,6 +433,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
             44 if o.nonsteps && encoding.is_some() && di == 0 => {
                 nonstep = true;
                 let page = [Encoding::Cp866, Encoding::Cp1251, d.read_enc][r.n(3)];
+                PAGED.set(true);
                 app.apply_codepage(0, page);
                 format!("page {page:?}")
             }

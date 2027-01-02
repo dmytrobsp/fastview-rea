@@ -414,6 +414,28 @@ fn a_mark_stays_over_a_load_that_takes_a_copy() {
     }
 }
 
+/// A mark on a copy that a settings load takes away, in another code page than the document's, comes back with its undo.
+#[test]
+fn a_mark_on_a_copy_comes_back_over_a_load_in_another_page() {
+    let (mut app, dir) = cyrillic();
+    let set = dir.path().join("other.set");
+    let mut t = app.docs[0].set.tree.clone();
+    app.docs[0].store_settings(&mut t, false);
+    std::fs::write(&set, t.to_file_bytes()).unwrap();
+    app.duplicate_channels(0, &[Analog(1)]);
+    app.apply_codepage(0, Encoding::Cp866);
+    let level = CommentKind::Level { chan: Analog(2), value: 1.0, from: 1, to: 9 };
+    app.docs[0].comments = vec![Comment::new(level.clone())];
+    app.load_settings_from(0, &set);
+    assert_eq!((app.docs[0].codepage, app.docs[0].comments.len()), (Encoding::Cp1251, 0));
+    for _ in 0..2 {
+        app.undo();
+        assert_eq!(app.docs[0].comments.iter().map(|c| c.kind.clone()).collect::<Vec<_>>(), std::slice::from_ref(&level));
+        app.redo();
+        assert!(app.docs[0].comments.is_empty());
+    }
+}
+
 /// A mark over a channel of a load and one that the load calls otherwise goes with the load's undo and comes back with its redo.
 #[test]
 fn a_mark_on_a_loads_channel_comes_back() {

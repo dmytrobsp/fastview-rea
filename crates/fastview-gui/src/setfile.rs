@@ -1572,13 +1572,15 @@ impl App {
         complex::keep_groups(&mut tree, &d.set.tree);
         let mut before = d.settings_snapshot();
         before.record.own = d.formula_seqs();
-        let names = d.names_without_copies();
+        let (names, on) = (d.names_without_copies(), d.comment_names());
         // The quick analysis's picks that the file does not say itself stay on their channels.
         let mut own = SetTree::default();
         own.load_path(path);
         let picks = d.page_picks(Some(&own));
         d.set.tree = tree;
         before.record.dropped = self.apply_record_settings(di, true);
+        // (Those dropped with the copies were read in the page of the load already.)
+        before.record.dropped.iter_mut().for_each(|c| c.called_as_in(&on));
         // The renames carried as an undo / redo of the load carries them: file channels only, the pairs the file's own.
         let d = &self.docs[di];
         before.record.other = d.formula_seqs();
@@ -2538,6 +2540,13 @@ impl DroppedComment {
     /// Its number when it is one kept without a channel.
     pub(crate) fn kept_unbound(&self) -> Option<crate::comments::MarkId> {
         matches!(self.comment.kind, CommentKind::Kept(_)).then_some(self.comment.id)
+    }
+
+    /// It has the names it has in `all`, the ones of every element of the list it was in ([`Doc::comment_names`]).
+    fn called_as_in(&mut self, all: &[[Option<String>; 2]]) {
+        if let Some(names) = all.get(self.at) {
+            self.names.clone_from(names);
+        }
     }
 
     /// Its channels are called as in `renamed` now, by their places when it was dropped.
