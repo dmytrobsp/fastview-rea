@@ -111,12 +111,14 @@ fn snap(shape: &mut Shape, clip: Rect, ppp: f32) {
             r.stroke.width = pen;
         }
         // A pen of whole device pixels (a diagram's grid, a lane's line: placed where it is drawn) is only moved off its
-        // clip's edge, where it would be cut in half or, at one pixel, lost (#680).
+        // clip's edge, where it would be cut in half (#680).
         Shape::LineSegment { points: [a, b], stroke } if stroke.width == pen => {
-            if a.y == b.y {
+            // (One that lies wholly outside stays there, as it does on Windows.)
+            let shows = |lo: f32, min: f32, max: f32| lo + pen > min + 0.5 / ppp && lo < max - 0.5 / ppp;
+            if a.y == b.y && shows(a.y - pen / 2.0, cut.min.y, cut.max.y) {
                 let by = down(a.y - pen / 2.0, a.y);
                 (a.y, b.y) = (a.y + by, b.y + by);
-            } else if a.x == b.x {
+            } else if a.x == b.x && shows(a.x - pen / 2.0, cut.min.x, cut.max.x) {
                 let by = across(a.x - pen / 2.0, a.x);
                 (a.x, b.x) = (a.x + by, b.x + by);
             }
@@ -437,31 +439,45 @@ mod tests {
         }
     }
 
-    /// #680: a diagram's grid or dashed line, a pen of whole device pixels, on the edge of its plot is moved inside it and
-    /// not cut in half; any other line of that pen stays exactly where it is.
+    /// #680: a diagram's grid or dashed line, a pen of whole device pixels, that the edge of its plot cuts in half is moved
+    /// inside it; one that lay outside the plot stays outside, as on Windows; any other line of that pen stays where it is.
     #[test]
-    fn a_device_pen_on_the_clips_edge_is_wholly_visible() {
+    fn a_device_pen_cut_by_the_clips_edge_is_made_whole_and_one_outside_stays_out() {
         use crate::oscgeom::PixelLines;
         for ppp in [1.25f32, 1.5, 1.75] {
+            let (mut whole, mut outside) = (0, 0);
             for at in 0..8 {
                 let o = at as f32;
                 let clip = Rect::from_min_max(pos2(30.0 + o, 30.0 + o), pos2(70.0 + o, 70.0 + o));
                 let pen = whole_px_at(HAIRLINE, ppp);
-                let canvas = crate::raster::render(egui::vec2(100.0, 100.0), ppp, None, |ctx| {
-                    install(ctx);
-                    let p = ctx.layer_painter(LayerId::background()).with_clip_rect(clip);
-                    let stroke = Stroke::new(pen, Color32::BLACK);
-                    p.px_hline(clip.x_range(), clip.top(), stroke);
-                    p.px_vline(clip.right(), clip.y_range(), stroke);
-                });
-                let px = |v: f32| (v * ppp).round() as usize;
-                let dark = |x: usize, y: usize| canvas.px[y * canvas.w + x][0] < 128;
-                let mid = px(50.0 + o);
-                let top = (px(clip.top())..px(clip.bottom())).filter(|&y| dark(mid, y)).count();
-                let right = (px(clip.left())..px(clip.right())).filter(|&x| dark(x, mid)).count();
-                let want = px(pen);
-                assert_eq!((top, right), (want, want), "ppp {ppp}, clip {clip:?}: the top and right lines");
+                // The pixels of the top and of the right line that show, with the pass and without.
+                let shown = |installed: bool| {
+                    let canvas = crate::raster::render(egui::vec2(100.0, 100.0), ppp, None, |ctx| {
+                        if installed {
+                            install(ctx);
+                        }
+                        let p = ctx.layer_painter(LayerId::background()).with_clip_rect(clip);
+                        let stroke = Stroke::new(pen, Color32::BLACK);
+                        p.px_hline(clip.x_range(), clip.top(), stroke);
+                        p.px_vline(clip.right(), clip.y_range(), stroke);
+                    });
+                    let px = |v: f32| (v * ppp).round() as usize;
+                    let dark = |x: usize, y: usize| canvas.px[y * canvas.w + x][0] < 128;
+                    let mid = px(50.0 + o);
+                    let top = (px(clip.top())..px(clip.bottom())).filter(|&y| dark(mid, y)).count();
+                    let right = (px(clip.left())..px(clip.right())).filter(|&x| dark(x, mid)).count();
+                    [top, right]
+                };
+                let want = (pen * ppp).round() as usize;
+                for (was, is) in shown(false).into_iter().zip(shown(true)) {
+                    // (The test's rasteriser takes in a pixel the clip covers in part: only those inside are counted.)
+                    assert_eq!(is, if was == 0 { 0 } else { want }, "ppp {ppp}, clip {clip:?}: {was} pixels showed");
+                    if was == 0 { outside += 1 } else { whole += 1 }
+                }
             }
+            assert!(whole > 0 && (ppp > 1.25 || outside > 0), "ppp {ppp}: {whole} shown, {outside} outside");
+        }
+        for ppp in [1.25f32, 1.5, 1.75] {
             // Inside the clip, not on an edge: untouched, snapped or not.
             let paint = |ui: &mut egui::Ui| {
                 let stroke = Stroke::new(whole_px_at(HAIRLINE, ppp), C);
