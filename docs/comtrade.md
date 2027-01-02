@@ -418,6 +418,14 @@ such a key is still applied, and what it says of that name (settings, formulas, 
 the channel, unless two channels would fit («Фаза» and «аФаз», both «Фаз» in the older key); of «Фаз» and «Фаза» in
 one record, what it says of «Фаз» belongs to «Фаз».
 
+A computed channel's key is the name of its definition. No new one is a name that a channel has in the file, or a copy in
+the settings, in any letter case and as it reads in any code page (#674, #692). An older `.set` can have such a pair, with
+one section for both, written by the computed channel last (`ShowFlags` has its bit 13). At the open the computed channel
+gets the next free name («Ub_2») and what it wrote there: the flags, the colour, the height, the place, the limits. The
+record's channel keeps its alias and ratios, whether it shows primary values, its frequency vector and the mark that it has
+no angle; the rest of it is lost and is as for a channel without settings. Without the bit all of the section is the record's channel's. The formulas, pairs, marks and diagrams that
+say the name mean the channel that was shown by it: the record's when that was not renamed, else the computed one.
+
 ## The standard
 
 IEEE C37.111-1999 and IEEE C37.111-2013 / IEC 60255-24:2013, "Common format for transient data exchange

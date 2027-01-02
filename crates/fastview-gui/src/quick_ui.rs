@@ -513,7 +513,7 @@ impl App {
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     // An error box (MB_ICONHAND).
-                    close = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Error, &crate::i18n::tr(msg), &["OK"]).is_some();
+                    close = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Error, &crate::setfile::refusal(msg, &self.formula_page.alike), &["OK"]).is_some();
                 });
             if close || ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)) {
                 self.formula_page.alert = None;
@@ -580,9 +580,15 @@ impl App {
     /// every created page saves and the sheet closes.
     pub fn quick_calc(&mut self) {
         if let Some(i) = page_index(self.analysis_tab) {
-            let taken: Vec<String> = self.active_doc().map(|d| fvb_core::quick::taken_names(&d.osc, d.computed.iter().map(|c| c.name.as_str()).chain(d.loose_defs.iter().map(|l| l.0.as_str())))).unwrap_or_default();
+            let taken: Vec<String> = self.active_doc().map(|d| fvb_core::quick::taken_names(&d.osc, d.computed.iter().map(|c| c.name.as_str()).chain(d.loose_defs.iter().map(|l| l.0.as_str()))).into_iter().chain(d.hidden_file_names()).collect()).unwrap_or_default();
             let g = self.quick[i].generate(self.analysis_tab, &taken);
             self.apply_quick(&g);
+            // (The names were made free before the channels were: as they would be in an empty record they are the ones asked for.)
+            let asked = self.quick[i].generate(self.analysis_tab, &[]);
+            if let Some(d) = self.active_doc_mut() {
+                let made: Vec<_> = asked.channels.iter().zip(&g.channels).filter(|(_, n)| d.computed.iter().any(|c| c.name == n.0)).map(|(a, n)| (a.0.as_str(), n.0.as_str())).collect();
+                d.note_names(made);
+            }
         } else if self.analysis_tab == AnalysisTab::TimeAxis {
             self.add_axis_of_page();
         } else {

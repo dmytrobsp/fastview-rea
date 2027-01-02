@@ -23,6 +23,9 @@ impl Who {
     }
 }
 
+/// Where a pick is: the page's section, the node in it, the attribute.
+pub(crate) type Spot = (&'static str, String, &'static str);
+
 /// A pick on a page: the page's section, the node in it, the attribute, and the channel it names.
 pub(crate) struct Pick {
     page: &'static str,
@@ -74,6 +77,21 @@ impl Doc {
         let new: Vec<_> = in_pages(&self.set.tree).filter(|p| !there.contains(p.3)).filter_map(|(p, node, a, n)| Some((p, node.clone(), a, called(self, n)?))).collect();
         for (page, node, attr, name) in new {
             self.set.tree.section_mut(page).child_mut(&node).set_str(attr, &name);
+        }
+    }
+
+    /// The picks that say `name`.
+    pub(super) fn picks_of(&self, name: &str) -> Vec<Spot> {
+        in_pages(&self.set.tree).filter(|p| p.3 == name).map(|(page, node, attr, _)| (page, node.clone(), attr)).collect()
+    }
+
+    /// Those of the picks `spots` that say `now` say `name`.
+    pub(super) fn pick_again(&mut self, spots: &[Spot], now: &str, name: &str) {
+        for (page, node, attr) in spots {
+            let node = self.set.tree.sections.get_mut(*page).and_then(|s| s.children.get_mut(node));
+            if let Some(v) = node.and_then(|n| n.attrs.get_mut(*attr)).filter(|v| *v == now) {
+                *v = name.to_string();
+            }
         }
     }
 

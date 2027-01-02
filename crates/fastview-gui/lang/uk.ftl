@@ -663,6 +663,12 @@ status-image-preparing = Готується зображення…
 
 status-load-first = Спочатку завантажте осцилограму.
 
+# After an undo or a redo: the channels that got other names, as «Ub» → «Ub_2», a comma between them.
+status-renamed = Перейменовано, бо таку назву вже має інший канал: { $names }
+
+# An undo or a redo of a rename that is not done: the name has a quote mark or an open bracket in it.
+status-name-kept = Назву каналу не змінено: формули, у яких він є, не можуть містити іншої.
+
 status-image-saved = Зображення збережено: { $path }
 
 status-image-error = Помилка збереження зображення: { $error }
@@ -1775,6 +1781,8 @@ ffield-unk = Uнк:
 # The formula dialog: messages and the entries of a channel list that are not channels.
 formula-msg-bad-name = Неправильне ім'я каналу.
 formula-msg-name-taken = Таке ім'я каналу вже існує.
+formula-msg-name-in-file = Таке ім'я має у файлі осцилограми інший її канал: перейменований, видалений або в іншому кодуванні.
+formula-msg-name-alike = Назва відрізняється від «{ $name }» лише великими й малими літерами, а формули їх не розрізняють.
 formula-no-params = Параметри відсутні
 formula-not-counted = Не враховувати
 formula-not-used = Не викор.

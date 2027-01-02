@@ -564,12 +564,6 @@ impl App {
         }
     }
 
-    /// The user renamed channel `old` of the record at `ai` to `new` (in its lane or in «Канали»): what named it on
-    /// the diagrams follows ([`App::rename_channels`]).
-    pub fn rename_channel(&mut self, ai: usize, old: &str, new: &str) {
-        self.rename_channels(ai, &[(old.to_string(), new.to_string())]);
-    }
-
     /// The channels of the record at `ai` renamed by `map` (old, new), all at once: what named them on the diagrams
     /// follows, as after a code page switch — the record's own circle / differential pairs (№1's) and, through
     /// [`App::rename_on_diagrams`], the angle references and every copy's choice (#156: all diagrams equal).
@@ -589,16 +583,14 @@ impl App {
         self.rename_on_diagrams(serial, map);
     }
 
-    /// An undo / redo restored the record at `ai` with channel names `after` where it had `before` (analog ids,
-    /// formula names, [`crate::app::Doc::chan_names`]): a rename taken back or done again. The names are matched by
-    /// identity — the analog channel by its index, the formula channel by its index — for a kind whose count is the
-    /// same on both sides, and what named them on the diagrams follows ([`App::rename_channels`]).
-    pub fn carry_restored_names(&mut self, ai: usize, before: (Vec<String>, Vec<String>), after: (Vec<String>, Vec<String>)) {
-        let mut map = Vec::new();
-        for (b, a) in [(before.0, after.0), (before.1, after.1)] {
-            if b.len() == a.len() {
-                map.extend(b.into_iter().zip(a).filter(|(b, a)| b != a));
-            }
+    /// A settings load, or its undo or redo, gave the analog channels of the record at `ai` the names `after` where they had
+    /// `before`, and the computed channels `also` (the old name, the new one) gave way to them. An analog channel is known by
+    /// its place, while there are as many of them, and what named them on the diagrams follows ([`App::rename_channels`]), all
+    /// at once: one may have the name another had.
+    pub fn carry_restored_names(&mut self, ai: usize, before: Vec<String>, after: Vec<String>, also: &[(String, String)]) {
+        let mut map = also.to_vec();
+        if before.len() == after.len() {
+            map.extend(before.into_iter().zip(after).filter(|(b, a)| b != a));
         }
         if !map.is_empty() {
             self.rename_channels(ai, &map);
@@ -1670,7 +1662,7 @@ mod tests {
             app.opts_mut(p).vec_angle_ref = Some(a.clone());
         }
         app.docs[0].osc.analog[0].id = "Qz".into();
-        app.rename_channel(0, &a, "Qz");
+        app.rename_channels(0, &[(a.clone(), "Qz".into())]);
         for p in [PaneId::VECTOR, v] {
             assert_eq!(app.opts(p).vec_angle_ref.as_deref(), Some(a.as_str()), "{p:?}: record 2 still has {a}");
         }
@@ -1680,7 +1672,7 @@ mod tests {
         app.active = Some(0);
         app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("Qz".into());
         app.docs[0].osc.analog[0].id = "Qx".into();
-        app.rename_channel(0, "Qz", "Qx");
+        app.rename_channels(0, &[("Qz".into(), "Qx".into())]);
         assert_eq!(app.opts(PaneId::VECTOR).vec_angle_ref.as_deref(), Some("Qx"));
     }
 
