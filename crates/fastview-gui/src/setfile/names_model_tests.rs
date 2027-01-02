@@ -283,7 +283,7 @@ fn chain(seed: u64, steps: usize) {
             0..=2 => {
                 let name = [format!("Нова {count}"), format!("Ia {count}"), format!("ї{count}"), format!("Ub{count}а"), format!("√{count}")][random(5)].clone();
                 if kind == 0 && random(2) == 0 {
-                    app.finish_rename(0, i, &name, true);
+                    app.finish_rename(0, k, &name, true);
                 } else {
                     app.rename_channel(0, k, &name).unwrap();
                 }

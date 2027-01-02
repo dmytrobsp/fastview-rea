@@ -440,6 +440,8 @@ gets the next free name («Ub_2») and what it wrote there: the flags, the colou
 record's channel keeps its alias and ratios, whether it shows primary values, its frequency vector and the mark that it has
 no angle; the rest of it is lost and is as for a channel without settings. Without the bit all of the section is the record's channel's. The formulas, pairs, marks and diagrams that
 say the name mean the channel that was shown by it: the record's when that was not renamed, else the computed one.
+A computed channel that is renamed keeps its key: the new name is the `AliasName` of its section. The list of the definitions
+and the channel to correct by name computed channels by their keys, as these are read before the aliases; all else says the name shown.
 
 ## The standard
 

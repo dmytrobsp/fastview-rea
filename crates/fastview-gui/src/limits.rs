@@ -365,9 +365,11 @@ mod tests {
         app.active_doc_mut().unwrap().selection = keys.iter().copied().collect();
     }
 
-    /// The rectangle zoom's release on file channel `chan`'s lane, from the fraction `a` to `b` of it.
+    /// File channel `chan` alone in limits: the part of its range from the fraction `a` to `b`, from above.
     fn zoom(app: &mut App, chan: usize, a: f64, b: f64) {
-        app.active_doc_mut().unwrap().apply_window_zoom(chan, a, b);
+        let d = app.active_doc_mut().unwrap();
+        let (lo, hi) = chan_range(d, chan);
+        assert!(d.set_shown_window(ChanKey::Analog(chan), hi - b * (hi - lo), hi - a * (hi - lo)));
     }
 
     /// Where file channel `i`'s curve lies in its drawing range, sample by sample (0 the lower end, 1 the upper one).
@@ -544,7 +546,7 @@ mod tests {
         app.dispatch(Command::SetValueMode(ValueMode::Instant));
         app.dispatch(Command::ToggleFlag(ChanFlag::Invert));
         assert_eq!(lane(&app, 0), (-10.0, 30.0));
-        // «Повернути до початкового розміру» gives a formula channel its own range too, whose lane is then drawn in it.
+        // «Повернути до початкового стану» gives a formula channel its own range too, whose lane is then drawn in it.
         app.dispatch(Command::ResetZoom);
         assert_eq!([lane(&app, 0), lane(&app, 1)], [own[0], (-10.0, 30.0)], "the selected one only");
     }
@@ -571,8 +573,9 @@ mod tests {
             crate::lanes::row_range(d, r)
         };
         let own = lane(d);
-        d.apply_window_zoom(0, 0.25, 0.75);
-        assert!([a, b, x].iter().all(|&k| d.shown_window(k).is_some()), "every member is zoomed");
+        for k in [a, b, x] {
+            assert!(d.set_shown_window(k, -1.0, 1.0));
+        }
         d.selection = [a].into();
         assert!(d.limits_selected());
         d.reset_zoom_selected();
@@ -652,7 +655,7 @@ mod tests {
     }
 
     /// Limits given to many formula channels at once evaluate each formula from the stored values once, not once more for
-    /// every channel before it: from the window, by the rectangle zoom of a combined lane, by an undo. A reset, and the
+    /// every channel before it: from the window, on a combined lane too, by an undo. A reset, and the
     /// display that shows the values as stored, evaluate none.
     #[test]
     fn limits_on_many_formula_channels_evaluate_each_formula_once() {
@@ -695,7 +698,11 @@ mod tests {
         d.selection = keys.iter().copied().chain([ChanKey::Analog(0)]).collect();
         assert!(d.can_combine() && d.combine_selected());
         app.recompute_doc(0);
-        seen.push(("rectangle zoom", count(&mut app, &mut |app| app.active_doc_mut().unwrap().apply_window_zoom(0, 0.25, 0.75)), N));
+        sel(&mut app, &[ChanKey::Analog(0)]);
+        seen.push(("the window on one of them", count(&mut app, &mut |app| {
+            let st = crate::limits_dlg::LimitsDlg::of(app.active_doc().unwrap()).unwrap();
+            app.lane_step(serial, |d| st.apply(d));
+        }), N));
         assert_eq!(set(&app), N);
         let wrong: Vec<_> = seen.iter().filter(|(_, n, want)| n != want).collect();
         assert!(wrong.is_empty(), "(what, evaluations, wanted): {wrong:?}");
@@ -784,19 +791,5 @@ mod tests {
             let (a, x) = (d.shown_window(keys[0]).unwrap(), d.shown_window(keys[1]).unwrap());
             assert!((a.0 / x.0 - 1.0).abs() < 1e-9 && (a.1 / x.1 - 1.0).abs() < 1e-9, "{a:?}, {x:?}");
         }
-    }
-
-    /// The rectangle zoom of a combined lane frames the lane's one range: every member gets what was framed.
-    #[test]
-    fn the_rectangle_zoom_of_a_combined_lane_applies_to_the_range_it_is_drawn_in() {
-        let mut app = demo_app();
-        let d = app.active_doc_mut().unwrap();
-        let (a, b) = (ChanKey::Analog(0), ChanKey::Analog(1));
-        d.selection = [a, b].into();
-        assert!(d.combine_selected() && d.set_shown_window(a, 0.0, 100.0) && d.set_shown_window(b, -10.0, 10.0));
-        assert_eq!(d.range_in_effect(a), (-10.0, 100.0));
-        d.apply_window_zoom(0, 0.0, 0.5);
-        assert_eq!(d.range_in_effect(a), (45.0, 100.0), "the top half");
-        assert_eq!([d.shown_window(a), d.shown_window(b)], [Some((45.0, 100.0)); 2]);
     }
 }

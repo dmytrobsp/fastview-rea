@@ -855,7 +855,8 @@ impl App {
         let font = egui::FontId::proportional(crate::dpi::font(11.0));
         let o = painter.layout_no_wrap("O".into(), font.clone(), Color32::BLACK).size();
         for (keys, target) in crate::keytips::tips(level) {
-            let Some(&(_, r, enabled)) = self.geo.kt_rects.iter().find(|(t, ..)| *t == target) else { continue };
+            // (A row of the cut File menu that is scrolled away has its key, not its tip.)
+            let Some(&(_, r, enabled)) = self.geo.kt_rects.iter().find(|(t, r, _)| *t == target && r.is_positive()) else { continue };
             let ink = if enabled { crate::theme::TEXT } else { crate::theme::TEXT.gamma_multiply(0.4) };
             let g = painter.layout_no_wrap(crate::keytips::Keytips::label(&keys), font.clone(), ink);
             let size = egui::vec2(g.size().x.max(o.x) + 10.0, g.size().y.max(o.y) + 2.0).round();
@@ -1128,9 +1129,8 @@ mod tests {
             let mut app = demo_app();
             app.persist = false;
             app.active_doc_mut().unwrap().vscroll = -200.0;
-            app.drags.rename_edit = Some((0, "x".into()));
+            app.drags.rename_edit = Some((crate::app::ChanKey::Analog(0), "x".into()));
             app.drags.level_edit = Some((0, "1".into()));
-            app.drags.rect_zoom = crate::app::RectZoom::Dragging { chan: 0, x: 1.0, y0: 1.0, y1: 2.0 };
             app.drags.comment_drag = Some((0, 1));
             app.drags.vizir_drag = Some(crate::lanes::VizDrag::V(0));
             app.drags.stats_drag_arm = Some((egui::Pos2::ZERO, 0.0, crate::lanes::ChanDrag { chans: vec![], computed: vec![], axes: vec![], digital: vec![], doc: 0, from: None }));
@@ -1143,7 +1143,6 @@ mod tests {
             assert_eq!((app.area_percent(), crate::dpi::zoom()), (150, 1.5));
             assert_eq!(app.active_doc().unwrap().vscroll, -300.0, "the offset follows the lanes");
             assert!(app.drags.rename_edit.is_none() && app.drags.level_edit.is_none(), "open edit boxes are cancelled");
-            assert_eq!(app.drags.rect_zoom, crate::app::RectZoom::Armed, "a drag is cancelled");
             assert!(app.drags.comment_drag.is_none() && app.drags.vizir_drag.is_none() && app.drags.stats_drag_arm.is_none(), "drags are cancelled");
             assert!(app.drags.drag_scroll.is_none() && app.drags.merge_drag.is_none(), "drags are cancelled");
             assert!(app.active_doc().unwrap().vbar_pos.is_none(), "the scroll bar position is dropped");
@@ -1216,8 +1215,8 @@ mod tests {
         }
         // All but File and the placeholders; Undo / Redo / Save / Paste join once the earlier clicks made something to
         // undo, copied lanes or (not here) a file.
-        // Off: Undo / Redo (nothing to undo yet) and the five placeholders; every other button but File fired.
-        assert_eq!(off, vec![2, 3, 17, 23, 32, 41, 42], "exactly these are disabled");
+        // Off: Undo / Redo (nothing to undo yet) and the four placeholders; every other button but File fired.
+        assert_eq!(off, vec![2, 3, 17, 32, 41, 42], "exactly these are disabled");
         assert_eq!(fired_buttons + off.len(), 42 - 1, "every other button fired");
     }
 
@@ -1229,7 +1228,7 @@ mod tests {
         let app = App::new();
         let groups = items::groups();
         let spec = |n: u8| groups.iter().flat_map(|g| g.items.iter()).find(|s| s.n == n).unwrap().clone();
-        for n in [17, 23, 32, 41, 42] {
+        for n in [17, 32, 41, 42] {
             assert!(!app.spec_state(&spec(n)).enabled, "{n} is a placeholder");
         }
         let on: Vec<u8> = groups.iter().flat_map(|g| g.items.iter()).filter(|s| app.spec_state(s).enabled).map(|s| s.n).collect();
@@ -1241,6 +1240,12 @@ mod tests {
         assert!(!on(&app, 15) && !on(&app, 16) && !on(&app, 21) && !on(&app, 22), "no analog selection");
         app.active_doc_mut().unwrap().selection.insert(crate::app::ChanKey::Analog(0));
         assert!(on(&app, 15) && on(&app, 16) && on(&app, 21) && on(&app, 22), "an analog selection");
+        // «Lim.» opens its window for the selected channels that can have limits.
+        assert!(on(&app, 23));
+        app.dispatch(Command::Limits);
+        assert!(app.dlg.limits.take().is_some());
+        app.active_doc_mut().unwrap().selection = [crate::app::ChanKey::Digital(0)].into();
+        assert!(!on(&app, 23), "a discrete channel has none");
         // Without discrete lanes -D is off; without analog lanes -A and -C are.
         let d = app.active_doc_mut().unwrap();
         d.osc.digital.clear();

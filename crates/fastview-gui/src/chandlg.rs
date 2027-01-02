@@ -50,8 +50,6 @@ pub fn format_part(col: usize) -> Option<NamePart> {
 pub const MSG_NAME_TAKEN: &str = "chan-name-taken";
 /// A name that no formula could say, for a channel that formulas use ([`Doc::unsayable`]).
 pub const MSG_NAME_IN_FORMULA: &str = "chan-name-in-formula";
-/// The message of a computed channel's rename (the key of its text; show it through `tr`).
-pub const MSG_NO_RENAME_COMPUTED: &str = "chan-no-rename-computed";
 
 /// State of the open channel display dialog: the in-place rename edit, if any.
 #[derive(Debug, Clone, Default)]
@@ -447,21 +445,31 @@ fn set_flag(doc: &mut Doc, k: ChanKey, col: usize, v: bool) {
     }
 }
 
-/// Can the name cell be edited? Computed channels answer [`MSG_NO_RENAME_COMPUTED`];
-/// a pasted lane (bit 14) can be renamed.
-pub fn can_rename(doc: &Doc, key: ChanKey) -> Result<(), &'static str> {
-    match key {
-        ChanKey::Computed(j) if doc.pending_of(j).is_none() => Err(MSG_NO_RENAME_COMPUTED),
-        _ => Ok(()),
+/// Why channel `key` cannot be called `name`: another one is called so, as shown, in its definition or in its file, in
+/// whichever code page (#692), and in any letter case: formulas do not tell capital letters from small ones and would read
+/// the wrong one of two channels. The key of the message, and the other name where the letter case alone tells the two apart.
+fn name_refused(doc: &Doc, key: ChanKey, name: &str) -> Option<(&'static str, String)> {
+    let others: Vec<ChanKey> = rows(doc).into_iter().filter(|&k| k != key).collect();
+    let called: Vec<String> = others.iter().flat_map(|&k| std::iter::once(row_name(doc, k)).chain(doc.original_name(k))).collect();
+    let trimmed = |n: &str| n.trim_end_matches(' ').to_string();
+    if called.iter().any(|n| trimmed(n) == trimmed(name)) {
+        return Some((MSG_NAME_TAKEN, String::new()));
     }
+    if let Some(n) = called.into_iter().find(|n| crate::setfile::same_name(n, name)) {
+        return Some((crate::setfile::MSG_NAME_ALIKE, n));
+    }
+    if others.iter().any(|&k| doc.file_names(k).iter().any(|f| crate::setfile::same_name(f, name))) {
+        return Some((MSG_NAME_TAKEN, String::new()));
+    }
+    // No computed channel is called as one deleted from the document still is in the file (#674).
+    let made = matches!(key, ChanKey::Computed(j) if doc.computed[j].formula != crate::merge_ui::PENDING);
+    (made && doc.hidden_file_names().iter().any(|f| crate::setfile::same_name(f, name))).then(|| (crate::setfile::MSG_NAME_IN_FILE, String::new()))
 }
 
-/// The text a rename refuses ([`MSG_NAME_TAKEN`]): another channel's name as shown or as
-/// in its file, in whichever code page (#692; both checked per channel, in the dialog and on the lane), in any letter case:
-/// formulas do not tell capital letters from small ones and would read the wrong one of two channels.
-pub fn name_taken(doc: &Doc, key: ChanKey, name: &str) -> bool {
-    let of_file = |k: ChanKey| doc.original_name(k).into_iter().chain(doc.file_names(k)).any(|f| crate::setfile::same_name(&f, name));
-    rows(doc).into_iter().any(|k| k != key && (crate::setfile::same_name(&row_name(doc, k), name) || of_file(k)))
+/// The text of `why`, the refusal ([`rename`]) of the name `name` for channel `key`.
+pub fn refusal_text(doc: &Doc, key: ChanKey, name: &str, why: &str) -> String {
+    let alike = name_refused(doc, key, name).map_or_else(String::new, |r| r.1);
+    crate::setfile::refusal(why, &alike)
 }
 
 /// The name shown after a rename to `name`: it becomes the channel's alias,
@@ -470,8 +478,8 @@ pub fn shown_after_rename(doc: &Doc, key: ChanKey, name: &str) -> String {
     match key {
         _ if !name.is_empty() => name.to_string(),
         ChanKey::Analog(_) | ChanKey::Digital(_) | ChanKey::Axis(_) => doc.original_name(key).unwrap_or_else(|| row_name(doc, key)),
-        // A pasted lane: its name as pasted, decoded now.
-        ChanKey::Computed(j) => doc.computed[j].name_raw.as_ref().map_or_else(|| row_name(doc, key), |r| r.seen.clone()),
+        // A pasted lane: its name as pasted, decoded now; a computed channel: its definition's.
+        ChanKey::Computed(j) => doc.computed[j].name_raw.as_ref().map_or_else(|| doc.computed[j].def_name().to_string(), |r| r.seen.clone()),
     }
 }
 
@@ -492,15 +500,14 @@ impl App {
 }
 
 /// The document's part of [`App::rename_channel`]: unchanged text does nothing; a
-/// name another channel already has is refused with [`MSG_NAME_TAKEN`] ([`name_taken`]). The formulas, the pages of the quick
+/// name another channel already has is refused ([`name_refused`]; the key of the message). The formulas, the pages of the quick
 /// analysis, the pasted channel and an automatic colour follow.
 pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static str> {
-    can_rename(doc, key)?;
     if name == row_name(doc, key) {
         return Ok(());
     }
-    if name_taken(doc, key, name) {
-        return Err(MSG_NAME_TAKEN);
+    if let Some((why, _)) = name_refused(doc, key, name) {
+        return Err(why);
     }
     // The names as read are taken before the new one is written.
     doc.ensure_name_raw();
@@ -1109,14 +1116,14 @@ impl App {
             st.rename = None;
         }
         let mut open = true;
-        let mut alert: Option<&'static str> = None;
+        let mut alert: Option<String> = None;
         // A press outside the rename's edit commits it (its kill
         // focus): a click on another name commits, then starts that
         // one (IA → «X», then IB's edit).
         if let (Some(er), Some(p)) = (st.rename_rect, ctx.input(|i| i.pointer.any_pressed().then(|| crate::lanes::press_pos(i)).flatten())) {
             if !er.contains(p) {
                 if let Some((k, name)) = st.rename.take() {
-                    alert = self.rename_channel(ai, k, &name).err();
+                    alert = self.rename_channel(ai, k, &name).err().map(|why| refusal_text(&self.docs[ai], k, &name, why));
                 }
                 st.rename_rect = None;
             }
@@ -1323,10 +1330,7 @@ impl App {
                                     // A click on a channel's row refreshes the views, the name's one
                                     // (the rename's start) too (#258).
                                     doc.drop_bar_position();
-                                    match can_rename(doc, key) {
-                                        Ok(()) => st.rename = Some((key, row_name(doc, key))),
-                                        Err(m) => alert = Some(m),
-                                    }
+                                    st.rename = Some((key, row_name(doc, key)));
                                 }
                             } else if color_col(c) {
                                 // A colour cell: the curve's colour (a discrete channel's bar) or the name's.
@@ -1368,8 +1372,8 @@ impl App {
         if let Some((k, name)) = renamed {
             match self.rename_channel(ai, k, &name) {
                 Ok(()) => st.rename = None,
-                Err(m) => {
-                    alert = Some(m);
+                Err(why) => {
+                    alert = Some(refusal_text(&self.docs[ai], k, &name, why));
                     st.refused = true;
                 }
             }
@@ -1396,7 +1400,7 @@ impl App {
             }
         }
         if let Some(m) = alert {
-            self.dlg.push_alert(tr(m));
+            self.dlg.push_alert(m);
         }
         if let Some((at, keys)) = menu_at {
             self.lane_menu_serial += 1;
@@ -1814,10 +1818,12 @@ mod tests {
     }
 
     #[test]
-    fn rename_refuses_taken_names_and_computed_channels() {
+    fn rename_refuses_taken_names() {
         let mut d = demo_doc();
         d.computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![].into(), Color32::RED));
-        assert_eq!(rename(&mut d, ChanKey::Computed(0), "Y"), Err(MSG_NO_RENAME_COMPUTED));
+        assert_eq!(rename(&mut d, ChanKey::Computed(0), "Ub"), Err(MSG_NAME_TAKEN));
+        assert_eq!(rename(&mut d, ChanKey::Computed(0), "Ub "), Err(MSG_NAME_TAKEN));
+        assert_eq!(rename(&mut d, ChanKey::Computed(0), "uB"), Err(crate::setfile::MSG_NAME_ALIKE));
         assert_eq!(rename(&mut d, ChanKey::Analog(0), "Ub"), Err(MSG_NAME_TAKEN));
         assert_eq!(rename(&mut d, ChanKey::Analog(0), "X"), Err(MSG_NAME_TAKEN));
         assert_eq!(rename(&mut d, ChanKey::Analog(0), "Ua1"), Ok(()));
@@ -2621,6 +2627,30 @@ mod ui_tests {
         h.frame(vec![]);
         assert_eq!(h.app.dlg.alert(), Some(tr(MSG_NAME_TAKEN).as_str()));
         assert_eq!(h.app.docs[0].osc.analog[0].id, "Ua");
+    }
+
+    /// #633: a computed channel's name is edited here as the others'; a name like another one says which (#717).
+    #[test]
+    fn a_computed_channel_is_renamed_in_the_list() {
+        let mut h = Harness::new();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let row = dlg_rows(&h.app.docs[0]).iter().position(|r| *r == DlgRow::Chan(ChanKey::Computed(0))).unwrap();
+        for (name, shown) in [("uB", "X"), ("Sum", "Sum")] {
+            h.click(ch_cell(h.ch_origin(), Some(row), 0));
+            h.app.dlg.channels.as_mut().unwrap().rename.as_mut().expect("the edit opens").1 = name.into();
+            h.frame(vec![event::key(egui::Key::Enter)]);
+            h.frame(vec![]);
+            assert_eq!(h.app.docs[0].computed[0].name, shown);
+            let said = (name == "uB").then(|| crate::setfile::refusal(crate::setfile::MSG_NAME_ALIKE, "Ub"));
+            assert_eq!(h.app.dlg.alert().map(String::from), said);
+            h.app.dlg.alerts.clear();
+            h.frame(vec![]);
+            h.frame(vec![]);
+        }
+        assert_eq!(h.app.docs[0].original_name(ChanKey::Computed(0)).as_deref(), Some("X"));
     }
 
     /// The rename edit opens with its caret at the start of the text, each time (typing "Pren" in

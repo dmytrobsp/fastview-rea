@@ -409,7 +409,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
                 // (A pasted lane is not called as the load calls a channel: nothing keeps the two apart then.)
                 if matches!(k, Computed(_)) && nn.to_lowercase() == "bus" { continue }
                 let x = match k {
-                    Analog(i) if r.n(2) == 0 => { app.finish_rename(di, i, &nn, true); app.dlg.alert().is_some() }
+                    k if r.n(2) == 0 => { app.finish_rename(di, k, &nn, true); app.dlg.alert().is_some() }
                     k => app.rename_channel(di, k, &nn).is_err(),
                 };
                 format!("rename {n} «{nn}» refused {x}")

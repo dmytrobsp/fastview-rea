@@ -156,7 +156,7 @@ rules reach them as well: the names (when on) and the circle's scale by channels
   the curve must stay where it was in relation to the range; today's rules for the display mode are kept.
 - The header shows `[lower, upper] unit` at its lower left while the channel has a range of its own, in place of the «↕»
   chip. In a combined lane each such channel shows its own beside its value. Too long: smaller, then cut, with a tooltip.
-- «Повернути до початкового розміру» still resets both the range and the height.
+- «Повернути до початкового розміру» («…стану» since 0.12.0, and the only way to drop the range beside «Lim.») still resets both the range and the height.
 
 ## 6. The added time axis (#357)
 

@@ -87,6 +87,22 @@ fn metrics_at(font: f32) -> Metrics {
     }
 }
 
+/// The plain font of a name in a lane's header, or in a discrete row's.
+pub fn name_font(discrete: bool) -> FontId {
+    if discrete { discrete_metrics().font } else { metrics().font }
+}
+
+/// The top and the bottom of the text row that has the name of channel `k`, in the lane `r` whose top is `top`.
+pub fn name_row(doc: &Doc, r: &Row, k: ChanKey, top: f32) -> (f32, f32) {
+    if !crate::lanes::has_curves(doc, r) {
+        return (top, top + r.h);
+    }
+    let m = metrics();
+    let at = lines(doc, r).iter().position(|l| l.member == k && l.stat.is_none()).unwrap_or(0);
+    let y = top + m.top + at as f32 * m.row;
+    (y, y + m.row)
+}
+
 /// The family of a channel name's face for its format (#453): Roboto Mono, its Bold, Italic or Bold Italic. Every face
 /// has the regular one's advance, so every width computed for [`Metrics::font`] holds for a formatted name too.
 pub fn name_family(style: NameStyle) -> FontFamily {
@@ -730,8 +746,8 @@ impl Paint<'_> {
         name_rect
     }
 
-    /// An analog-kind lane's header; returns the first member's name rectangle.
-    pub fn analog(&self, lp: &egui::Painter, r: &Row, top: f32, h: f32) -> Rect {
+    /// An analog-kind lane's header; returns each member's name rectangle.
+    pub fn analog(&self, lp: &egui::Painter, r: &Row, top: f32, h: f32) -> Vec<(ChanKey, Rect)> {
         let (doc, m) = (self.doc, metrics());
         let panel = Rect::from_min_size(Pos2::new(self.x0, top), Vec2::new(self.panel_w, h));
         let p = lp.with_clip_rect(panel.intersect(lp.clip_rect()));
@@ -739,7 +755,7 @@ impl Paint<'_> {
         let texts = line_texts(doc, r, self.k_main);
         let cols = Cols::for_units(p.ctx(), self.panel_w, doc, unit_chars_of(&texts));
         let mut y = top + m.top;
-        let mut first = None;
+        let mut names = Vec::with_capacity(r.members.len());
         for LineText { line, name, value } in texts {
             let rect = match line.stat {
                 None => {
@@ -754,12 +770,12 @@ impl Paint<'_> {
                 }
             };
             if line.stat.is_none() {
-                first.get_or_insert(rect);
+                names.push((line.member, rect));
             }
             y += m.row;
         }
         self.marker_row(&p, &m, r, top, h);
-        first.unwrap_or(Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, top), Vec2::ZERO))
+        names
     }
 
     /// The bottom row: the lane's limits at the left, the chips and the markers that are on.

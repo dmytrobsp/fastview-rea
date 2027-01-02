@@ -271,8 +271,8 @@ pub struct ChanView {
     pub remove_dc: bool,
     /// Show in ADC counts (raw ADC counts instead of scaled units).
     pub adc_counts: bool,
-    /// The range the channel is drawn in when it is not its own (`Command::RectZoom`, the display limits: see
-    /// [`crate::limits`]), reset by `Command::ResetZoom`.
+    /// The range the channel is drawn in when it is not its own (the display limits: see [`crate::limits`]),
+    /// reset by `Command::ResetZoom`.
     pub window: Option<crate::oscgeom::Window>,
     /// Combined channels: channels sharing a group are drawn in one lane (the
     /// lane of the group's first visible member); «Сумістити канали» groups
@@ -297,7 +297,7 @@ pub struct ChanView {
     /// follows the channel's place.
     pub custom_color: bool,
     /// The lane's own height as a factor of the document's height (`YAnalogSize`; `None`: follows it): set by the vertical zoom
-    /// buttons on selected lanes, cleared by «Повернути до початкового розміру» (design §2.1, 33 / 36).
+    /// buttons on selected lanes, cleared by «Повернути до початкового стану» (design §2.1, 33 / 36).
     pub height: Option<f32>,
     /// The lane's place in the order the mouse gave the lanes (`None`: the record's own order; see `lanesize`).
     pub order: Option<i32>,
@@ -676,6 +676,13 @@ impl Computed {
         }
     }
 
+    /// The channel as the formulas read it: one showing an alias is there under its definition's name too, so that the
+    /// definitions that say it still resolve, and no second channel of that name is made.
+    pub(crate) fn as_read(&self) -> impl Iterator<Item = fvb_core::quick::ComputedChannel> {
+        let key = self.key.clone().map(|name| fvb_core::quick::ComputedChannel { name, ..self.as_core() });
+        std::iter::once(self.as_core()).chain(key)
+    }
+
     pub fn as_core(&self) -> fvb_core::quick::ComputedChannel {
         fvb_core::quick::ComputedChannel {
             name: self.name.clone(),
@@ -693,17 +700,6 @@ impl Computed {
 pub use crate::comments::{Comment, CommentEdit};
 
 pub use crate::merge_ui::ClipChan;
-
-/// State of the rectangle vertical zoom.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum RectZoom {
-    #[default]
-    Off,
-    /// Armed: the next press on an analog lane starts the rectangle.
-    Armed,
-    /// Dragging on analog channel `chan`'s lane from `y0` to `y1` at `x`.
-    Dragging { chan: usize, x: f32, y0: f32, y1: f32 },
-}
 
 type ParseResult = Result<(Oscillogram, fvb_core::comtrade::CffSections), fvb_core::comtrade::ComtradeError>;
 /// A parsed record with its derived arrays, built on the worker.
@@ -1673,11 +1669,16 @@ impl Doc {
         self.pairs_of(self.definitions_of(|c| c.formula != crate::merge_ui::PENDING))
     }
 
+    /// Each formula names the others by their definitions: an alias is known only once its channel has been made.
     fn pairs_of(&self, defs: Vec<Def>) -> Vec<(String, String)> {
+        let aliased = self.computed.iter().any(|c| c.key.is_some());
+        let names = if aliased { self.channel_names() } else { Vec::new() };
         defs.into_iter()
             .map(|d| match d {
-                Def::Chan(j) => (self.computed[j].def_name().to_string(), self.computed[j].formula.clone()),
-                Def::Loose(i) => self.loose_defs[i].clone(),
+                // (A formula that is not evaluated any more says the names it was left with.)
+                Def::Chan(j) if self.computed[j].kept => (self.computed[j].def_name().to_string(), self.computed[j].formula.clone()),
+                Def::Chan(j) => (self.computed[j].def_name().to_string(), self.by_definitions(&names, &self.computed[j].formula)),
+                Def::Loose(i) => (self.loose_defs[i].0.clone(), self.by_definitions(&names, &self.loose_defs[i].1)),
             })
             .collect()
     }
@@ -1708,7 +1709,7 @@ impl Doc {
         for j in 0..self.computed.len() {
             if !is_def(&self.computed[j]) {
                 self.reflag_computed(j);
-                done.push(self.computed[j].as_core());
+                done.extend(self.computed[j].as_read());
             }
         }
         let (len0, loose0) = (self.computed.len(), self.loose_defs.clone());
@@ -1730,8 +1731,7 @@ impl Doc {
                         }
                         // A later formula reads this one through the accessor and the phasor cache: flagged.
                         self.reflag_computed(*j);
-                        done.push(self.computed[*j].as_core());
-                        self.push_key_alias(&mut done, *j);
+                        done.extend(self.computed[*j].as_read());
                     }
                     Def::Loose(i) if create_loose => {
                         let (name, formula) = self.loose_defs[*i].clone();
@@ -1748,8 +1748,7 @@ impl Doc {
                         created.push(self.loose_defs[*i].0.clone());
                         let j = self.computed.len() - 1;
                         self.reflag_computed(j);
-                        done.push(self.computed[j].as_core());
-                        self.push_key_alias(&mut done, j);
+                        done.extend(self.computed[j].as_read());
                     }
                     Def::Loose(_) => {}
                 }
@@ -1785,15 +1784,6 @@ impl Doc {
         self.note_names(rows.iter().zip(&names).map(|(a, b)| (a.as_str(), b.as_str())));
     }
 
-    /// A formula channel showing an AliasName is also there to the later definitions under its definition's name, so
-    /// they still resolve while the batch updates the channel in place (no second channel of that name is made).
-    fn push_key_alias(&self, done: &mut Vec<fvb_core::quick::ComputedChannel>, j: usize) {
-        if let Some(k) = self.computed[j].key.clone() {
-            let mut c = self.computed[j].as_core();
-            c.name = k;
-            done.push(c);
-        }
-    }
 
     /// The formula batch over the record's channels as the sample accessor returns them
     /// ([`Doc::shown_samples`]: x·k − dc·k, not `(x − dc)·k`, #105).
@@ -2569,10 +2559,9 @@ pub enum Command {
     /// The Max/Min, RMS or A1 stats rows (0, 1, 2) on
     /// every analog channel, toggle-all.
     StatsRow(usize),
-    /// «Прямокутне збільшення»: arm the rectangle zoom (pressing again
-    /// while armed keeps it armed).
-    RectZoom,
-    /// «Повернути до початкового розміру»: drop the selected channels' window
+    /// «Lim.»: the window «Границі відображення» for the selected channels.
+    Limits,
+    /// «Повернути до початкового стану»: drop the selected channels' window
     /// zoom (with their groups).
     #[cfg_attr(not(test), allow(dead_code))] // the channel menu's own entry clears the zoom; kept as a command for the tests
     ResetZoom,
@@ -2780,7 +2769,7 @@ impl Doc {
         if let Err(e) = d.try_reevaluate_formulas_before(show_primary, &new_names) {
             return Err(e.text(&crate::i18n::tr_with));
         }
-        let existing: Vec<_> = d.computed.iter().map(Computed::as_core).collect();
+        let existing: Vec<_> = d.computed.iter().flat_map(Computed::as_read).collect();
         match d.eval_formulas(&existing, batch, show_primary) {
             Ok(mut added) => {
                 let n0 = d.computed.len();
@@ -2864,9 +2853,6 @@ impl App {
         self.drags.merge_drag = None;
         if let Some(z) = &mut self.drags.time_zoom {
             z.live = false;
-        }
-        if matches!(self.drags.rect_zoom, RectZoom::Dragging { .. }) {
-            self.drags.rect_zoom = RectZoom::Armed;
         }
         self.store.view.insert("View/AreaScale".into(), percent.to_string());
         if self.persist {
@@ -3309,14 +3295,7 @@ impl App {
                 }
             }
             Command::BindVisors => self.toggle_bind_visors(),
-            Command::RectZoom => {
-                if let Some(d) = self.active_doc_mut() {
-                    d.comment_mode = 0;
-                }
-                if self.drags.rect_zoom == RectZoom::Off && self.active.is_some() {
-                    self.drags.rect_zoom = RectZoom::Armed;
-                }
-            }
+            Command::Limits => self.dlg.limits = self.active_doc().and_then(crate::limits_dlg::LimitsDlg::of),
             Command::ResetZoom => {
                 // The lane heights and the limits it clears are one undo step (#394, #533).
                 if let Some(serial) = self.active_doc().map(|d| d.serial) {
@@ -3324,7 +3303,6 @@ impl App {
                 }
             }
             Command::CommentMode(k) => {
-                self.drags.rect_zoom = RectZoom::Off;
                 if let Some(d) = self.active_doc_mut() {
                     if d.comments_allowed() {
                         d.comment_mode = if d.comment_mode == k { 0 } else { k };

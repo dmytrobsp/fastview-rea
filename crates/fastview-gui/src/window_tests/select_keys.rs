@@ -1,4 +1,4 @@
-//! #534: Ctrl+A selects the visible channels of a kind, Ctrl+Shift+A those of one quantity and sort.
+//! #534: Ctrl+A selects the visible channels of a kind, Ctrl+Shift+A those of one quantity and sort. #644: Delete.
 
 use super::*;
 use crate::app::{ChanKey, CopyFocus, Doc, ValueMode};
@@ -212,6 +212,9 @@ fn elsewhere_the_keys_keep_their_meaning() {
     let mut w = win();
     let untouched = |w: &mut Win, what: &str| {
         doc(w).selection = set(&[IA]);
+        let n = doc(w).osc.analog.len();
+        delete(w);
+        assert_eq!(doc(w).osc.analog.len(), n, "{what}, Delete");
         for shift in [false, true] {
             press(w, shift);
             assert_eq!(doc(w).selection, set(&[IA]), "{what}, shift {shift}");
@@ -222,7 +225,7 @@ fn elsewhere_the_keys_keep_their_meaning() {
         untouched(&mut w, &format!("{focus:?}"));
     }
     w.app.chrome.copy_focus = CopyFocus::View;
-    w.app.drags.rename_edit = Some((0, "Ua".into()));
+    w.app.drags.rename_edit = Some((crate::app::ChanKey::Analog(0), "Ua".into()));
     w.app.drags.rename_doc = Some(doc(&mut w).serial);
     w.app.drags.rename_seen = w.ctx.cumulative_pass_nr();
     w.idle(2);
@@ -303,4 +306,72 @@ fn neither_key_selects_an_added_time_axis() {
     doc(&mut w).sel_anchor = Some(lower);
     assert_eq!(ctrl_a(&mut w, &[D[1]]), set(&D));
     assert_eq!(doc(&mut w).sel_anchor, Some(D[0]));
+}
+
+fn delete(w: &mut Win) {
+    w.run(vec![event::key(Key::Delete)]);
+    w.run(vec![egui::Event::Key { key: Key::Delete, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE }]);
+    w.idle(1);
+}
+
+/// #644: Delete takes the selected mark; without one the selected channels, as the menu does: with the question about the ones
+/// computed from them, one undo step. Nothing selected, nothing happens; held down, it acts once.
+#[test]
+fn delete_takes_the_selected_mark_or_the_selected_channels() {
+    use crate::comments::{Comment, CommentKind};
+    let mut w = win();
+    let names = |w: &mut Win| doc(w).osc.analog.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+    delete(&mut w);
+    assert_eq!((names(&mut w).len(), doc(&mut w).undo.len()), (6, 0), "nothing selected");
+    let d = doc(&mut w);
+    d.comments = vec![Comment::new(CommentKind::Moment { pos: 30 }), Comment::new(CommentKind::Moment { pos: 60 })];
+    (d.comment_hot, d.selection) = (Some(1), set(&[IB, IDC]));
+    delete(&mut w);
+    let d = doc(&mut w);
+    assert!(d.comments.len() == 1 && matches!(d.comments[0].kind, CommentKind::Moment { pos: 30 }) && d.osc.analog.len() == 6, "the mark alone");
+    delete(&mut w);
+    assert_eq!(names(&mut w), ["Ua", "Ub", "Ia", "Urms"]);
+    assert!(doc(&mut w).comments.len() == 1 && doc(&mut w).selection.is_empty());
+    w.app.undo();
+    assert_eq!(names(&mut w).len(), 6);
+    // Two formulas are over Ua.
+    doc(&mut w).selection = set(&[UA]);
+    delete(&mut w);
+    assert!(w.app.dlg.delete.is_some() && names(&mut w).len() == 6, "the question");
+    w.app.answer_delete(Some(false));
+    w.idle(2);
+    assert_eq!((names(&mut w).len(), doc(&mut w).computed.len()), (5, 0));
+    // The key repeated, with another key, in a drag.
+    doc(&mut w).selection = set(&[ChanKey::Analog(0)]);
+    let up = || egui::Event::Key { key: Key::Delete, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
+    for m in [Modifiers::SHIFT, Modifiers::COMMAND] {
+        w.frame_mod(vec![event::key_mod(Key::Delete, m), up()], m);
+    }
+    w.app.drags.vizir_drag = Some(lanes::VizDrag::V(0));
+    w.app.drags.drag_doc = Some(u64::MAX);
+    w.run(vec![event::key(Key::Delete), up()]);
+    w.app.drags.vizir_drag = None;
+    assert_eq!(names(&mut w).len(), 5);
+    w.run(vec![event::key(Key::Delete)]);
+    assert_eq!(names(&mut w).len(), 4);
+    doc(&mut w).selection = set(&[ChanKey::Analog(0)]);
+    w.run(vec![event::key(Key::Delete)]);
+    assert_eq!(names(&mut w).len(), 4, "the key is held");
+}
+
+/// A click on a channel in the panel makes it the selected thing, in place of a mark that the pointer has left.
+#[test]
+fn a_channel_clicked_is_what_delete_takes() {
+    use crate::comments::{Comment, CommentKind};
+    let mut w = win();
+    let d = doc(&mut w);
+    d.comments = vec![Comment::new(CommentKind::Moment { pos: 30 })];
+    d.comment_hot = Some(0);
+    w.idle(2);
+    let (_, client) = w.app.geo.view_rects.expect("the view");
+    let at = client.left_top() + Vec2::new(30.0, 40.0);
+    w.press(egui::PointerButton::Primary, at, at);
+    assert_eq!(doc(&mut w).selection, set(&[UA]));
+    delete(&mut w);
+    assert!(w.app.dlg.delete.is_some() && doc(&mut w).comments.len() == 1);
 }

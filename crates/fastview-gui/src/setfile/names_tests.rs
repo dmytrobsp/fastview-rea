@@ -47,10 +47,10 @@ fn the_quick_analysis_follows_a_rename() {
     rename(&mut app, ChanKey::Analog(1), "Струм");
     assert_eq!(picks(&app), ["Струм"; 2]);
     page_has(&mut app, "Струм");
-    app.finish_rename(0, 1, "Струм 2", true);
+    app.finish_rename(0, ChanKey::Analog(1), "Струм 2", true);
     assert_eq!(picks(&app), ["Струм 2"; 2], "in the lane");
     page_has(&mut app, "Струм 2");
-    app.finish_rename(0, 1, "", true);
+    app.finish_rename(0, ChanKey::Analog(1), "", true);
     assert_eq!(picks(&app), ["Ia"; 2], "the file's name again");
     // Another channel's rename leaves it.
     rename(&mut app, ChanKey::Analog(0), "Напруга");

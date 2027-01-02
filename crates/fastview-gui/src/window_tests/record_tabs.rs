@@ -605,13 +605,15 @@ fn a_right_click_on_a_tab_mid_drag_leaves_the_drag_in_its_view() {
     let d = &w.app.docs[first];
     let rows = lanes::lane_layout(d);
     let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
-    let plot = Pos2::new(client.left() + w.app.geo.view_left + (60.0 * pps).trunc() as f32 + 3.0, client.top() + rows[0].h / 2.0);
-    w.app.drags.rect_zoom = app::RectZoom::Armed;
+    let plot = Pos2::new(client.left() + w.app.geo.view_left + (60.0 * pps).trunc() as f32, client.top() + rows[0].h / 2.0);
+    let d = &mut w.app.docs[first];
+    (d.v_shown[0], d.main_cursor) = (true, d.first + 60);
+    w.idle(1);
     let ev = |button, pos, pressed| event::button(pos, button, pressed);
     w.run(vec![egui::Event::PointerMoved(plot)]);
     w.run(vec![ev(Primary, plot, true)]);
     w.run(vec![egui::Event::PointerMoved(plot + Vec2::new(10.0, 10.0))]);
-    assert!(matches!(w.app.drags.rect_zoom, app::RectZoom::Dragging { .. }), "a zoom-rectangle drag is under way");
+    assert!(w.app.drags.vizir_drag.is_some(), "a visor's drag is under way");
     w.run(vec![egui::Event::PointerMoved(tab)]);
     w.run(vec![ev(Secondary, tab, true)]);
     w.run(vec![ev(Secondary, tab, false)]);
@@ -619,7 +621,7 @@ fn a_right_click_on_a_tab_mid_drag_leaves_the_drag_in_its_view() {
     assert_eq!(w.app.active, Some(first), "the right-click did not switch the tab mid-drag");
     w.run(vec![ev(Primary, tab, false)]);
     w.idle(2);
-    assert_eq!(w.app.drags.rect_zoom, app::RectZoom::Off, "the release ended the drag");
+    assert!(w.app.drags.vizir_drag.is_none(), "the release ended the drag");
     w.press(Secondary, tab, tab);
     assert_eq!(w.app.active, Some(other), "without a drag the right-click switches");
 }

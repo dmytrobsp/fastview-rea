@@ -416,7 +416,7 @@ fn a_stats_drag_starts_after_2_px_or_200_ms() {
 }
 
 /// #396: a drag whose document is gone (closed mid-drag) ends at the release, not before, and is never applied: the
-/// record that stays open is unchanged by the zoom rectangle, visor, comment and pasted-lane drags, and nothing is
+/// record that stays open is unchanged by the visor, comment and pasted-lane drags, and nothing is
 /// left waiting.
 #[test]
 fn a_drag_whose_document_was_closed_ends_at_the_release() {
@@ -428,7 +428,6 @@ fn a_drag_whose_document_was_closed_ends_at_the_release() {
     let press = event::primary(at, true);
     let release = event::primary(at, false);
     h.app.active_doc_mut().unwrap().comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Moment { pos: 30 }));
-    let y0 = h.row(0).y;
     let state = |h: &Harness| {
         let d = h.doc();
         format!("{:?} {} {} {:?} {:?} {:?} {} {:?}", d.chans.iter().map(|c| c.window).collect::<Vec<_>>(), d.main_cursor, d.aux_cursor, d.v_shown, d.hviz, d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.merge_offset, d.comment_hot)
@@ -436,7 +435,6 @@ fn a_drag_whose_document_was_closed_ends_at_the_release() {
     let drag_state = |h: &mut Harness| {
         h.app.drags.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: Box::new(h.doc().lane_view_state()) });
         h.app.drags.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: None });
-        h.app.drags.rect_zoom = RectZoom::Dragging { chan: 0, x: 400.0, y0: y0 - 20.0, y1: y0 + 20.0 };
         h.app.drags.vizir_drag = Some(VizDrag::V(0));
         h.app.drags.comment_drag = Some((0, 0));
         h.app.drags.merge_drag = Some((at.x, 0.0));
@@ -457,7 +455,6 @@ fn a_drag_whose_document_was_closed_ends_at_the_release() {
     assert!(h.app.drags.lane_resize.is_none(), "the lane grip ended at the release");
     assert!(h.app.drags.panel_resize.is_none(), "the panel grip ended at the release");
     assert!(h.doc().undo.is_empty(), "the closed record's grip drags left no undo step in the open one");
-    assert_eq!(h.app.drags.rect_zoom, RectZoom::Off, "the zoom rectangle ended at the release");
     assert!(!h.app.drags.under_way());
 }
 
@@ -758,7 +755,7 @@ fn the_other_presses_on_selected_rows_act_at_once() {
     pick_rows(&mut h, &[0, 2]);
     open_rename(&mut h, 2);
     h.idle(2);
-    assert!(h.app.drags.rename_edit.as_ref().is_some_and(|r| ChanKey::Analog(r.0) == k2));
+    assert!(h.app.drags.rename_edit.as_ref().is_some_and(|r| r.0 == k2));
     assert_eq!(h.doc().selection, [k2].into());
 }
 

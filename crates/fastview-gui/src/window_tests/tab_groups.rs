@@ -442,9 +442,10 @@ fn the_time_axis_menu_ticks_its_own_documents_unit_and_grid() {
                     _ => None,
                 })
                 .collect();
+            let marks = crate::widgets::panel::marks(&w.ctx, lanes::lane_menu_id(w.app.lane_menu.expect("open").serial), &shapes);
             let ticked = |label: &str| {
                 let row = texts.iter().find(|t| t.0 == crate::i18n::tr(label)).unwrap_or_else(|| panic!("{case}: the row {label}")).1;
-                texts.iter().any(|t| (t.0 == "•" || t.0 == "✓") && (t.1.center().y - row.center().y).abs() < 4.0)
+                marks.iter().any(|m| (m.y - row.center().y).abs() < 4.0)
             };
             for u in ["rmenu-microseconds", "rmenu-milliseconds", "rmenu-seconds", "rmenu-absolute", "rmenu-samples"] {
                 assert_eq!(ticked(u), u == unit, "{case}: document {i}, {u}");
@@ -628,18 +629,17 @@ fn the_visor_keys_act_only_on_the_active_groups_document() {
     }
 }
 
-/// The other pointer drags with two tab groups (the demo record in each): a visor drag, a comment drag, the zoom
-/// rectangle, a pasted lane dragged in time and a channel drag that reorders the lanes, each in the active group
+/// The other pointer drags with two tab groups (the demo record in each): a visor drag, a comment drag, a
+/// pasted lane dragged in time and a channel drag that reorders the lanes, each in the active group
 /// (on the left and on the right), act on the active group's document only; the other document is untouched.
-/// (Before, the group drawn first followed the drag too: its visor and comment moved, it took the rectangle's
-/// zoom and the active one did not, and the channel drag carried the other record's number, so its drop was
+/// (Before, the group drawn first followed the drag too: its visor and comment moved, and the channel drag carried the other record's number, so its drop was
 /// refused.)
 #[test]
 fn pointer_drags_act_only_on_their_own_groups_document() {
     use app::ChanKey;
     use egui::PointerButton::Primary;
     for active_left in [false, true] {
-        for mode in ["visor", "comment", "rect", "paste", "reorder"] {
+        for mode in ["visor", "comment", "paste", "reorder"] {
             let case = format!("active left {active_left}, {mode}");
             let mut w = Win::new();
             w.app.dispatch(app::Command::Demo);
@@ -684,11 +684,6 @@ fn pointer_drags_act_only_on_their_own_groups_document() {
             match mode {
                 "visor" => w.press(Primary, Pos2::new(xk(first + 20), mid0), Pos2::new(xk(first + 20) + 80.0, mid0)),
                 "comment" => w.press(Primary, Pos2::new(xk(first + 40), mid0), Pos2::new(xk(first + 40) + 80.0, mid0)),
-                "rect" => {
-                    w.app.drags.rect_zoom = app::RectZoom::Armed;
-                    let x = xk(first + 60) + 3.0;
-                    w.press(Primary, Pos2::new(x, mid0 - 20.0), Pos2::new(x, mid0 + 20.0));
-                }
                 "paste" => {
                     let p = rows.iter().position(|r| matches!(r.key, ChanKey::Computed(j) if w.app.docs[a].computed[j].formula == merge_ui::PENDING)).expect("the pasted lane");
                     let y = top(p) + rows[p].h / 2.0;
@@ -712,9 +707,6 @@ fn pointer_drags_act_only_on_their_own_groups_document() {
             }
             assert_ne!(state(&w, a), before_a, "{case}: the active document followed the drag");
             assert_eq!(state(&w, o), before_o, "{case}: the other group's document is untouched");
-            if mode == "rect" {
-                assert!(w.app.docs[a].chans[0].window.is_some(), "{case}: the active document took the zoom");
-            }
             if mode == "reorder" {
                 let d = &w.app.docs[a];
                 let lanes: Vec<ChanKey> = lanes::lane_layout(d).iter().map(|r| r.key).take(3).collect();
@@ -756,7 +748,7 @@ fn a_lane_menu_belongs_to_the_document_that_opened_it() {
             (w, a)
         };
         // The channel menu, from a right-click in the active view: it is that document's, stays, and its command
-        // (the first row, ↓ and Enter) acts on that document only.
+        // (its second button, ↓ → and Enter: RMS) acts on that document only and leaves it open.
         let (mut w, a) = setup();
         let o = 1 - a;
         let (_, client) = w.app.geo.view_rects.expect("the active group's view");
@@ -767,14 +759,13 @@ fn a_lane_menu_belongs_to_the_document_that_opened_it() {
         assert_eq!(w.app.lane_menu.map(|m| m.doc), Some(serial), "{case}: opened by the active view, for its document");
         w.idle(4);
         assert!(w.app.lane_menu.is_some(), "{case}: the other group's view does not close it");
-        let (fa, fo) = (w.app.docs[a].chans[0].on_freq, w.app.docs[o].chans[0].on_freq);
-        w.key(egui::Key::ArrowDown);
-        w.idle(2);
-        w.key(egui::Key::Enter);
-        w.idle(3);
-        assert!(w.app.lane_menu.is_none(), "{case}: picked and closed");
-        assert_ne!(w.app.docs[a].chans[0].on_freq, fa, "{case}: the active document took the command");
-        assert_eq!(w.app.docs[o].chans[0].on_freq, fo, "{case}: the other group's document did not");
+        for k in [egui::Key::ArrowDown, egui::Key::ArrowRight, egui::Key::Enter] {
+            w.key(k);
+            w.idle(2);
+        }
+        assert!(w.app.lane_menu.is_some(), "{case}: a button leaves it open");
+        assert_eq!(w.app.docs[a].chans[0].mode, app::ValueMode::Rms, "{case}: the active document took the command");
+        assert_eq!(w.app.docs[o].chans[0].mode, app::ValueMode::Instant, "{case}: the other group's document did not");
         // A level comment only in the active document, its menu opened by a right-click on the level line in
         // the active view: it stays open and its command (Lock, the second row) acts on that record only.
         let (mut w, a) = setup();

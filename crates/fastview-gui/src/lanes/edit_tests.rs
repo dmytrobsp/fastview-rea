@@ -105,6 +105,14 @@ fn the_level_edit_commits_within_the_range_on_the_selected_level() {
         assert_eq!(value(&h), want, "{text}");
         assert_eq!(h.doc().set.modified, modified, "{text}: modified");
     }
+    // By a press on a channel in the panel too, which takes the selection from a mark otherwise.
+    h.app.drags.level_edit = Some((0, "2".into()));
+    h.idle(1);
+    let at = h.row(1);
+    h.button(at, egui::PointerButton::Primary);
+    assert_eq!((h.app.drags.level_edit.is_none(), value(&h)), (true, 2.0));
+    h.button(at, egui::PointerButton::Primary);
+    assert_eq!(h.doc().comment_hot, None);
 }
 
 /// The inline rename takes the text as typed, refuses a
@@ -117,7 +125,7 @@ fn inline_rename_commits_as_typed_or_refuses_a_taken_name() {
     let mut h = Harness::new();
     h.app.active_doc_mut().unwrap().init_set_keys();
     let commit = |h: &mut Harness, text: &str| {
-        h.app.drags.rename_edit = Some((0, text.to_string()));
+        h.app.drags.rename_edit = Some((crate::app::ChanKey::Analog(0), text.to_string()));
         h.frame(vec![]);
         h.frame(vec![enter()]);
         // Enter commits when it is let go, not while it is down.
@@ -136,7 +144,8 @@ fn inline_rename_commits_as_typed_or_refuses_a_taken_name() {
     h.app.dlg.alerts.clear();
     // In another letter case too: formulas would not tell the two apart.
     commit(&mut h, &other.to_lowercase());
-    assert!(h.app.dlg.alert().is_some() && h.doc().osc.analog[0].id == own);
+    assert_eq!(h.app.dlg.alert(), Some(crate::setfile::refusal(crate::setfile::MSG_NAME_ALIKE, &other).as_str()), "and the box says so (#717)");
+    assert_eq!(h.doc().osc.analog[0].id, own);
     h.app.dlg.alerts.clear();
     commit(&mut h, &own.to_lowercase());
     assert_eq!((h.app.dlg.alert(), h.doc().osc.analog[0].id.clone()), (None, own.to_lowercase()), "its own name");
@@ -144,7 +153,7 @@ fn inline_rename_commits_as_typed_or_refuses_a_taken_name() {
     assert_eq!(h.doc().osc.analog[0].id, " Ia 2 ", "no trim");
     // A press elsewhere in the view commits too; idle
     // frames (the focus anywhere) leave the edit open.
-    h.app.drags.rename_edit = Some((0, "Ia 3".to_string()));
+    h.app.drags.rename_edit = Some((crate::app::ChanKey::Analog(0), "Ia 3".to_string()));
     h.idle(3);
     assert!(h.app.drags.rename_edit.is_some(), "still open");
     let at = Pos2::new(600.0, h.row(1).y);
@@ -157,7 +166,7 @@ fn inline_rename_commits_as_typed_or_refuses_a_taken_name() {
     // another name now.
     h.app.dlg.alerts.clear();
     commit(&mut h, "Ia 4");
-    h.app.drags.rename_edit = Some((1, own.clone()));
+    h.app.drags.rename_edit = Some((crate::app::ChanKey::Analog(1), own.clone()));
     h.frame(vec![]);
     h.frame(vec![enter()]);
     h.frame(vec![enter_up()]);
@@ -186,7 +195,7 @@ fn a_double_click_on_a_name_opens_the_rename_and_keeps_it_open() {
     let mut h = Harness::new();
     let own = h.doc().osc.analog[1].id.clone();
     open(&mut h, 1);
-    assert_eq!(h.app.drags.rename_edit.as_ref().map(|e| e.0), Some(1), "the field is open after the double click");
+    assert_eq!(h.app.drags.rename_edit.as_ref().map(|e| e.0), Some(ChanKey::Analog(1)), "the field is open after the double click");
     h.idle(3);
     assert!(h.app.drags.rename_edit.is_some(), "and still open on the next frames");
     h.frame(vec![egui::Event::Text("Qz7".into())]);
@@ -386,7 +395,7 @@ fn a_press_in_the_rename_field_over_the_panel_edge_starts_no_panel_drag() {
     h.app.active_doc_mut().unwrap().panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
     h.frame(vec![]);
     h.frame(vec![]);
-    h.app.drags.rename_edit = Some((0, h.doc().osc.analog[0].id.clone()));
+    h.app.drags.rename_edit = Some((crate::app::ChanKey::Analog(0), h.doc().osc.analog[0].id.clone()));
     h.frame(vec![]);
     h.frame(vec![]);
     let field = h.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rename").with(0usize))).expect("the field");
@@ -530,7 +539,7 @@ fn an_inline_rename_unbinds_a_level_and_feeds_the_formulas() {
     let mut h = Harness::new();
     let old = h.doc().osc.analog[0].id.clone();
     h.app.active_doc_mut().unwrap().comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
-    h.app.drags.rename_edit = Some((0, "Новое".to_string()));
+    h.app.drags.rename_edit = Some((crate::app::ChanKey::Analog(0), "Новое".to_string()));
     h.frame(vec![]);
     h.frame(vec![enter()]);
     h.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
@@ -731,4 +740,87 @@ fn a_lane_steps_undo_touches_only_its_own_lanes() {
     h.app.redo();
     h.app.redo();
     assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height, h.doc().osc.rate_r), (dragged, Some(1.5), 1250.0));
+}
+
+/// A record with a channel of every kind, two of them in one lane: an analog one, the lane of an analog and a computed one, a
+/// pasted analog and a pasted discrete one, a discrete one.
+fn every_kind() -> Harness {
+    crate::dpi::set(96);
+    let mut h = Harness::new();
+    h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+    h.app.active_doc_mut().unwrap().selection = [ChanKey::Analog(2), ChanKey::Digital(0)].into();
+    h.app.copy_channels_for_merge();
+    h.app.active_doc_mut().unwrap().selection.clear();
+    h.app.paste_channels_for_merge();
+    let d = h.app.active_doc_mut().unwrap();
+    d.computed[0].unit = d.osc.analog[1].unit.clone();
+    d.selection = [ChanKey::Analog(1), ChanKey::Computed(0)].into();
+    assert!(d.combine_selected());
+    for c in &mut d.chans[2..] {
+        c.visible = false;
+    }
+    d.undo.clear();
+    h.idle(2);
+    h
+}
+
+/// The middle of the beginning of channel `k`'s name.
+fn name_of(h: &Harness, k: ChanKey) -> Pos2 {
+    let rows = lane_layout(h.doc());
+    let li = rows.iter().position(|r| r.has(k)).expect("its lane");
+    let (from, to) = crate::laneheader::name_row(h.doc(), &rows[li], k, border_y(h, li) - rows[li].h);
+    Pos2::new(8.0 + 12.0, h.doc().vscroll + (from + to) / 2.0)
+}
+
+/// #633: a double click on the name of a channel of any kind opens its rename, in a combined lane each channel's own, with the
+/// name selected; what is typed is its name, one undo step.
+#[test]
+fn a_double_click_renames_a_channel_of_any_kind() {
+    let kinds = [ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Computed(0), ChanKey::Computed(1), ChanKey::Computed(2), ChanKey::Digital(0)];
+    for zoom in [1.0, 1.5] {
+        for k in kinds {
+            crate::dpi::with_zoom(zoom, || {
+                let mut h = every_kind();
+                let at = name_of(&h, k);
+                let own = crate::chandlg::row_name(h.doc(), k);
+                h.button(at, egui::PointerButton::Primary);
+                h.button(at, egui::PointerButton::Primary);
+                assert_eq!(h.app.drags.rename_edit, Some((k, own.clone())), "{k:?} at {zoom}");
+                h.frame(vec![egui::Event::Text("Qz7".into())]);
+                h.frame(vec![event::key(egui::Key::Enter)]);
+                h.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
+                h.idle(2);
+                assert_eq!((h.app.drags.rename_edit.clone(), h.app.dlg.alert()), (None, None), "{k:?}");
+                let names = || kinds.map(|k| crate::chandlg::row_name(h.doc(), k));
+                assert!(names().iter().zip(kinds).all(|(n, other)| (n == "Qz7") == (other == k)), "{k:?}: {:?}", names());
+                assert_eq!(h.doc().undo.len(), 1);
+                h.app.undo();
+                assert_eq!(crate::chandlg::row_name(h.doc(), k), own);
+            });
+        }
+    }
+}
+
+/// A rename open on a computed channel stays that channel's when the list of them changes, and goes with the channel.
+#[test]
+fn an_open_rename_follows_its_computed_channel() {
+    crate::dpi::set(96);
+    for (goes, named) in [("P", true), ("Q", false)] {
+        let mut h = Harness::new();
+        h.app.append_computed(&[("P".into(), "Ua*2".into()), ("Q".into(), "Ua*3".into()), ("R".into(), "Ua*4".into())]).unwrap();
+        h.app.active_doc_mut().unwrap().chans.iter_mut().for_each(|c| c.visible = false);
+        h.idle(2);
+        h.app.open_rename(0, ChanKey::Computed(1));
+        h.idle(2);
+        h.frame(vec![egui::Event::Text("Qz7".into())]);
+        let d = h.app.active_doc_mut().unwrap();
+        d.removing_channels(|d| d.computed.retain(|c| c.name != goes));
+        d.channels_changed();
+        h.idle(2);
+        assert_eq!(h.app.drags.rename_edit.as_ref().map(|e| e.0), named.then_some(ChanKey::Computed(0)), "{goes}");
+        let at = Pos2::new(700.0, 60.0);
+        h.button(at, egui::PointerButton::Primary);
+        let names: Vec<&str> = h.doc().computed.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, if named { ["Qz7", "R"] } else { ["P", "R"] }, "{goes}");
+    }
 }

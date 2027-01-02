@@ -311,7 +311,7 @@ impl App {
         let current = self.plane(p).block_idx;
         let mut menu = menu.unwrap_or_else(|| {
             // The keys start from the block there is.
-            PopMenu { hot: Some(current), ..PopMenu::new(self.insts[p].uid, button.left_bottom()) }
+            PopMenu::new(self.insts[p].uid, button.left_bottom()).on(current)
         });
         let rows = names.iter().enumerate().map(|(k, n)| Row::words(n.clone(), Mark::Radio(k == current), Sample::None, k)).collect();
         let out = droplist::show(ui.ctx(), "fv_block_list", &mut menu, button, &List { fixed: Vec::new(), rows, stay: false });

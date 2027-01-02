@@ -1070,12 +1070,12 @@ fn places_in_the_view_follow() {
     let serial = app.docs[0].serial;
     app.docs[0].osc.analog[2].id = "Ub".into();
     app.insts[PaneId::FREQUENCY].chosen = Some(ChosenChart { name: "Ub".into(), nth: 1, at: (serial, Analog(2)) });
-    app.drags.rename_edit = Some((2, "typed".into()));
+    app.drags.rename_edit = Some((crate::app::ChanKey::Analog(2), "typed".into()));
     app.drags.level_edit = Some((0, "1".into()));
     app.delete_channels(0, &[Analog(1)], true);
     assert!(app.drags.rename_edit.is_none() && app.drags.level_edit.is_none());
     assert_eq!(chosen(&app), Some(("Ub".into(), 0, Analog(1))));
-    app.drags.rename_edit = Some((2, "typed".into()));
+    app.drags.rename_edit = Some((crate::app::ChanKey::Analog(2), "typed".into()));
     app.undo();
     assert!(app.drags.rename_edit.is_none());
     assert_eq!(chosen(&app), Some(("Ub".into(), 1, Analog(2))));

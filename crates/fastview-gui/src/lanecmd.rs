@@ -5,6 +5,7 @@
 
 use crate::app::{App, ChanKey, Command, Doc, NamePart, NameStyle, BAR_COLOR, NAME_COLOR};
 use crate::chansel::ItemState;
+use crate::widgets::panel::State;
 use eframe::egui::Color32;
 
 /// What a hide button works on.
@@ -334,7 +335,7 @@ impl Doc {
         Some([hs.iter().any(|&h| h < 500), hs.iter().any(|&h| h > 70)])
     }
 
-    /// «Повернути до початкового розміру»'s share: the selected lanes (and their groups) follow the document's height (`YAnalogSize`) again.
+    /// «Повернути до початкового стану»'s share: the selected lanes (and their groups) follow the document's height (`YAnalogSize`) again.
     pub fn clear_selected_heights(&mut self) {
         let sel: Vec<ChanKey> = self.selection.iter().copied().filter(|k| matches!(k, ChanKey::Analog(_) | ChanKey::Computed(_))).collect();
         for k in self.with_groups(&sel) {
@@ -444,17 +445,15 @@ impl Doc {
         }
     }
 
-    /// A toggle of the «Назва» submenu over the selection: enabled with a channel selected, checked when every
-    /// selected channel's name has the part.
-    pub fn name_part_state(&self, part: NamePart) -> ItemState {
-        let any = self.channel_selected();
-        ItemState { enabled: any, checked: any && self.selection.iter().filter(|k| k.is_channel()).all(|&k| self.name_style_of(k).get(part)) }
+    /// How many of the selected channels have the part in their names' format, as its button in the channel menu shows it.
+    pub fn name_part_share(&self, part: NamePart) -> State {
+        crate::chansel::share(self.selection.iter().filter(|k| k.is_channel()).map(|&k| self.name_style_of(k).get(part)))
     }
 
     /// The toggle's click: the part goes off on every selected channel when all of them have it, else on on all of
     /// them. Whether anything changed.
     pub fn toggle_name_part_selected(&mut self, part: NamePart) -> bool {
-        let on = !self.name_part_state(part).checked;
+        let on = self.name_part_share(part) != State::All;
         let mut changed = false;
         for k in self.selection.clone() {
             changed |= self.set_name_part(k, part, on);
@@ -464,7 +463,7 @@ impl Doc {
 }
 
 impl App {
-    /// «Назва» → bold / italic / underline on record `ai`'s selected channels: one undo step when something changes
+    /// Bold / italic / underline on record `ai`'s selected channels: one undo step when something changes
     /// (a format change can be undone and redone; the `.set` change marks the record modified).
     pub fn toggle_name_part(&mut self, ai: usize, part: NamePart) {
         let Some(d) = self.docs.get_mut(ai) else { return };
@@ -507,7 +506,7 @@ impl App {
             Command::StatsRow(k) => d.stats_row_state(*k),
             Command::ToggleVizir(k) => ItemState { enabled: true, checked: if *k < 3 { d.v_shown[*k] } else { d.hviz[*k - 3].shown } },
             Command::BindVisors => ItemState { enabled: true, checked: self.bind_visors },
-            Command::RectZoom => ItemState { enabled: true, checked: self.drags.rect_zoom != crate::app::RectZoom::Off },
+            Command::Limits => ItemState { enabled: !d.limit_targets().is_empty(), checked: false },
             Command::CommentMode(m) => ItemState { enabled: d.comments_allowed(), checked: d.comment_mode == *m },
             Command::ZoomX(grow) => {
                 let [g, s] = d.zoom_x_enabled(self.client_width());
@@ -871,15 +870,15 @@ mod tests {
         let d = app.active_doc_mut().unwrap();
         let keys = [ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Computed(0), ChanKey::Digital(0)];
         assert!(keys.iter().all(|&k| d.name_style_of(k) == NameStyle::default()), "plain by default");
-        assert!(!d.name_part_state(NamePart::Bold).enabled, "nothing selected: the toggles are off");
         d.selection.clear();
+        assert_eq!(d.name_part_share(NamePart::Bold), State::None);
         d.selection.insert(ChanKey::Analog(1));
         assert!(d.toggle_name_part_selected(NamePart::Bold));
         d.selection.extend([ChanKey::Analog(0), ChanKey::Computed(0), ChanKey::Digital(0)]);
-        assert_eq!(d.name_part_state(NamePart::Bold), ItemState { enabled: true, checked: false }, "mixed: not checked");
+        assert_eq!(d.name_part_share(NamePart::Bold), State::Some);
         assert!(d.toggle_name_part_selected(NamePart::Bold), "mixed: on for all");
         assert!(keys.iter().all(|&k| d.name_style_of(k).bold));
-        assert!(d.name_part_state(NamePart::Bold).checked);
+        assert_eq!(d.name_part_share(NamePart::Bold), State::All);
         assert!(d.toggle_name_part_selected(NamePart::Italic) && d.toggle_name_part_selected(NamePart::Underline));
         assert!(keys.iter().all(|&k| d.name_style_of(k) == NameStyle { bold: true, italic: true, underline: true }));
         assert!(d.toggle_name_part_selected(NamePart::Bold), "all have it: off for all");
@@ -1083,17 +1082,6 @@ mod tests {
             assert!(!code.contains("DIGITAL_H"), "{name} reads the constant");
             assert!(!code.contains("top + 10.0"), "{name} has a literal middle");
         }
-    }
-
-    #[test]
-    fn the_menu_entries_run_their_commands() {
-        let mut app = demo_app();
-        assert_eq!(app.drags.rect_zoom, crate::app::RectZoom::Off);
-        app.run_menu_cmd(0, crate::lanes::MenuCmd::Cmd(Command::RectZoom));
-        assert_eq!(app.drags.rect_zoom, crate::app::RectZoom::Armed, "«Прямокутне збільшення»");
-        app.run_menu_cmd(0, crate::lanes::MenuCmd::Cmd(Command::CommentMode(2)));
-        assert_eq!(doc(&app).comment_mode, 2, "«Лінія рівня»");
-        assert_eq!(app.drags.rect_zoom, crate::app::RectZoom::Off);
     }
 
     #[test]

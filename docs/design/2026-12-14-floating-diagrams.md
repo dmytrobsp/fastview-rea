@@ -318,7 +318,8 @@ go; unit 6 last.
   («Векторна діаграма 2» again after it was closed), and opens as a tab beside its type. Diagrams are closed by their ✕.
   The narrow ribbon's «Діаграми» drop-down has the same buttons with the same rule.
 - **The channel context menu with several diagrams of a type:** «Відображати на … діаграмі» becomes a submenu listing
-  every diagram of that type with its check mark; with one diagram it stays one item.
+  every diagram of that type with its check mark; with one diagram it stays one item. (Since 0.12.0 a list beside the type's
+  button, #644.)
 - **Circle and differential diagrams:** circles, characteristics and points are clipped to the grid area. A right-button
   drag draws a zoom rectangle (a right click without a drag still opens the menu); a middle-button drag pans.
 

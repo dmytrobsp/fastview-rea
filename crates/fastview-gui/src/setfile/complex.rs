@@ -164,7 +164,7 @@ impl Doc {
         let mut flat = self.flagged.clone();
         flat.analog.iter_mut().for_each(|c| c.skew = self.osc.common_skew);
         let mut all = vec![None; self.computed.len()];
-        let mut done: Vec<ComputedChannel> = self.computed.iter().filter(|c| !is_formula(c)).map(|c| c.as_core()).collect();
+        let mut done: Vec<ComputedChannel> = self.computed.iter().filter(|c| !is_formula(c)).flat_map(|c| c.as_read()).collect();
         for d in self.definition_list() {
             let crate::app::Def::Chan(j) = d else { continue };
             let c = &self.computed[j];

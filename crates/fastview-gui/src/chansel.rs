@@ -4,6 +4,7 @@
 //! apply to the selected channels.
 
 use crate::app::{ChanKey, Doc, ValueMode};
+use crate::widgets::panel::State;
 use std::collections::BTreeSet;
 
 /// How a stats-panel row was clicked (`nFlags` of the button-down message).
@@ -80,6 +81,20 @@ fn state_of(flags: impl Iterator<Item = bool>) -> ItemState {
     ItemState { enabled: n > 0, checked: n > 0 && all }
 }
 
+/// What a button says of the things its flag is asked of: all of them have it, some, none (none of none).
+pub fn share(flags: impl IntoIterator<Item = bool>) -> State {
+    let (mut n, mut with) = (0usize, 0usize);
+    for f in flags {
+        n += 1;
+        with += usize::from(f);
+    }
+    match with {
+        0 => State::None,
+        _ if with == n => State::All,
+        _ => State::Some,
+    }
+}
+
 /// A per-channel flag the channel menu toggles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChanFlag {
@@ -112,6 +127,12 @@ impl Doc {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Selected channels with a curve: the analog ones and the computed ones, but for the pasted discrete ones.
+    pub fn selected_curves(&self) -> Vec<ChanKey> {
+        let computed = self.selected_computed().into_iter().filter(|&j| !self.pending_digital(j));
+        self.selected_analog().into_iter().map(ChanKey::Analog).chain(computed.map(ChanKey::Computed)).collect()
     }
 
     /// Selected digital channels, in index order.
@@ -253,31 +274,44 @@ impl Doc {
         (self.selected_analog(), pend, formulas)
     }
 
-    pub fn flag_state(&self, f: ChanFlag) -> ItemState {
+    /// Flag `f` of each selected channel that it is something to: a discrete one has but the inversion, unless no other is
+    /// selected, a formula one no ADC counts.
+    fn flags_of(&self, f: ChanFlag) -> Vec<bool> {
         if f == ChanFlag::Adc {
-            // Checked iff every selected analog-kind record has the bit, a
-            // formula channel never (set count = selected count); enabled
-            // while the record has any analog channel.
-            let (a, p, formulas) = self.adc_targets();
-            let set = a.iter().filter(|&&i| self.chans[i].adc_counts).count() + p.iter().filter(|&&j| self.computed[j].adc_counts).count();
-            let count = a.len() + p.len() + formulas;
-            return ItemState { enabled: !self.chans.is_empty(), checked: count > 0 && set == count };
+            let (a, p, _) = self.adc_targets();
+            return a.into_iter().map(|i| self.chans[i].adc_counts).chain(p.into_iter().map(|j| self.computed[j].adc_counts)).collect();
         }
-        let comp = self.computed_flag_targets(f);
-        let cflag = |j: usize| match f {
-            ChanFlag::OnFreq => self.computed[j].on_freq,
-            ChanFlag::OnVector => self.computed[j].on_vector,
-            ChanFlag::Invert => self.computed[j].invert,
-            ChanFlag::RemoveDc => self.computed[j].remove_dc,
-            _ => self.computed[j].on_circle,
+        let of_computed = |j: usize| {
+            let c = &self.computed[j];
+            match f {
+                ChanFlag::OnFreq => c.on_freq,
+                ChanFlag::OnVector => c.on_vector,
+                ChanFlag::Invert => c.invert,
+                ChanFlag::RemoveDc => c.remove_dc,
+                _ => c.on_circle,
+            }
         };
-        // Invert / RemoveDc count selected digital channels too.
-        let dig: Vec<bool> = match f {
-            ChanFlag::Invert => self.selected_digital().into_iter().map(|i| self.dig(i).invert).collect(),
-            ChanFlag::RemoveDc => self.selected_digital().into_iter().map(|i| self.dig(i).remove_dc).collect(),
-            _ => Vec::new(),
-        };
-        let mut st = state_of(self.selected_analog().into_iter().map(|i| self.flag(i, f)).chain(comp.iter().map(|&j| cflag(j))).chain(dig));
+        let all = f == ChanFlag::Invert || !self.curve_selected();
+        let computed = self.computed_flag_targets(f).into_iter().filter(|&j| all || !self.pending_digital(j)).map(of_computed);
+        let digital = self.selected_digital().into_iter().filter(|_| all).filter_map(|i| match f {
+            ChanFlag::Invert => Some(self.dig(i).invert),
+            ChanFlag::RemoveDc => Some(self.dig(i).remove_dc),
+            _ => None,
+        });
+        self.selected_analog().into_iter().map(|i| self.flag(i, f)).chain(computed).chain(digital).collect()
+    }
+
+    /// How many of the selected channels have flag `f`, as its button in the channel menu shows it.
+    pub fn flag_share(&self, f: ChanFlag) -> State {
+        share(self.flags_of(f))
+    }
+
+    pub fn flag_state(&self, f: ChanFlag) -> ItemState {
+        let mut st = state_of(self.flags_of(f).into_iter());
+        if f == ChanFlag::Adc {
+            // Enabled while the record has any analog channel.
+            return ItemState { enabled: !self.chans.is_empty(), ..st };
+        }
         // The diagram flags' enable rule: enabled while the record has an
         // analog channel and no selected channel is ineligible by unit
         // (vector A / V / «ном» / none, circle Ohm / W / VA / var).
@@ -291,7 +325,7 @@ impl Doc {
             // sets one (S0 = VA); an empty unit is not held against them.
             // The canonical unit, none in ADC mode.
             let bad = self.selected_analog().into_iter().any(|i| !unit_ok(if self.chans[i].adc_counts { "" } else { &self.osc.analog[i].unit }))
-                || comp.iter().any(|&j| {
+                || self.selected_computed().into_iter().any(|j| {
                     let u = self.computed[j].canon_unit();
                     !u.is_empty() && !unit_ok(u)
                 });
@@ -343,18 +377,26 @@ impl Doc {
         }
     }
 
-    /// The value modes' state: the selected channels of every
-    /// kind, no group expansion — enabled with any selection, checked when
-    /// every selected channel is in the mode (digital ones carry the bits —
-    /// 0x80 by default, set by the value modes and read by nothing else; the bits alone, whatever the harmonic).
-    pub fn mode_state(&self, m: ValueMode) -> ItemState {
-        let modes = self.selected_analog()
+    /// Whether each selected channel is in value mode `m`, no group expansion; digital ones, which carry the bits (0x80 by
+    /// default, set by the value modes and read by nothing else; the bits alone, whatever the harmonic), count when no channel with a curve is selected.
+    fn in_mode(&self, m: ValueMode) -> Vec<bool> {
+        let curves = self.curve_selected();
+        self.selected_analog()
             .into_iter()
             .map(|i| self.chans[i].mode == m)
-            .chain(self.selected_computed().into_iter().map(|j| self.computed[j].mode == m))
-            .chain(self.selected_digital().into_iter().map(|i| crate::setfile::mode_bits(self.dig(i).mode) == crate::setfile::mode_bits(m)));
-        let st = state_of(modes);
-        ItemState { enabled: self.channel_selected(), checked: st.checked }
+            .chain(self.selected_computed().into_iter().filter(|&j| !curves || !self.pending_digital(j)).map(|j| self.computed[j].mode == m))
+            .chain(self.selected_digital().into_iter().filter(|_| !curves).map(|i| crate::setfile::mode_bits(self.dig(i).mode) == crate::setfile::mode_bits(m)))
+            .collect()
+    }
+
+    /// The value modes' state: enabled with any selection, checked when every selected channel is in the mode.
+    pub fn mode_state(&self, m: ValueMode) -> ItemState {
+        ItemState { enabled: self.channel_selected(), checked: state_of(self.in_mode(m).into_iter()).checked }
+    }
+
+    /// How many of the selected channels are in value mode `m`.
+    pub fn mode_share(&self, m: ValueMode) -> State {
+        share(self.in_mode(m))
     }
 
     pub fn set_mode_selected(&mut self, m: ValueMode) {
@@ -389,7 +431,7 @@ impl Doc {
     /// Whether a channel with a curve is selected, an analog or a computed one: the value modes, the diagrams, the DC part
     /// and a lane's own size are nothing to a discrete channel, so the menu's items for them are off without one.
     pub fn curve_selected(&self) -> bool {
-        !self.selected_analog().is_empty() || self.selected_computed().into_iter().any(|j| !self.pending_digital(j))
+        !self.selected_curves().is_empty()
     }
 
     /// Whether a channel that has ADC counts is selected; a formula channel has none.
@@ -398,30 +440,15 @@ impl Doc {
         !file.is_empty() || !pasted.is_empty()
     }
 
-    /// «Повернути до початкового розміру»: the selected lanes' own heights and display limits go.
+    /// Whether «Повернути до початкового стану» has something to do: a selected lane has a height or limits of its own.
+    pub fn can_reset_zoom(&self) -> bool {
+        self.limits_selected() || self.with_groups(&self.selected_curves()).into_iter().any(|k| self.height_factor(k).is_some())
+    }
+
+    /// «Повернути до початкового стану»: the selected lanes' own heights and display limits go.
     pub fn reset_zoom_selected(&mut self) {
         self.clear_selected_heights();
         self.reset_limits_selected();
-    }
-
-    /// Mode 8 release: the rectangle's y-span as
-    /// fractions `a < b` of the lane applied to channel `chan` and its group,
-    /// from the range the lane is drawn in, which they share; equal ends reset their zoom.
-    pub fn apply_window_zoom(&mut self, chan: usize, a: f64, b: f64) {
-        let (lo, hi) = self.range_in_effect(ChanKey::Analog(chan));
-        let members = self.with_groups(&[ChanKey::Analog(chan)]);
-        if a != b {
-            self.settle_formula_limits(&members);
-        }
-        for k in members {
-            if a == b {
-                self.set_window_of(k, None);
-                continue;
-            }
-            if let Some((lo, hi)) = crate::oscgeom::window_from_fractions(lo, hi, a, b) {
-                self.set_shown_window(k, lo, hi);
-            }
-        }
     }
 
     /// Selected visible analog-kind channels (file and computed; the
@@ -583,6 +610,23 @@ impl Doc {
         self.selected_visible_kind0().iter().any(|&k| self.group_of(k).is_some())
     }
 
+    /// Whether «Роз’єднати канали» stands in the menu, not «Сумістити канали»: the selected channels cannot be combined, or are
+    /// one combined lane already.
+    pub fn split_offered(&self) -> bool {
+        let groups: BTreeSet<Option<u32>> = self.selected_visible_kind0().into_iter().map(|k| self.group_of(k)).collect();
+        self.can_split() && (groups.len() == 1 || !self.can_combine())
+    }
+
+    /// The channel «Перейменувати…» is for: the one selected, of a combined lane the first. `None` with more of them.
+    pub fn rename_target(&self) -> Option<ChanKey> {
+        let selected: Vec<ChanKey> = self.selection.iter().copied().filter(|k| k.is_channel()).collect();
+        match selected[..] {
+            [] => None,
+            [k] => Some(k),
+            _ => crate::lanes::lane_layout(self).into_iter().find(|r| selected.iter().all(|&k| r.has(k))).map(|r| r.key),
+        }
+    }
+
     /// «Роз’єднати канали»: dissolve every group a selected visible
     /// channel belongs to.
     pub fn split_selected(&mut self) {
@@ -656,7 +700,13 @@ impl Doc {
     /// (the place is read at every call): the phase /
     /// name class for an analog-kind record, else the table by place mod
     /// 10 — a pasted digital lane is kind 1, never classed.
+    /// The list of the channels to correct by, which has the computed ones' names, follows them too.
     pub fn recolor(&mut self) {
+        for e in &mut self.osc.extra_freq {
+            if let Some(c) = self.computed.get(e.id).filter(|c| c.name != e.name) {
+                e.name.clone_from(&c.name);
+            }
+        }
         for (place, k) in self.colour_rows().enumerate().collect::<Vec<_>>() {
             match k {
                 ChanKey::Analog(i) if !self.chans[i].custom_color => {

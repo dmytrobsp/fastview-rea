@@ -444,8 +444,33 @@ fn window_dump() {
     }
     // `FV_WINDOW_STATE=paste`: the first analog and digital channels
     // copied and pasted back, 3 ms later (pending, bit 14).
-    // `FV_WINDOW_STATE=lanemenu`: the channel context menu at (120, 230).
-    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "lanemenu") {
+    // `FV_WINDOW_STATE=lanemenu`: the channel context menu at (120, 230), on the first analog channel; `lanemenulist`: with
+    // three vector diagrams; `lanemenuboth`: on three channels in different states; `lanemenudiscrete`: on a discrete one;
+    // `lanerename`: the field of the second channel of a combined lane.
+    let menu_state = std::env::var("FV_WINDOW_STATE").unwrap_or_default();
+    if menu_state.starts_with("lane") {
+        use app::ChanKey;
+        if menu_state == "lanemenulist" {
+            app.add_copy(app::Pane::Vector);
+            let last = app.add_copy(app::Pane::Vector);
+            app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+            app.toggle_copy_flag(0, last);
+        }
+        let d = app.active_doc_mut().unwrap();
+        (d.chans[0].on_freq, d.chans[0].on_vector) = (true, true);
+        d.selection = match menu_state.as_str() {
+            "lanemenudiscrete" => [ChanKey::Digital(0)].into(),
+            "lanemenuboth" => [ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Analog(2)].into(),
+            _ => [ChanKey::Analog(0)].into(),
+        };
+        (d.chans[1].mode, d.chans[2].invert, d.chans[1].name_style.bold) = (app::ValueMode::Rms, true, true);
+        if menu_state == "lanerename" {
+            d.selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into();
+            assert!(d.combine_selected());
+            app.open_rename(0, ChanKey::Analog(1));
+        }
+    }
+    if menu_state.starts_with("lanemenu") {
         app.lane_menu_serial += 1;
         app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, doc: app.active_doc().unwrap().serial, pos: Pos2::new(120.0, 230.0), kind: lanes::LaneMenuKind::Channels });
     }
@@ -474,7 +499,7 @@ fn window_dump() {
     }
     // `limits`: display limits (#533) on the first lane, on the next two combined, on the fourth with every marker on
     // (too long for its room), on a formula lane; `limitsmenu`: the channel menu on the first one at
-    // (`FV_WINDOW_MENU=x,y`), with «Скинути…» (`lanemenu` is without); `limitsone` / `limitstwo`: the window for the
+    // (`FV_WINDOW_MENU=x,y`); `limitsone` / `limitstwo`: the window for the
     // voltages, and for the voltages and currents.
     let limits = std::env::var("FV_WINDOW_STATE").unwrap_or_default();
     if limits.starts_with("limits") {
@@ -484,7 +509,9 @@ fn window_dump() {
             d.set_shown_window(ChanKey::Analog(0), -20.0, 60.0);
             d.selection = [ChanKey::Analog(1), ChanKey::Analog(2)].into();
             assert!(d.combine_selected());
-            d.apply_window_zoom(1, 0.1, 0.6);
+            for k in [1, 2] {
+                d.set_shown_window(ChanKey::Analog(k), -60.0, 90.0);
+            }
             (d.chans[3].remove_dc, d.chans[3].invert, d.chans[3].mode) = (true, true, app::ValueMode::Rms);
             d.recompute_signals();
             d.set_shown_window(ChanKey::Analog(3), 0.123456, 12_345.6);

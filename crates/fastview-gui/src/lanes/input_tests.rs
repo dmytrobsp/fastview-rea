@@ -412,21 +412,13 @@ fn a_horizontal_visor_drag_stays_in_its_document() {
 }
 
 #[test]
-fn rectangle_zoom_windows_the_lane_and_reset_zoom_clears_it() {
+fn a_lanes_limits_are_a_step_and_reset_zoom_clears_them() {
     let mut h = Harness::new();
-    let r0 = lane_layout(h.doc())[0].clone();
-    let top = 8.0;
-    h.app.dispatch(Command::RectZoom);
-    assert_eq!(h.app.drags.rect_zoom, RectZoom::Armed);
-    let full = chan_range(h.doc(), 0);
-    // From a quarter of the lane down to its middle.
-    drag(&mut h, Pos2::new(600.0, top + r0.h * 0.25), Pos2::new(600.0, top + r0.h * 0.5));
-    assert_eq!(h.app.drags.rect_zoom, RectZoom::Off, "one-shot");
-    let w = h.doc().chans[0].window.expect("window zoom applied");
-    let span = full.1 - full.0;
-    assert!((w.hi - (full.1 - 0.25 * span)).abs() < 1e-6 * span.abs().max(1.0));
-    assert!((w.lo - (full.0 + 0.5 * span)).abs() < 1e-6 * span.abs().max(1.0));
-    // The zoom is an undo step of its own.
+    let serial = h.doc().serial;
+    h.app.lane_step(serial, |d| {
+        d.set_shown_window(ChanKey::Analog(0), -1.0, 2.0);
+    });
+    let w = h.doc().chans[0].window.expect("the limits");
     let ranges = |h: &Harness| h.doc().chans.iter().map(|c| c.window).collect::<Vec<_>>();
     assert_eq!(h.doc().undo.len(), 1);
     h.app.dispatch(Command::Undo);
@@ -647,7 +639,7 @@ fn scrolling_and_renaming_end_in_the_refresh_all() {
     let mut h = Harness::new();
     h.app.active_doc_mut().unwrap().init_set_keys();
     crate::app::stale_flags::make(&mut h.app);
-    h.app.drags.rename_edit = Some((1, "Zz9".to_string()));
+    h.app.drags.rename_edit = Some((crate::app::ChanKey::Analog(1), "Zz9".to_string()));
     h.frame(vec![]);
     h.frame(vec![event::key(egui::Key::Enter)]);
     h.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
@@ -662,7 +654,7 @@ fn scrolling_and_renaming_end_in_the_refresh_all() {
 fn rename_escape_and_a_selecting_click_refresh() {
     let mut h = Harness::new();
     crate::app::stale_flags::make(&mut h.app);
-    h.app.drags.rename_edit = Some((1, "Zz9".to_string()));
+    h.app.drags.rename_edit = Some((crate::app::ChanKey::Analog(1), "Zz9".to_string()));
     h.frame(vec![]);
     h.frame(vec![event::key(egui::Key::Escape)]);
     h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
@@ -839,15 +831,6 @@ fn the_tools_work_on_the_rows_of_a_mixed_view() {
     let d2 = h.app.active_doc_mut().unwrap();
     d2.comments.clear();
     d2.comment_mode = 0;
-    // The rectangle zoom, the same.
-    for (li, on) in [(1, false), (3, true)] {
-        h.app.drags.rect_zoom = RectZoom::Armed;
-        let at = Pos2::new(700.0, y(&h, li));
-        h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
-        assert_eq!(matches!(h.app.drags.rect_zoom, RectZoom::Dragging { chan: 1, .. }), on, "row {li}");
-        h.frame(vec![event::primary(at, false)]);
-        h.idle(2);
-    }
     // One height for the selected.
     let heights = |h: &Harness| lane_layout(h.doc()).iter().map(|r| (r.key, r.h)).collect::<Vec<_>>();
     let was = heights(&h);

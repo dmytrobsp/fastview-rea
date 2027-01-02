@@ -3,17 +3,12 @@
 //! These are our own line-art icons, each evoking the role of its command; no
 //! bitmap artwork is embedded.
 
-use crate::dpi::img;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, Vec2};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Open,
     Save,
     Print,
-    Copy,
-    Paste,
-    Invert,
-    RemoveDc,
     Params,
     /// Print preview (our drawings for the preview's ribbon category).
     ZoomIn,
@@ -129,28 +124,6 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.rect_stroke(Rect::from_min_max(p(0.14, 0.34), p(0.86, 0.66)), 0.0, stroke);
             painter.rect_stroke(Rect::from_min_max(p(0.28, 0.62), p(0.72, 0.88)), 0.0, stroke);
         }
-        Icon::Copy => {
-            painter.rect_stroke(Rect::from_min_max(p(0.14, 0.14), p(0.62, 0.70)), 0.0, stroke);
-            painter.rect_stroke(Rect::from_min_max(p(0.38, 0.32), p(0.86, 0.88)), 0.0, stroke);
-        }
-        Icon::Paste => {
-            painter.rect_stroke(Rect::from_min_max(p(0.18, 0.18), p(0.82, 0.88)), 0.0, stroke);
-            painter.rect_stroke(Rect::from_min_max(p(0.36, 0.10), p(0.64, 0.24)), 0.0, stroke);
-            line(painter, p(0.30, 0.42), p(0.70, 0.42));
-            line(painter, p(0.30, 0.56), p(0.70, 0.56));
-            line(painter, p(0.30, 0.70), p(0.56, 0.70));
-        }
-        Icon::Invert => {
-            let up: Vec<Pos2> = (0..=12).map(|i| { let t = i as f32 / 12.0; p(0.08 + t * 0.84, 0.36 - 0.22 * (t * std::f32::consts::TAU).sin()) }).collect();
-            let dn: Vec<Pos2> = (0..=12).map(|i| { let t = i as f32 / 12.0; p(0.08 + t * 0.84, 0.64 + 0.22 * (t * std::f32::consts::TAU).sin()) }).collect();
-            path(painter, up);
-            painter.add(Shape::line(dn, Stroke::new(w, color.gamma_multiply(0.55))));
-        }
-        Icon::RemoveDc => {
-            let pts: Vec<Pos2> = (0..=24).map(|i| { let t = i as f32 / 24.0; p(0.08 + t * 0.84, 0.36 - 0.22 * (t * std::f32::consts::TAU).sin()) }).collect();
-            path(painter, pts);
-            painter.line_segment([p(0.08, 0.74), p(0.92, 0.74)], Stroke::new(w, Color32::from_rgb(0xCC, 0x22, 0x22)));
-        }
         Icon::Params => {
             // three sliders
             for (i, kx) in [0.30f32, 0.60, 0.45].iter().enumerate() {
@@ -165,41 +138,29 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
 /// The glyphs of the channel context menu's small row icons (our own drawings).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mini {
-    Reset,
-    Instant,
-    RmsMode,
-    Harm1,
+    Bars,
+    Arrow,
+    Ring,
 }
 
 pub(crate) fn paint_mini(painter: &egui::Painter, r: egui::Rect, glyph: Mini, col: Color32) {
-    use egui::pos2;
-    let s = Stroke::new(1.5f32, col);
-    let at = |x: f32, y: f32| pos2(r.left() + x * r.width(), r.top() + y * r.height());
-    let line = |a: egui::Pos2, b: egui::Pos2| {
-        painter.line_segment([a, b], s);
-    };
-    // The glyphs' text grows with the images at > 100 %.
-    let fk = img(16.0) / 16.0;
-    let wave = |amp: f32| {
-        let pts: Vec<egui::Pos2> = (0..=16).map(|i| {
-            let x = i as f32 / 16.0;
-            at(x, 0.5 - amp * (x * std::f32::consts::TAU).sin())
-        }).collect();
-        painter.add(egui::Shape::line(pts, s));
-    };
+    use egui::{pos2, vec2};
+    // On a 16 × 16 grid.
+    let k = r.width() / 16.0;
+    let pen = |w: f32| Stroke::new(w * k, col);
     match glyph {
-        Mini::Reset => {
-            painter.text(r.center(), egui::Align2::CENTER_CENTER, "1:1", egui::FontId::proportional(11.0 * fk), col);
+        Mini::Bars => {
+            for (x, h) in [(2.0, 4.0), (6.0, 11.0), (10.0, 7.0), (14.0, 9.0)] {
+                painter.line_segment([pos2(r.left() + x * k, r.bottom() - k), pos2(r.left() + x * k, r.bottom() - (1.0 + h) * k)], pen(1.6));
+            }
         }
-        Mini::Instant => wave(0.4),
-        Mini::RmsMode => {
-            line(at(0.0, 0.3), at(0.4, 0.3));
-            line(at(0.4, 0.3), at(0.6, 0.6));
-            line(at(0.6, 0.6), at(1.0, 0.6));
+        Mini::Arrow => {
+            let (foot, tip) = (r.left_bottom() + vec2(2.0, -2.0) * k, r.right_top() + vec2(-2.0, 2.0) * k);
+            painter.line_segment([foot, tip + vec2(-3.0, 3.0) * k], pen(1.6));
+            painter.add(egui::Shape::convex_polygon(vec![tip, tip + vec2(-6.0, 2.0) * k, tip + vec2(-2.0, 6.0) * k], col, Stroke::NONE));
         }
-        Mini::Harm1 => {
-            wave(0.25);
-            painter.text(at(0.85, 0.15), egui::Align2::CENTER_CENTER, "1", egui::FontId::proportional(9.0 * fk), col);
+        Mini::Ring => {
+            painter.circle_stroke(r.center(), 6.0 * k, pen(1.5));
         }
     }
 }

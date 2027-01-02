@@ -237,25 +237,22 @@ fn a_pasted_lanes_mark_at_the_divider_is_not_clipped_at_the_plots_left_edge() {
     }
 }
 
-/// «Прямокутне збільшення»: the zoomed channel is drawn through
+/// A channel in limits is drawn through
 /// a clip of its own lane, (top + 5)–(top + h), so the part
 /// of the curve outside the window never reaches the neighbours.
 #[test]
-fn a_rect_zoomed_curve_is_clipped_to_its_lane() {
+fn a_limited_curve_is_clipped_to_its_lane() {
     let mut h = Harness::new();
     let rows = lane_layout(h.doc());
     let (top, lh) = (8.0f32, rows[0].h);
-    h.app.dispatch(Command::RectZoom);
-    h.frame(vec![]);
-    // Drag over the middle fifth of lane 0 in the plot.
-    let x = 600.0;
-    drag(&mut h, Pos2::new(x, top + lh * 0.4), Pos2::new(x, top + lh * 0.6));
-    let Lane::Analog(ch) = rows[0].key else { panic!("an analog lane first") };
-    assert!(h.doc().chans[ch].window.is_some(), "the lane is window-zoomed");
+    // The middle fifth of its range.
+    let (lo, hi) = row_range(h.doc(), &rows[0]);
+    let fifth = (hi - lo) / 5.0;
+    assert!(h.app.active_doc_mut().unwrap().set_shown_window(rows[0].key, lo + 2.0 * fifth, hi - 2.0 * fifth));
     h.frame(vec![]);
     let lane = |c: &egui::epaint::ClippedShape| (c.clip_rect.top() - (top + 5.0)).abs() < 0.5 && (c.clip_rect.bottom() - (top + lh)).abs() < 0.5;
     assert!(h.shapes.iter().any(|c| lane(c) && matches!(c.shape, Shape::Path(_) | Shape::LineSegment { .. } | Shape::Vec(_))), "the curve is drawn through the lane clip");
-    // An unzoomed lane keeps the plot clip.
+    // A lane without limits keeps the plot clip.
     assert!(h.doc().chans.iter().filter(|c| c.window.is_some()).count() == 1);
 }
 

@@ -15,6 +15,7 @@
 use crate::app::{App, CharState, Doc, Pane, PaneId};
 use crate::diagram::{ChanPair, PlaneView};
 use crate::diagram_ui::PlaneGeom;
+use crate::widgets::panel::State;
 use eframe::egui::Rect;
 use fvb_core::model::Dimension;
 use fvb_core::Library;
@@ -509,10 +510,20 @@ impl App {
     pub fn copy_flag_state(&self, ai: usize, p: PaneId) -> (crate::chansel::ItemState, Vec<String>) {
         let f = menu_flag(p.kind);
         let (Some(d), Some(f)) = (self.docs.get(ai), f) else { return (crate::chansel::ItemState { enabled: false, checked: false }, Vec::new()) };
-        let names: Vec<String> = d.selected_analog().into_iter().map(|i| d.osc.analog[i].id.clone()).chain(d.selected_computed().into_iter().map(|j| d.computed[j].name.clone())).collect();
-        let on = |n: &String| self.insts.get(p).and_then(|i| i.chans.get(&d.serial)).and_then(|c| c.on.get(n)).copied().unwrap_or(false);
-        let st = crate::chansel::ItemState { enabled: d.flag_state(f).enabled, checked: !names.is_empty() && names.iter().all(on) };
+        let names: Vec<String> = d.selected_curves().into_iter().map(|k| d.key_name(k)).collect();
+        let st = crate::chansel::ItemState { enabled: d.flag_state(f).enabled, checked: self.diagram_share(ai, p) == State::All };
         (st, names)
+    }
+
+    /// How many of the selected channels of the record at `ai` diagram `p` shows: the record's own flag says it for №1, a
+    /// copy's choice for a copy.
+    pub fn diagram_share(&self, ai: usize, p: PaneId) -> State {
+        let (Some(d), Some(f)) = (self.docs.get(ai), menu_flag(p.kind)) else { return State::None };
+        if p.n == 0 {
+            return d.flag_share(f);
+        }
+        let choice = self.insts.get(p).and_then(|i| i.chans.get(&d.serial));
+        crate::chansel::share(d.selected_curves().into_iter().map(|k| choice.and_then(|c| c.on.get(&d.key_name(k))).copied().unwrap_or(false)))
     }
 
     /// The channel menu's pick on copy `p`: the selected channels of the record at `ai` all on in the copy's own

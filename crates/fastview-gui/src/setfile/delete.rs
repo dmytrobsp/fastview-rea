@@ -369,6 +369,29 @@ impl Doc {
         }
     }
 
+    /// `formula` with the computed channels that it names said by their definitions' names, by which it can be read before they
+    /// have got their aliases: so the settings and the formula editor have it. `names`: [`Doc::channel_names`].
+    pub(crate) fn by_definitions(&self, names: &[(String, ChanKey)], formula: &str) -> String {
+        fvb_core::expr::rename_channel_refs(formula, &|r| match found(names, r)? {
+            ChanKey::Computed(j) => self.computed[*j].key.as_ref().filter(|d| d.to_lowercase() != r).cloned(),
+            _ => None,
+        })
+    }
+
+    /// Every formula in use, and the rows of the formula editor, [`Doc::by_definitions`].
+    pub(crate) fn say_definitions(&mut self) {
+        let names = self.channel_names();
+        for j in (0..self.computed.len()).filter(|&j| super::is_formula(&self.computed[j])).collect::<Vec<_>>() {
+            let now = self.by_definitions(&names, &self.computed[j].formula);
+            if now != self.computed[j].formula {
+                self.computed[j].formula = now;
+            }
+        }
+        for i in 0..self.loose_defs.len() {
+            self.loose_defs[i].1 = self.by_definitions(&names, &self.loose_defs[i].1);
+        }
+    }
+
     /// Row `i` of the formula editor is about to be called `name`: what is computed from it says it so.
     pub(super) fn row_followed(&mut self, i: usize, name: &str) {
         let names = self.formula_names();

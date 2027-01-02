@@ -859,7 +859,7 @@ mod tests {
             app.dispatch(Command::SetValueMode(m));
         }
         let d = app.active_doc_mut().unwrap();
-        assert!(!d.name_part_state(crate::app::NamePart::Bold).enabled && !d.can_combine() && !d.can_split() && !d.can_copy());
+        assert!(!d.channel_selected() && !d.can_combine() && !d.can_split() && !d.can_copy());
         assert!(d.limit_targets().is_empty() && d.selected_lanes().is_empty());
         d.hide_selected();
         d.reset_zoom_selected();

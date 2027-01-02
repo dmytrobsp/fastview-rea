@@ -235,11 +235,23 @@ impl Doc {
     /// Channel `k` is called `name`, which is its alias or not. What names it in the document follows, but for the marks.
     fn name_channel(&mut self, k: ChanKey, name: &str, alias: bool) {
         let picks = self.page_picks(None);
-        self.formulas_follow(k, name);
+        // (A computed channel's formulas say its definition, which keeps its name.)
+        match k {
+            ChanKey::Computed(j) if self.computed[j].formula != PENDING => self.say_definitions(),
+            _ => self.formulas_follow(k, name),
+        }
         match k {
             ChanKey::Analog(i) => self.osc.analog[i].id = name.to_string(),
             ChanKey::Digital(i) => self.osc.digital[i].id = name.to_string(),
             ChanKey::Axis(_) => return,
+            // A computed channel: an alias of its definition, which keeps its name (#256). The combined lanes know it as shown.
+            ChanKey::Computed(j) if self.computed[j].formula != PENDING => {
+                let c = &mut self.computed[j];
+                let def = c.def_name().to_string();
+                let old = std::mem::replace(&mut c.name, name.to_string());
+                c.key = Some(def).filter(|d| d != name);
+                self.members_called(&old, name);
+            }
             // A pasted lane: its pasted channel is renamed along, so the paste keeps its link (the two are found by bit 14).
             ChanKey::Computed(j) => {
                 self.computed[j].name = name.to_string();

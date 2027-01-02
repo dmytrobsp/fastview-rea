@@ -317,7 +317,7 @@ impl App {
         let name = |long: &str, short: &str| tr(if look.wide { long } else { short });
         let labels = [name("dw-periods", "dw-periods-short"), name("dw-harmonics-count", "dw-harmonics-short")];
         let most = if doc.is_some() { [limits.periods, limits.harmonics(o.freq_periods)] } else { [1; 2] };
-        let widths = [0, 1].map(|k| numfield::width(&ctx, &labels[k], most[k]));
+        let widths = [0, 1].map(|k| NumberField::whole(&labels[k], 1, most[k]).width(&ctx));
         let items = [
             button(&icons::channels, "diag-channels", "dw-channels-tip", None, ListId::Channels),
             visor.item(&visor_icon, "dw-visor", doc.is_some()),
@@ -365,9 +365,9 @@ impl App {
         let cmds: [fn(usize) -> DiagCmd; 2] = [DiagCmd::FreqPeriods, DiagCmd::FreqHarmonics];
         for (k, (title, tip, value)) in texts.into_iter().enumerate() {
             let tip = if doc.is_some() { tr_args("dw-field-range", &[("tip", tr(tip).into()), ("max", (most[k] as i64).into())]) } else { tr(tip) };
-            let field = NumberField { label: &labels[k], value, max: most[k], enabled: doc.is_some(), tip: (&tr(title), &tip) };
-            set[k] = numfield::show(&mut ui.new_child(egui::UiBuilder::new().max_rect(bar_rect)), field_id(uid, doc, k), bar.fields[k], &field);
-            typed = typed.or_else(|| numfield::typed(&ctx, field_id(uid, doc, k), &field).map(cmds[k]));
+            let field = NumberField { enabled: doc.is_some(), tip: (&tr(title), &tip), ..NumberField::whole(&labels[k], value, most[k]) };
+            set[k] = numfield::show(&mut ui.new_child(egui::UiBuilder::new().max_rect(bar_rect)), field_id(uid, doc, k), bar.fields[k], &field).and_then(|v| v.change(value));
+            typed = typed.or_else(|| numfield::typed(&ctx, field_id(uid, doc, k), &field).map(|v| cmds[k](v as usize)));
         }
         self.diag_frame(ui, p, bar_rect, content, a.diagram);
         self.bar_act(&ctx, p, bar);
