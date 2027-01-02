@@ -196,17 +196,22 @@ impl ViewDrags {
     /// Is a pointer drag begun in a record's view under way (a grip, a visor, a comment, the zoom rectangle, a stretch of time, a
     /// pasted lane in time, the channel drag's arming)? Every field is named, so that a new one is decided on here.
     pub fn under_way(&self) -> bool {
+        self.time_zoom.as_ref().is_some_and(|z| z.live) || self.left_under_way()
+    }
+
+    /// [`Self::under_way`] of the left button's drags: all but the stretch of time.
+    pub fn left_under_way(&self) -> bool {
         let ViewDrags {
             rect_zoom,
             comment_drag,
             vizir_drag,
             lane_resize,
             panel_resize,
-            time_zoom,
             merge_drag,
             stats_drag_arm,
-            // A press, which the drag's arming follows; what goes with a drag, the scrolling of a channel drag under way (egui's own drag), the in-place edits.
+            // A press, which the drag's arming follows; the right button's drag; what goes with a drag, the scrolling of a channel drag under way (egui's own drag), the in-place edits.
             pressed_row: _,
+            time_zoom: _,
             vizir_from: _,
             snapped: _,
             drag_doc: _,
@@ -223,7 +228,6 @@ impl ViewDrags {
             || panel_resize.is_some()
             || vizir_drag.is_some()
             || comment_drag.is_some()
-            || time_zoom.as_ref().is_some_and(|z| z.live)
             || merge_drag.is_some()
             || stats_drag_arm.is_some()
             || matches!(rect_zoom, RectZoom::Dragging { .. })

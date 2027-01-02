@@ -499,3 +499,49 @@ fn a_notch_in_goes_about_the_middle_when_no_visor_is_seen() {
     }
     assert_eq!(h.doc().xscale, Some(1.0));
 }
+
+/// The window's focus lost during the drag ends it: nothing is zoomed, and the release opens no menu.
+#[test]
+fn the_focus_lost_ends_the_drag() {
+    crate::dpi::set(96);
+    let mut h = lanes_of(2000, 100, 5.0);
+    let (from, to) = (at(&h, UA, 150.0), at(&h, UA, 230.0));
+    let was = (kept(&h), span(&h));
+    take(&mut h, from, to);
+    h.frame(vec![egui::Event::WindowFocused(false)]);
+    h.frame(vec![egui::Event::WindowFocused(true), egui::Event::PointerMoved(to)]);
+    assert!(bands(&h).is_empty() && !h.app.drags.under_way());
+    let_go(&mut h, to);
+    assert_eq!((kept(&h), span(&h)), was);
+    assert!(h.app.lane_menu.is_none() && h.app.drags.time_zoom.is_none());
+}
+
+/// A second press of the right button while one is held (the release was lost) ends the drag without a zoom: with Ctrl another one
+/// begins there, without it the press is a plain one.
+#[test]
+fn a_second_press_ends_the_drag() {
+    crate::dpi::set(96);
+    let mut h = lanes_of(2000, 100, 5.0);
+    let (from, to) = (at(&h, UA, 150.0), at(&h, UA, 230.0));
+    let was = (kept(&h), span(&h));
+    take(&mut h, from, to);
+    h.frame(vec![right(to, true, Modifiers::CTRL)]);
+    assert!(bands(&h).is_empty(), "the first one is over");
+    let_go(&mut h, to);
+    assert_eq!((kept(&h), span(&h)), was, "and zooms nothing");
+
+    take(&mut h, from, to);
+    h.frame(vec![right(to, true, Modifiers::CTRL)]);
+    let end = at(&h, UA, 260.0);
+    h.frame(vec![egui::Event::PointerMoved(end)]);
+    let_go(&mut h, end);
+    fills(&h, 230, 260, "from the second press");
+
+    let mut h = lanes_of(2000, 100, 5.0);
+    take(&mut h, from, to);
+    h.held = Modifiers::NONE;
+    h.frame(vec![right(to, true, Modifiers::NONE)]);
+    assert!(!h.app.drags.under_way());
+    let_go(&mut h, to);
+    assert_eq!((h.doc().aux_cursor, h.doc().v_shown[1], span(&h)), (230, true, (100, Some(0.2))), "В2");
+}

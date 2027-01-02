@@ -71,18 +71,25 @@ impl App {
         let (lv, doc) = (inp.lv, inp.lv.fr.doc);
         let pass = ui.ctx().cumulative_pass_nr();
         // In a slow frame the button goes up, or up and down, and the pointer moves on: the release's own place counts.
-        let (down, ups, pos) = ui.input(|i| {
-            let ups: Vec<Pos2> = i.events.iter().filter_map(|e| match e {
-                egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed: false, .. } => Some(*pos),
+        let (down, ups, pos, again, left) = ui.input(|i| {
+            let of_right = || i.events.iter().filter_map(|e| match e {
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, .. } => Some((*pos, *pressed)),
                 _ => None,
-            }).collect();
-            (i.pointer.secondary_down(), ups, i.pointer.latest_pos())
+            });
+            let ups: Vec<Pos2> = of_right().filter(|e| !e.1).map(|e| e.0).collect();
+            let left = i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false)));
+            (i.pointer.secondary_down(), ups, i.pointer.latest_pos(), of_right().next().is_some_and(|e| e.1), left)
         });
-        let kept = self.drags.time_zoom.clone().filter(|z| inp.time_press.is_none() || z.live && z.of(doc));
+        // A press while the button is held: its release was lost, and with it the stretch.
+        if again && inp.time_press.is_none() && self.drags.time_zoom.as_ref().is_some_and(|z| z.of(doc)) {
+            actions.push(Act::TimeZoom(None));
+            return;
+        }
+        let kept = self.drags.time_zoom.clone().filter(|z| inp.time_press.is_none() || !again && z.live && z.of(doc));
         let begun = kept.is_none();
         let new = |p: Pos2| {
             let row = lv.fr.rows.iter().zip(&lv.fr.tops).find(|(r, &t)| p.y >= t && p.y < t + r.h);
-            TimeZoom { doc: doc.serial, lane: row.map(|(r, _)| r.key), at: p.x, from: lv.seen_sample(p.x), x: p.x, state: state(doc), seen: pass, live: !inp.primary_down && !self.drags.under_way() }
+            TimeZoom { doc: doc.serial, lane: row.map(|(r, _)| r.key), at: p.x, from: lv.seen_sample(p.x), x: p.x, state: state(doc), seen: pass, live: !inp.primary_down && !self.drags.left_under_way() }
         };
         let Some(mut z) = kept.or_else(|| inp.time_press.map(new)) else { return };
         let away = pass > z.seen + 1;
@@ -93,8 +100,8 @@ impl App {
             }
             return;
         }
-        // Another step of the history, another tab in front, a menu, a dialog: nothing is zoomed any more.
-        z.live &= !away && z.state == state(doc) && !inp.menu_busy && !self.slots.modal_up && self.slots.sysdlg.is_none();
+        // Another step of the history, another tab in front, a menu, a dialog, another window: nothing is zoomed any more.
+        z.live &= !away && !left && z.state == state(doc) && !inp.menu_busy && !self.slots.modal_up && self.slots.sysdlg.is_none();
         z.seen = pass;
         let up = if begun { ups.last().filter(|_| !down) } else { ups.first() };
         z.x = up.copied().or(pos).map_or(z.x, |p| p.x);
