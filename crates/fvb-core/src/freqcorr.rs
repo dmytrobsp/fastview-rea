@@ -317,6 +317,37 @@ pub fn sliding_phasors(corr: Option<FreqCorr<'_>>, ch: usize, x: &[f64], n: usiz
     }
 }
 
+/// Turns the phasors `z` of channel `ch`, whose samples were taken `skew` seconds after the record's times ([`Oscillogram::counted_skew`]),
+/// back to these times: each by 2π·f·skew, `f` the frequency it is of, the measured one under the correction, else `nominal`
+/// ([`Oscillogram::window_freq`]). A skew of 0 leaves every bit (#467).
+pub fn turn_back(corr: Option<FreqCorr<'_>>, ch: usize, z: &mut [Complex64], skew: f64, nominal: f64) {
+    if skew == 0.0 {
+        return;
+    }
+    let corr = corr.and_then(|c| c.for_chan(ch));
+    let turn = |f: f64| {
+        let a = 2.0 * std::f64::consts::PI * f * skew;
+        Complex64::new(crate::trig::cos(a), -crate::trig::sin(a))
+    };
+    let (mut of, mut by) = (nominal, turn(nominal));
+    for (k, z) in z.iter_mut().enumerate() {
+        let f = corr.map_or(nominal, |c| c.f_at(k).unwrap_or(c.nominal));
+        if f != of {
+            (of, by) = (f, turn(f));
+        }
+        *z *= by;
+    }
+}
+
+/// [`sliding_phasors`] of analog channel `ch` of `osc` over `x`, turned back by its skew. `corr`: the record's.
+pub fn channel_phasors(osc: &Oscillogram, corr: Option<FreqCorr<'_>>, ch: usize, x: &[f64]) -> crate::signal::Phasors {
+    let own = osc.analog.get(ch).map_or(0.0, |c| c.own_rate);
+    let corr = corr.map(|c| c.at_rate(own));
+    let mut z = sliding_phasors(corr, ch, x, osc.period_of(own).max(2));
+    turn_back(corr, ch, &mut z, osc.counted_skew(ch), osc.window_freq(own));
+    z
+}
+
 /// The RMS series of analog channel `ch` over one period (`rms(i, 1)`).
 pub fn sliding_rms(corr: Option<FreqCorr<'_>>, ch: usize, x: &[f64], n: usize) -> Vec<f64> {
     match corr.and_then(|c| c.for_chan(ch)) {

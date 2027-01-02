@@ -277,11 +277,13 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
         extra_freq: Vec::new(),
         text_enc: None,
         text_bom: false,
+        common_skew: 0.0,
         as_0_11: false,
     };
     // The loader rebuilds the frequency candidates, which
     // selects the first one.
     let mut rec = rec;
+    rec.common_skew = rec.analog.first().map(|c| c.skew).filter(|s| rec.analog.iter().all(|c| c.skew == *s)).unwrap_or(0.0);
     crate::freqcorr::refresh_selection(&mut rec);
     Ok((rec, fmt))
 }

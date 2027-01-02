@@ -84,6 +84,9 @@ pub struct ClipChannel {
     /// `show_flags`: how the channel shows its values, by the bits of a `.set`'s `ShowFlags` ([`VIEW_FLAGS`] of them),
     /// only while not plain. The `data` are the file's values all the same.
     pub show_flags: u32,
+    /// `skew`: how much later than the record's times its samples were taken, µs ([`crate::Oscillogram::counted_skew_us`]), only
+    /// where that is not 0. An older release does not read it (#467).
+    pub skew: f64,
     pub record_start_date: String,
     pub record_start_time: String,
     pub duration_ms: String,
@@ -223,6 +226,9 @@ impl ClipRecord {
             if c.show_flags & VIEW_FLAGS != 0 {
                 n.set("show_flags", &(c.show_flags & VIEW_FLAGS).to_string());
             }
+            if c.skew != 0.0 {
+                n.set("skew", &fmt_exact(c.skew));
+            }
             n.set("record_start_date", &c.record_start_date);
             n.set("record_start_time", &c.record_start_time);
             n.set("duration_milli_sec", &c.duration_ms);
@@ -316,6 +322,7 @@ impl ClipRecord {
                 name_color: c.attrs.contains_key("name_color").then(|| wtoi(&g("name_color")) as u32),
                 name_format: g("name_format").trim().parse::<i32>().ok().filter(|b| (0..=7).contains(b)).unwrap_or(0),
                 show_flags: g("show_flags").trim().parse::<u32>().unwrap_or(0) & VIEW_FLAGS,
+                skew: wtof(&g("skew")),
                 record_start_date: g("record_start_date"),
                 record_start_time: g("record_start_time"),
                 duration_ms: g("duration_milli_sec"),
