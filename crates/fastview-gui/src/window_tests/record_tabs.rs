@@ -112,20 +112,23 @@ fn record_tabs_are_28_high_and_as_wide_as_their_names() {
     }
 }
 
-/// The names of the tabs behind, those with numbers and those without, stand on one line to the pixel, about 18.5 down as drawn.
-/// (A tab in front has another face, whose line may round to the next pixel.)
+/// The names of all tabs, those with numbers and those without, the front one in its semibold too, stand on one line to the
+/// pixel, about 18.5 down as drawn: a name does not move up or down when its tab comes to the front.
 #[test]
-fn names_with_numbers_and_without_stand_on_one_line() {
+fn all_names_stand_on_one_line() {
     for d in [96, 120, 144, 168, 192] {
         dpi::with_dpi(d, || {
-            let mut w = named(&["rec_07.cfg", "front.cfg", "demo_fault.cfg", "Т-1 диф.cfg", "запис.cff"], 1);
-            let tabs = w.app.geo.doc_tab_rects.clone();
-            let feet: Vec<f32> = tabs.into_iter().map(|r| {
-                let t = drawn_name(&mut w, r);
-                t.pos.y + crate::widgets::text::baseline(&w.ctx, &t.galley) - r.top()
-            }).collect();
-            assert!(feet.iter().all(|f| (f - 18.5 * dpi::k()).abs() < 1.5), "{d} dpi: {feet:?}");
-            assert!([2, 3, 4].into_iter().all(|k| feet[k] == feet[0]), "{d} dpi: {feet:?}");
+            let mut line = None;
+            for front in 0..5 {
+                let mut w = named(&["rec_07.cfg", "front.cfg", "demo_fault.cfg", "Т-1 диф.cfg", "запис.cff"], front);
+                let tabs = w.app.geo.doc_tab_rects.clone();
+                let feet: Vec<f32> = tabs.into_iter().map(|r| {
+                    let t = drawn_name(&mut w, r);
+                    t.pos.y + crate::widgets::text::baseline(&w.ctx, &t.galley) - r.top()
+                }).collect();
+                let line = *line.get_or_insert(feet[0]);
+                assert!((line - 18.5 * dpi::k()).abs() < 1.5 && feet.iter().all(|f| *f == line), "{d} dpi, {front} in front: {feet:?}, {line}");
+            }
         });
     }
 }

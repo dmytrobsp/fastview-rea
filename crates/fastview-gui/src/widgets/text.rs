@@ -185,10 +185,10 @@ pub(crate) fn baseline(ctx: &egui::Context, label: &egui::Galley) -> f32 {
     glyph.pos.y + face(ctx, &label.job.sections[glyph.section_index as usize].format.font_id).1
 }
 
-/// How far under the middle of a place labels side by side have their [`baseline`], so that those with numbers and those
-/// without stand on one line: that of words (`strong`: semibold ones) in the middle of a row with room for words and numbers.
-pub(crate) fn line_under_middle(ctx: &egui::Context, size: f32, strong: bool) -> f32 {
-    let (words, numbers) = if strong { (bold_id(ctx, size), mono_bold(ctx, size)) } else { (FontId::proportional(size), FontId::monospace(size)) };
+/// How far under the middle of a place labels side by side have their [`baseline`], so that those with numbers, those without
+/// and a semibold one stand on one line: that of plain words in the middle of a row with room for words and numbers.
+pub(crate) fn line_under_middle(ctx: &egui::Context, size: f32) -> f32 {
+    let (words, numbers) = (FontId::proportional(size), FontId::monospace(size));
     let px = ctx.pixels_per_point();
     let [words_h, numbers_h] = [&words, &numbers].map(|f| ctx.fonts(|fonts| fonts.layout_no_wrap("1".into(), f.clone(), Color32::WHITE).size().y));
     let row = (words_h.max(numbers_h) * px + 2.0).ceil() / px;
