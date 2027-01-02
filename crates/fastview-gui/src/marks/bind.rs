@@ -46,13 +46,14 @@ impl MarksStep {
     /// The step's other side in the document `d`, for an undo (`back`) or a redo.
     pub(crate) fn put(&self, d: &mut Doc, back: bool) {
         let (side, left) = if back { (&self.before, &self.after) } else { (&self.after, &self.before) };
-        d.marks.retain(|m| !left.iter().any(|l| l.mark.id.same(m.id)) || side.iter().any(|s| s.mark.id.same(m.id)));
-        for s in side {
-            // (A computed channel deleted in the formula editor since is not there: the mark stays as it is, or away.)
-            let Some(m) = d.back_on(s) else { continue };
+        // (A computed channel that the mark is on there may have been deleted in the formula editor since. Then the mark is away on
+        // that side, as it went with the channel; the way back brings it again.)
+        let coming: Vec<(usize, Mark)> = side.iter().filter_map(|s| Some((s.at, d.back_on(s)?))).collect();
+        d.marks.retain(|m| !left.iter().any(|l| l.mark.id.same(m.id)) || coming.iter().any(|c| c.1.id.same(m.id)));
+        for (at, m) in coming {
             match d.marks.iter_mut().find(|o| o.id.same(m.id)) {
                 Some(o) => *o = m,
-                None => d.marks.insert(s.at.min(d.marks.len()), m),
+                None => d.marks.insert(at.min(d.marks.len()), m),
             }
         }
         d.comment_hot = None;

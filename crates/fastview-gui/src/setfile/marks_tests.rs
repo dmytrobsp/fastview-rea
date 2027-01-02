@@ -252,6 +252,34 @@ fn a_change_of_the_marks_is_one_step() {
     assert!(app.docs[0].marks.is_empty());
 }
 
+/// A mark moved on to a formula channel and from it, and that one deleted in the formula editor: where the mark was on it, it is
+/// away, on the way back it is there again, and back and forth gives the same.
+#[test]
+fn a_mark_that_was_on_a_deleted_formula_channel() {
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+    let on = |k| crate::marks::Under { chan: k, mode: ValueMode::Instant, value: Some(1.0) };
+    for k in [Analog(0), Computed(0), Analog(1)] {
+        app.docs[0].mark_step(|m| if m.is_empty() { m.push(Mark::level(k, 1.0, 1, 9)) } else { m[0].drag(4, 0, Some(on(k))) });
+    }
+    app.docs[0].mark_step(|m| m.push(Mark::moment_at(Computed(0), 7)));
+    app.docs[0].removing_channels(|d| d.computed.clear());
+    app.docs[0].channels_changed();
+    let now = |app: &App| app.docs[0].marks.iter().flat_map(|m| m.chans()).collect::<Vec<_>>();
+    let sides = [vec![], vec![Analog(0)], vec![], vec![Analog(1)], vec![Analog(1)]];
+    assert_eq!(now(&app), sides[4]);
+    for _ in 0..2 {
+        for s in sides[..4].iter().rev() {
+            app.undo();
+            assert_eq!(now(&app), *s);
+        }
+        for s in &sides[1..] {
+            app.redo();
+            assert_eq!(now(&app), *s);
+        }
+    }
+}
+
 /// A mark put on after a paste, moved after the merge: each undo is made at the times it was done at.
 #[test]
 fn the_steps_of_marks_and_a_merge() {
