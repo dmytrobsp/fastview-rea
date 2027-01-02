@@ -15,7 +15,8 @@ views fault records (COMTRADE), computes and analyses channels, and plots protec
 sample drawn, value modes per channel (instantaneous, RMS, first harmonic), invert / remove DC / ADC counts, channel
 groups, display limits (the range a channel is drawn in, set for all the selected ones at once), five visors with
 their readouts in the status bar (a vertical one jumps to the changes of a selected discrete channel, a horizontal one, if
-so chosen, to the peaks of a curve; Alt frees them), comments (a moment, a level line, an area), rectangle zoom, and added time axes that
+so chosen, to the peaks of a curve; Alt frees them), comments (a moment, a level line, an area), rectangle zoom, a stretch of time
+selected with Ctrl and the right button that fills the whole width, and added time axes that
 count from the record's start, the trigger or a visor. Channels and axes are dragged by their names into any order,
 several selected ones together, the discrete ones among the analog ones too. Ctrl+A selects the channels of a kind (analog or discrete),
 Ctrl+Shift+A those of the selected quantity. Channels can be deleted, with the ones computed from them or with these left

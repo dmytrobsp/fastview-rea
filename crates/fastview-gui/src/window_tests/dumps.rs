@@ -854,6 +854,63 @@ fn snap_dump() {
     }
 }
 
+/// `FV_TIME_ZOOM_DUMP=<folder>`: the lanes of the drawing of the stretch of time selected by Ctrl + the right button (#358) at 100
+/// and 150 %: `band` (the button held), `back` (dragged to the left), `after` (let go), `close` (a stretch of six samples let go).
+#[test]
+fn time_zoom_dump() {
+    let Ok(dir) = std::env::var("FV_TIME_ZOOM_DUMP") else { return };
+    let _lang = i18n::isolate();
+    let fonts = app_fonts();
+    // Four pixels a millisecond, of four samples: a fault from 62 ms to 168 ms.
+    let n = 1200;
+    let mut cfg = String::from("SYN,1,1999\n3,3A,0D\n");
+    for (i, (name, phase, unit)) in [("Ia Л-1", "A", "А"), ("Ua СШ-1", "A", "В"), ("Ub СШ-1", "B", "В")].iter().enumerate() {
+        cfg += &format!("{},{name},{phase},,{unit},0.001,0,0,-9999999,9999999,1,1,S\n", i + 1);
+    }
+    cfg += &format!("50\n1\n4000,{n}\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
+    let mut dat = String::new();
+    for k in 0..n {
+        let t = k as f64 / 4.0;
+        let wave = |deg: f64| (std::f64::consts::TAU * t / 20.0 + deg.to_radians()).sin();
+        let (fault, after) = ((62.0..168.0).contains(&t), t >= 168.0);
+        let ia = if after { 0.0 } else if fault { 9.0 * (1.0 - (t - 62.0) / 900.0) * wave(60.0) } else { 2.0 * wave(30.0) };
+        dat += &format!("{},{},{},{},{}\n", k + 1, k * 250, (ia * 1e3).round(), (if fault { 24.0 } else { 58.0 } * wave(10.0) * 1e3).round(), (58.0 * wave(-110.0) * 1e3).round());
+    }
+    for (pct, dpi) in [(100, 96), (150, 144)] {
+        for state in ["band", "back", "after", "close"] {
+            dpi::set(dpi);
+            let mut app = App::new();
+            app.add_doc(app::Doc::new(fvb_core::comtrade::parse(&cfg, dat.as_bytes()).expect("the synthetic record"), "zoom".into()));
+            let d = app.active_doc_mut().unwrap();
+            (d.first, d.xscale, d.y_analog, d.diff_band, d.show_grid) = (0, Some(0.04), 112.0, false, true);
+            (d.main_cursor, d.aux_cursor, d.v_shown, d.v1_placed) = (336, 784, [true, true, false], true);
+            d.chans.iter_mut().for_each(|c| c.stats = app::StatRows { rms: true, ..Default::default() });
+            d.set_panel_w(Some(250.0));
+            d.selection = [app::ChanKey::Analog(0)].into();
+            let size = Vec2::new(dpi::s(1210.0), dpi::s(366.0 + 16.0));
+            let left = laneheader::panel_width_set(app.active_doc().unwrap(), size.x, app.active_doc().unwrap().panel_w);
+            let ms = |t: f32| Pos2::new(left + dpi::s(4.0 * t), dpi::s(50.0));
+            let (from, to) = match state {
+                "back" => (ms(110.0), ms(50.0)),
+                "close" => (ms(62.0), ms(63.5)),
+                _ => (ms(50.0), ms(110.0)),
+            };
+            let ctrl = egui::Modifiers::CTRL;
+            let button = |at, down| event::button_mod(at, egui::PointerButton::Secondary, down, ctrl);
+            let mut passes: Vec<Vec<egui::Event>> = vec![vec![], vec![], vec![egui::Event::PointerMoved(from)], vec![button(from, true)], vec![egui::Event::PointerMoved(to)], vec![]];
+            if state == "after" || state == "close" {
+                passes.extend([vec![button(to, false)], vec![], vec![]]);
+            }
+            let c = raster::render_input(size, 1.0, Some(&fonts), passes, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.lanes_ui(ui));
+            });
+            dpi::set(96);
+            let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            std::fs::write(std::path::Path::new(&dir).join(format!("{state}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+        }
+    }
+}
+
 /// `FV_DIAGRAM_DUMP=<folder>`: the vector diagram's window (#530) in every state of its layout, at 100 % and 165 %, a
 /// synthetic record's channels in it: `<state>-<pct>.png`. `window…` its content in a window of its own, `docked…` the
 /// whole main window. `FV_DIAGRAM_ONLY=<text>`: the states with that in their name.
