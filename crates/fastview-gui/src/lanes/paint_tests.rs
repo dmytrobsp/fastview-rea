@@ -366,10 +366,10 @@ fn a_marker_click_turns_off_its_channel_only() {
     assert_eq!(h.doc().chans[0].mode, ValueMode::Rms);
     assert_eq!(h.doc().chans[2].mode, ValueMode::Rms);
     // First-harmonic mode shows no RMS marker; a click where it would be does not set RMS.
-    h.app.active_doc_mut().unwrap().chans[1].mode = ValueMode::FirstHarmonic;
+    h.app.active_doc_mut().unwrap().chans[1].mode = ValueMode::H1;
     assert!(!crate::laneheader::marker_on(h.doc(), &[ChanKey::Analog(1)], Marker::Rms), "RMS is on only in RMS mode");
     h.app.lane_marker(&[ChanKey::Analog(1)], Marker::Rms);
-    assert_eq!(h.doc().chans[1].mode, ValueMode::FirstHarmonic, "a marker that is not on does nothing");
+    assert_eq!(h.doc().chans[1].mode, ValueMode::H1, "a marker that is not on does nothing");
 }
 
 /// A marker appears with its flag and goes with it; the ones shown pack to the right edge in the order -DC, -1,
@@ -482,7 +482,7 @@ fn the_state_chips_show_only_while_on() {
     let k = [ChanKey::Analog(0)];
     assert!(chips(h.doc(), &k).is_empty());
     let d = h.app.active_doc_mut().unwrap();
-    d.chans[0].mode = ValueMode::FirstHarmonic;
+    d.chans[0].mode = ValueMode::H1;
     d.chans[0].adc_counts = true;
     assert_eq!(chips(h.doc(), &k), ["H1", "#"]);
 }

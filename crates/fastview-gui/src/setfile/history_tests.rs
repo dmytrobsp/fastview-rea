@@ -774,7 +774,7 @@ pub(super) fn fresh(app: &mut App, what: &str) {
         let d = &app.docs[0];
         let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
         let analog = (0..d.osc.analog.len()).map(|i| (d.osc.analog[i].id.clone(), d.chans[i].mode, bits(&d.flagged.analog[i].samples)));
-        let computed = d.computed.iter().map(|c| (format!("{}={}", c.name, c.formula), c.mode, bits(c.shown_series())));
+        let computed = d.computed.iter().enumerate().map(|(j, c)| (format!("{}={}", c.name, c.formula), c.mode, bits(&d.series_of(ChanKey::Computed(j)))));
         analog.chain(computed).collect::<Vec<_>>()
     };
     let was = seen(app);
@@ -928,7 +928,8 @@ fn another_channel_of_the_name_is_another_channel() {
 /// what the undo and the redo find unchanged they put back.
 #[test]
 fn a_mode_chosen_since_a_combining_stays() {
-    use ValueMode::{FirstHarmonic as H1, Instant, Rms};
+    use ValueMode::{Instant, Rms};
+    const H1: ValueMode = ValueMode::H1;
     let set = |app: &mut App, keys: &[usize], m: ValueMode| {
         app.docs[0].selection = keys.iter().map(|&i| Analog(i)).collect();
         app.docs[0].set_mode_selected(m);

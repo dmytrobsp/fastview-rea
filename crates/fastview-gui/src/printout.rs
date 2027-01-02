@@ -588,6 +588,7 @@ impl App {
             // A margin rectangle with no width or height has no slice (an empty R holds no picture).
             PageKind::Osc(_) if rdev.width() < 1.0 || rdev.height() < 1.0 => scene.layers.push(decor(self)),
             PageKind::Osc(slice) => {
+                self.docs[job.di].finish_harmonics();
                 scene.layers.push(decor(self));
                 scene.layers.push(scene::flat(flat.as_ref(), size, vec![egui::Shape::rect_filled(Rect::from_min_size(rdev.min, Vec2::new(rw as f32, rh as f32)), 0.0, Color32::WHITE)]));
                 // The slice at `ppp` px a point, printed as vector (sharp at any printer resolution).
@@ -677,6 +678,9 @@ impl App {
     /// the screen's resolution — what Copy blits into its EMF.
     pub fn view_picture(&mut self) -> Option<Canvas> {
         let (full, client) = self.geo.view_rects?;
+        if let Some(d) = self.active_doc() {
+            d.finish_harmonics();
+        }
         let fonts = self.print.fonts.clone();
         let saved = (self.lane_menu.take(), self.drags.rename_edit.take(), self.drags.level_edit.take());
         let ppp = self.geo.ppp;

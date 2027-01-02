@@ -939,6 +939,18 @@ fn a_rounded_zero_has_no_sign_in_the_parts() {
     assert_eq!([of(-0.0001, 5.0), of(5.0, -0.0001), of(-0.0, -0.0), of(-1.5, -2.5)], ["0.000+j5.000", "5.000+j0.000", "0.000+j0.000", "-1.500-j2.500"]);
 }
 
+/// #703: what reads 0 has no angle, in the window's table and on paper; the smallest value has one.
+#[test]
+fn a_zero_has_no_angle() {
+    let _g = crate::i18n::isolate();
+    let of = |re: f64, im: f64| {
+        let unit = fvb_core::units::Shown::file("Ohm", false);
+        let l = Locus { name: String::new(), label: String::new(), unit, color: egui::Color32::RED, power: false, pts: Vec::new(), c1: [re, im], c2: [0.0; 2], lacks: false, broken: false, markers: true, pair_units: None };
+        (cells(&l, 2)[1].clone(), crate::diagram_ui::circle_cells(&l, 2)[1].clone())
+    };
+    assert_eq!([of(0.0, 0.0), of(-0.0, 0.0), of(0.0, 1e-9)], [("—", "—"), ("—", "—"), ("90.00°", "90.00º")].map(|(a, b)| (a.to_string(), b.to_string())));
+}
+
 /// A value whose text rounds to 1000 has the next prefix in the table, on paper, in the cell and at the axes.
 #[test]
 fn a_number_rounded_to_1000_has_the_next_prefix() {

@@ -27,12 +27,17 @@ pub enum Quantity {
     Adc,
 }
 
+/// The kind of a range in percents. It says nothing of the channel's own values, nor does one of these of percents: of the two
+/// sorts each is kept, and not used, while the channel shows the other.
+pub(crate) const PERCENT: u8 = 3;
+
 /// The kind a [`Window`] keeps of the display mode it was set in.
 fn kind_of(m: ValueMode) -> u8 {
     match m {
         ValueMode::Instant => 0,
         ValueMode::Rms => 1,
-        ValueMode::FirstHarmonic => 2,
+        ValueMode::Harmonic(h) if h.percent() => PERCENT,
+        ValueMode::Harmonic(_) => 2,
     }
 }
 
@@ -109,6 +114,11 @@ impl Doc {
     /// How channel `k` shows its stored values; `None` for a discrete channel and a pasted lane not merged yet, which
     /// have no limits.
     fn scale_of(&self, k: ChanKey) -> Option<Scale> {
+        let pasted = matches!(k, ChanKey::Computed(j) if self.pending_of(j).is_some());
+        if self.shows_percent(k) && !pasted {
+            // No ratio, count or sign has a part in a percent.
+            return Some(Scale { mode: self.mode_of(k), mul: 1.0, div: 1.0, off: 0.0, invert: false, extra: 0.0 });
+        }
         match k {
             ChanKey::Analog(i) => {
                 let (ch, v) = (self.osc.analog.get(i)?, self.chans.get(i)?);
@@ -155,7 +165,7 @@ impl Doc {
     /// The range set for channel `k` in the values it shows now, after the rule of its display mode
     /// ([`Window::in_mode`]); `None`: it is drawn in its own range.
     pub fn shown_window(&self, k: ChanKey) -> Option<(f64, f64)> {
-        let (w, s) = (self.window_of(k)?, self.scale_of(k)?);
+        let (w, s) = (self.window_of(k).filter(|w| (w.kind == PERCENT) == self.shows_percent(k))?, self.scale_of(k)?);
         s.shown(w.in_mode(s.mode == ValueMode::Instant))
     }
 
@@ -181,6 +191,9 @@ impl Doc {
     /// The quantity channel `k` shows; `None` for a discrete channel.
     pub fn quantity_of(&self, k: ChanKey) -> Option<Quantity> {
         let measured = self.measured_of(k)?;
+        if self.shows_percent(k) {
+            return Some(Quantity::Unit { canon: "%".into(), per_second: false });
+        }
         let adc = match k {
             ChanKey::Analog(i) => self.chans.get(i)?.adc_counts,
             ChanKey::Computed(j) => self.computed.get(j)?.adc_counts,
@@ -210,6 +223,7 @@ impl Doc {
     /// a formula's in the unit it names (1000 for one in kilovolts).
     pub fn quantity_scale(&self, k: ChanKey) -> f64 {
         match k {
+            _ if self.shows_percent(k) => 1.0,
             ChanKey::Computed(j) if !self.computed[j].adc_counts => fvb_core::units::normalize(self.computed[j].unit.trim()).mult,
             _ => 1.0,
         }
@@ -231,7 +245,7 @@ impl Doc {
                 self.shown_samples(i).iter().enumerate().any(|(s, v)| !v.is_nan() && missing.get(s) != Some(&true))
             }
             ChanKey::Computed(j) => {
-                let (lo, hi) = self.computed.shown_range(j).finite;
+                let (lo, hi) = self.computed_range(j).finite;
                 lo <= hi
             }
             ChanKey::Digital(_) | ChanKey::Axis(_) => false,
@@ -255,9 +269,10 @@ impl Doc {
         }
     }
 
-    /// The unit analog-kind channel `k` shows its values in now: none in ADC counts.
+    /// The unit analog-kind channel `k` shows its values in now: none in ADC counts, percent in a harmonic's percents.
     pub fn shown_unit_of(&self, k: ChanKey) -> Shown {
         match k {
+            _ if self.shows_percent(k) => Shown::file("%", false),
             ChanKey::Analog(i) => crate::lanes::analog_unit(self, i),
             ChanKey::Computed(j) if !self.computed[j].adc_counts => Shown::computed(&self.computed[j].unit),
             _ => Shown::default(),
@@ -383,7 +398,7 @@ mod tests {
     /// primary values and between values and ADC counts, and coming back gives the very same numbers.
     #[test]
     fn a_zoomed_curve_stays_in_its_range_through_primary_values_and_adc_counts() {
-        for (mode, invert, dc) in [(ValueMode::Instant, false, false), (ValueMode::Instant, true, true), (ValueMode::Rms, false, false), (ValueMode::Rms, true, true), (ValueMode::FirstHarmonic, true, false)] {
+        for (mode, invert, dc) in [(ValueMode::Instant, false, false), (ValueMode::Instant, true, true), (ValueMode::Rms, false, false), (ValueMode::Rms, true, true), (ValueMode::H1, true, false)] {
             let mut app = scaled_app();
             sel(&mut app, &[ChanKey::Analog(0)]);
             for (on, f) in [(invert, ChanFlag::Invert), (dc, ChanFlag::RemoveDc)] {
@@ -459,7 +474,7 @@ mod tests {
         let mut app = scaled_app();
         app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
         let d = app.active_doc_mut().unwrap();
-        for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::FirstHarmonic] {
+        for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::H1] {
             for bits in 0..16 {
                 let v = &mut d.chans[0];
                 (v.mode, v.primary, v.adc_counts, v.invert, v.remove_dc) = (mode, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0);

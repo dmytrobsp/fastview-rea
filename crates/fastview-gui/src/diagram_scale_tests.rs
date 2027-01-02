@@ -268,23 +268,23 @@ fn the_copied_picture_of_a_diagram_follows_the_screen() {
 /// flagged, a pair of each kind, the readouts on, the first visor placed; the planes without their names (new in 0.11.0,
 /// #532). The empty circle changed there: ohms alone where watts stood beside them. The filled differential at 96 dpi changed
 /// by one grey level on 8 pixels of its texts: its page is painted moved to quadrant I from the first pass on. The filled
-/// frequency pictures changed in 0.12.0 (#622): «—» for the percentages of no fundamental, nothing else. `FV_GOLDEN=1` prints
-/// the rows.
+/// frequency pictures changed in 0.12.0 (#622): «—» for the percentages of no fundamental, nothing else; so did the filled vector
+/// and circle (#703): «—» for the angles of what reads 0 at the first sample. `FV_GOLDEN=1` prints the rows.
 #[test]
 fn the_copied_pictures_are_unchanged() {
     const GOLDEN: &[(u32, usize, bool, u64)] = &[
         (96, 0, false, 8724991825277460438),
-        (96, 0, true, 7775405942895369303),
+        (96, 0, true, 16563000437959367569),
         (96, 1, false, 2314199872657860816),
-        (96, 1, true, 13600092675142501120),
+        (96, 1, true, 17621949670585440648),
         (96, 2, false, 11317224928657620196),
         (96, 2, true, 2647501126310485732),
         (96, 3, false, 14626065727903760117),
         (96, 3, true, 5094110727439765103),
         (158, 0, false, 1125056549686310697),
-        (158, 0, true, 12452875890135298125),
+        (158, 0, true, 11669338355627927771),
         (158, 1, false, 7416411915286340190),
-        (158, 1, true, 209346435780350318),
+        (158, 1, true, 6836051670770409595),
         (158, 2, false, 8806022549479678957),
         (158, 2, true, 9385052263864564002),
         (158, 3, false, 14626065727903760117),

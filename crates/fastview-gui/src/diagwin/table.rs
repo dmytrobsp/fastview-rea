@@ -148,8 +148,8 @@ pub(crate) struct Table {
     pub title: String,
     /// The channel the table is of, after its title: its name in its colour.
     pub of: Option<(String, Color32)>,
-    /// The scale at the header's right end («I макс 5.0 А»), in black italics.
-    pub scale: String,
+    /// The scale at the header's right end, its name and its value («I макс», «5.0 А»), in black italics; empty for none.
+    pub scale: [String; 2],
     pub cols: Vec<Col>,
     pub rows: Vec<Row>,
     /// The rows' names are numbers: never cut, the columns give way to them.
@@ -240,9 +240,9 @@ fn one(ui: &egui::Ui, id: egui::Id, slot: &Slot, gutter: bool, t: &Table, look: 
     // The header.
     let cy = (rule - s(16.0)).round();
     let title = p.text(pos2(r.left(), cy), Align2::LEFT_CENTER, &t.title, bold_id(ctx, font(13.0)), theme::TEXT);
-    if !t.scale.is_empty() {
+    if t.scale.iter().any(|t| !t.is_empty()) {
         let f = mono_italic(ctx, font(12.0));
-        let (text, _) = cut_in(ctx, &t.scale, &f, r.right() - title.right() - gap);
+        let text = scale_in(ctx, &t.scale, &f, r.right() - title.right() - gap);
         p.text(pos2(r.right(), cy), Align2::RIGHT_CENTER, text, f, theme::SCALE_TEXT);
     }
     if let Some((name, color)) = &t.of {
@@ -283,6 +283,14 @@ fn one(ui: &egui::Ui, id: egui::Id, slot: &Slot, gutter: bool, t: &Table, look: 
         }
         p.px_hline(r.left()..=right, top + look.row - 1.0, Stroke::new(1.0f32, theme::BORDER));
     }
+}
+
+/// A scale in the room `width`: its value never cut in the middle but with fewer digits, then «…» ([`number_in`], #703); «…» for
+/// all of it where not even that fits beside the name.
+fn scale_in(ctx: &egui::Context, [name, value]: &[String; 2], font: &FontId, width: f32) -> String {
+    let name = format!("{name} ");
+    let value = number_in(ctx, value, font, width - font_w(ctx, &name, font)).0;
+    if value.is_empty() { cut_in(ctx, "…", font, width).0 } else { name + &value }
 }
 
 #[cfg(test)]
@@ -358,7 +366,7 @@ mod tests {
         ctx.set_fonts(crate::app_fonts());
         let col = |widest: &str| Col { widest: widest.into(), ..Default::default() };
         let row = Row { sample: Sample::Arrow { color: Color32::RED, dashed: true }, name: "A channel with a long name".into(), cells: values.map(String::from).to_vec() };
-        let t = Table { key: "t", title: "T".into(), of: None, scale: String::new(), cols: vec![col("999.99 кА"), col("-180.00°")], rows: vec![row], numbered: false };
+        let t = Table { key: "t", title: "T".into(), of: None, scale: Default::default(), cols: vec![col("999.99 кА"), col("-180.00°")], rows: vec![row], numbered: false };
         let look = Look::of(Arrangement::Below);
         let mut out = Vec::new();
         for _ in 0..2 {
@@ -387,6 +395,31 @@ mod tests {
         assert_eq!(stages[0], [true; 4]);
         assert!(stages.contains(&[false, true, true, true]) && stages.contains(&[false, false, true, true]) && stages.contains(&[false, false, false, true]), "{stages:?}");
         assert!(stages.iter().all(|s| (s[2] || !s[1]) && (s[3] || !s[2])), "a number cut before its turn: {stages:?}");
+    }
+
+    /// #703: in a narrow header the scale has fewer digits, then «…», and never a part of its number; its name goes last.
+    #[test]
+    fn a_narrow_header_never_cuts_the_scales_number() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let f = mono_italic(ctx, 12.0);
+            for (value, want) in [
+                ("150.0 кВ", vec!["U макс 150.0 кВ", "U макс 150 кВ", "U макс …", "…", ""]),
+                ("1234.5 ПВ", vec!["U макс 1234.5 ПВ", "U макс 1234 ПВ", "U макс …", "…", ""]),
+                ("—", vec!["U макс —", "…", ""]),
+            ] {
+                let mut stages: Vec<String> = Vec::new();
+                for w in (0..200).rev() {
+                    let t = scale_in(ctx, &["U макс".into(), value.into()], &f, w as f32);
+                    assert!(font_w(ctx, &t, &f) <= w as f32 + 0.01, "{w}: {t}");
+                    if stages.last() != Some(&t) {
+                        stages.push(t);
+                    }
+                }
+                assert_eq!(stages, want);
+            }
+        });
     }
 
     /// The numbers of the moment move nothing: the name's cut and each column's right edge stay.
@@ -432,7 +465,7 @@ mod tests {
         let look = Look::of(Arrangement::Window);
         let row = Row { sample: Sample::None, name: "1".into(), cells: vec!["100.0 %".into()] };
         for (name, whole) in [("IA", true), ("A channel with a very long name of its own", false)] {
-            let t = Table { key: "t", title: "Title".into(), of: Some((name.into(), Color32::RED)), scale: String::new(), cols: vec![Col { head: "Head".into(), widest: "100.0 %".into(), muted: true }], rows: vec![row.clone()], numbered: false };
+            let t = Table { key: "t", title: "Title".into(), of: Some((name.into(), Color32::RED)), scale: Default::default(), cols: vec![Col { head: "Head".into(), widest: "100.0 %".into(), muted: true }], rows: vec![row.clone()], numbered: false };
             let shapes = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| show(ui, 1, &stack(&[1], Rect::from_min_size(pos2(0.0, 0.0), vec2(260.0, 200.0)), &look, None), std::slice::from_ref(&t), &look));
             });
