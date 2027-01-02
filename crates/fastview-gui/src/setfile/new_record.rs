@@ -482,9 +482,11 @@ impl Doc {
         let (cp, read_enc) = self.names_page([&self.osc.station, &self.osc.device].into_iter().chain(&taken).map(String::as_str).chain(made_names));
         for (i, id) in taken.iter().enumerate() {
             let k = if i < na { ChanKey::Analog(i) } else { ChanKey::Digital(i - na) };
-            // (An own name goes as it came, one that another channel has as well. A pasted one may have come from a rename,
-            // with what a field of the `.cfg` cannot hold.)
-            let own = self.original_name(k).is_none() && comtrade::field(id) == *id;
+            // (An own name goes as it came, one that another channel has as well: but not where they only read alike in this
+            // page, for the settings would be one's. A pasted one may have come from a rename, with what a field of the `.cfg`
+            // cannot hold.)
+            let twin = || (0..i).any(|j| taken[j] == *id && self.file_key(j) != self.file_key(i));
+            let own = self.original_name(k).is_none() && comtrade::field(id) == *id && !twin();
             in_file.push(if own { id.clone() } else { String::new() });
         }
         for i in 0..in_file.len() {
