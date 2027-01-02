@@ -7,7 +7,7 @@ use super::order_tests::{drag, key, name, rows};
 use crate::app::{App, ChanKey, Command, Doc, PaneId, ValueMode};
 use crate::chandlg::{toggle_cell, toggle_column, undoable};
 use crate::lanecmd::HideKind;
-use crate::comments::{Comment, CommentKind};
+use crate::marks::{Mark, MarkKind};
 use crate::diaginst::ChosenChart;
 use crate::diagram::ChanPair;
 use crate::i18n::tr_args;
@@ -238,7 +238,7 @@ fn named() -> (App, tempfile::TempDir) {
     d.loose_defs = vec![("Row".into(), "Ub*3+X".into())];
     d.set.tree.section_mut(PAGE_KEYS[0]).child_mut("IA").set_str("channelName", "Ub");
     d.rx_pairs = vec![ChanPair::new("Ub", "Ua")];
-    d.comments = [Analog(1), Digital(1), lane, Analog(0)].map(|k| Comment::new(CommentKind::Level { chan: k, value: 1.0, from: 3, to: 9 })).to_vec();
+    d.marks = [Analog(1), Digital(1), lane, Analog(0)].map(|k| Mark::level(k, 1.0, 3, 9)).to_vec();
     d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(Analog(1)), value: 3.0 };
     d.undo.clear();
     let serial = d.serial;
@@ -270,13 +270,13 @@ fn a_rename_is_one_step_with_all_that_follows_it() {
         // Made since: a formula, a mark, the choice of a diagram, and what is no step.
         make(&mut app, "New", "\"Ib new\"*5");
         let d = &mut *app.docs[0];
-        d.comments.push(Comment::new(CommentKind::Level { chan: k, value: 2.0, from: 1, to: 2 }));
+        d.marks.push(Mark::level(k, 2.0, 1, 2));
         (d.chans[1].invert, d.osc.analog[1].primary) = (true, 200.0);
         app.recompute_doc(0);
-        let on = |app: &App| app.docs[0].comments.iter().filter(|c| c.kind.is_on(k)).count();
-        for (back, name, marks) in [(true, n.as_str(), 2), (false, "Ib new", 1), (true, n.as_str(), 2)] {
+        let on = |app: &App| app.docs[0].marks.iter().filter(|c| c.kind.is_on(k)).count();
+        for (back, name) in [(true, n.as_str()), (false, "Ib new"), (true, n.as_str())] {
             if back { app.undo() } else { app.redo() }
-            assert_eq!((app.docs[0].key_name(k).as_str(), on(&app)), (name, marks), "{n} {back}");
+            assert_eq!((app.docs[0].key_name(k).as_str(), on(&app)), (name, 2), "{n} {back}: the marks are on the channel");
             assert!(computed(&app).last().unwrap().ends_with(&format!("\"{name}\"*5")), "{:?}", computed(&app));
             assert_eq!((app.docs[0].chans[1].invert, app.docs[0].osc.analog[1].primary), (true, 200.0));
             fresh(&mut app, &n);
@@ -394,7 +394,7 @@ fn a_mark_stays_over_a_load_that_takes_a_copy() {
         app.docs[0].redo.clear();
         app.duplicate_channels(0, &[Analog(0), Digital(0)]);
         let on = at(&app.docs[0], mark);
-        app.docs[0].comments = vec![Comment::new(CommentKind::Area { chan_from: on, chan_to: Analog(0), from: 1, to: 9 })];
+        app.docs[0].marks = vec![Mark::area(on, Analog(0), 1, 9)];
         if mark == "Uc" {
             app.docs[0].hviz[0] = crate::app::HVizir { shown: true, chan: Some(on), value: 3.0 };
         }
@@ -408,7 +408,7 @@ fn a_mark_stays_over_a_load_that_takes_a_copy() {
                 None => {}
             }
             let d = &app.docs[0];
-            assert!(d.comments.len() == 1 && d.comments[0].kind.is_on(at(d, name)), "{mark}, {back:?}: {:?}", d.comments);
+            assert!(d.marks.len() == 1 && d.marks[0].kind.is_on(at(d, name)), "{mark}, {back:?}: {:?}", d.marks);
             assert!(mark != "Uc" || d.hviz[0].chan == Some(at(d, name)), "{back:?}");
         }
     }
@@ -424,15 +424,15 @@ fn a_mark_on_a_copy_comes_back_over_a_load_in_another_page() {
     std::fs::write(&set, t.to_file_bytes()).unwrap();
     app.duplicate_channels(0, &[Analog(1)]);
     app.apply_codepage(0, Encoding::Cp866);
-    let level = CommentKind::Level { chan: Analog(2), value: 1.0, from: 1, to: 9 };
-    app.docs[0].comments = vec![Comment::new(level.clone())];
+    let level = MarkKind::level(Analog(2), 1.0, 1, 9);
+    app.docs[0].marks = vec![Mark::new(level.clone())];
     app.load_settings_from(0, &set);
-    assert_eq!((app.docs[0].codepage, app.docs[0].comments.len()), (Encoding::Cp1251, 0));
+    assert_eq!((app.docs[0].codepage, app.docs[0].marks.len()), (Encoding::Cp1251, 0));
     for _ in 0..2 {
         app.undo();
-        assert_eq!(app.docs[0].comments.iter().map(|c| c.kind.clone()).collect::<Vec<_>>(), std::slice::from_ref(&level));
+        assert_eq!(app.docs[0].marks.iter().map(|c| c.kind.clone()).collect::<Vec<_>>(), std::slice::from_ref(&level));
         app.redo();
-        assert!(app.docs[0].comments.is_empty());
+        assert!(app.docs[0].marks.is_empty());
     }
 }
 
@@ -449,12 +449,12 @@ fn a_mark_on_a_loads_channel_comes_back() {
     app.undo();
     app.load_settings_from(0, &set);
     let on = [at(&app.docs[0], "L"), at(&app.docs[0], "Bus")];
-    app.docs[0].comments = vec![Comment::new(CommentKind::Area { chan_from: on[0], chan_to: on[1], from: 1, to: 9 })];
+    app.docs[0].marks = vec![Mark::area(on[0], on[1], 1, 9)];
     for _ in 0..2 {
         app.undo();
-        assert!(app.docs[0].comments.is_empty() && app.docs[0].osc.analog[2].id == "Uc");
+        assert!(app.docs[0].marks.is_empty() && app.docs[0].osc.analog[2].id == "Uc");
         app.redo();
-        assert_eq!(app.docs[0].comments.iter().map(|c| c.kind.clone()).collect::<Vec<_>>(), [CommentKind::Area { chan_from: on[0], chan_to: on[1], from: 1, to: 9 }]);
+        assert_eq!(app.docs[0].marks.iter().map(|c| c.kind.clone()).collect::<Vec<_>>(), [MarkKind::area(on[0], on[1], 1, 9)]);
     }
 }
 
@@ -893,7 +893,7 @@ fn a_computed_channel_gives_way_to_a_channel_that_comes_back() {
         make(&mut app, &back, "Ua*7");
         make(&mut app, "Z", &format!("\"{back}\"*2"));
         app.docs[0].rx_pairs = vec![ChanPair::new(&back, "Ua")];
-        app.docs[0].comments = vec![Comment::new(CommentKind::Level { chan: Computed(0), value: 1.0, from: 1, to: 9 })];
+        app.docs[0].marks = vec![Mark::level(Computed(0), 1.0, 1, 9)];
         app.docs[0].loose_defs = vec![("Row".into(), format!("\"{back}\"+1"))];
         app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some(back.clone());
         let new = format!("{back}_2");
@@ -905,7 +905,7 @@ fn a_computed_channel_gives_way_to_a_channel_that_comes_back() {
                 let d = &app.docs[0];
                 assert_eq!((d.computed.iter().find(|c| c.formula == "Ua*7").unwrap().name.as_str(), d.rx_pairs[0].a.as_str(), d.loose_defs[0].1.as_str()), (new.as_str(), new.as_str(), format!("\"{new}\"+1").as_str()), "{how}");
                 assert_eq!((app.opts(PaneId::VECTOR).vec_angle_ref.as_deref(), computed(&app).contains(&format!("Z=\"{new}\"*2"))), (Some(new.as_str()), true), "{how}");
-                assert!(d.comments[0].kind.is_on(at(d, &new)), "{how}");
+                assert!(d.marks[0].kind.is_on(at(d, &new)), "{how}");
             }
             assert_eq!(told, renamed(&format!("«{back}» → «{new}»")), "{how}: once");
             assert_eq!((app.docs[0].osc.analog[2].id.as_str(), app.docs[0].original_name(Analog(2))), (back.as_str(), None), "{how}");
@@ -971,9 +971,10 @@ fn older_pair(dir: &Path, shown: &str) -> SetTree {
     make(&mut app, "Z", "Q*2");
     app.docs[0].computed[0].mode = ValueMode::Rms;
     app.docs[0].set_shown_window(Computed(0), -9.0, 9.0);
-    app.docs[0].comments = vec![Comment::new(CommentKind::Level { chan: Computed(0), value: 1.0, from: 1, to: 9 })];
     let mut t = app.docs[0].set.tree.clone();
     app.docs[0].store_settings(&mut t, false);
+    let level = recset::CommentKindRec::Level { channel: "Q".into(), y: 1.0, from: 1, to: 9 };
+    recset::write_comments(t.section_mut("Comments"), &[recset::CommentRec { kind: level, text: String::new(), locked: false, visible: true }]);
     let of_q = t.sections.remove("Q").unwrap();
     let ub = t.section_mut("Ub");
     for (a, v) in of_q.attrs {
@@ -1009,7 +1010,7 @@ fn an_older_pair_in_one_section_is_told_apart() {
             assert_eq!((d.chans[1].mode, d.chans[1].window.is_some()), (ValueMode::Instant, false), "{what}: the other's");
             assert_eq!((d.computed[0].name.as_str(), d.computed[0].mode, d.computed[0].window.is_some()), (new, ValueMode::Rms, true), "{what}");
             assert!(d.computed[0].key.is_none() && d.computed[1].formula.contains(new), "{what}: {:?}", computed(&app));
-            assert!(load || d.comments[0].kind.is_on(Computed(0)), "{what}: {:?}", d.comments);
+            assert!(load || d.marks[0].kind.is_on(Computed(0)), "{what}: {:?}", d.marks);
             fresh(&mut app, &what);
             // And saved and opened again, each has its own.
             app.docs[0].chans[1].invert = true;

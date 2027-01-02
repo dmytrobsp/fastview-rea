@@ -4,7 +4,7 @@
 use super::complex::{self, ComplexAs, Kind};
 use super::is_formula;
 use crate::app::{App, ChanKey, ChanView, Doc, HVizir, Pane, RawName, UndoStep};
-use crate::comments::{Comment, CommentKind};
+use crate::marks::{Mark, MarkKind};
 use crate::diagram::ChanPair;
 use crate::merge_ui::PENDING;
 use crate::oscgeom::Window;
@@ -667,11 +667,11 @@ impl Doc {
         let mut d = Doc::shell(osc, String::new());
         d.chans = chans;
         for v in &mut d.chans {
-            (v.group, v.merged_after, v.foreign, v.copying) = (None, None, false, Default::default());
+            (v.group, v.merged_after, v.foreign, v.lane, v.copying) = (None, None, false, None, Default::default());
         }
         (d.codepage, d.read_enc, d.cp_raw) = (cp, read_enc, self.cp_raw.filter(|_| cp == self.codepage));
         d.digital_visible.clone_from(&self.digital_visible);
-        d.dig_flags = self.dig_flags.iter().map(|f| crate::app::DigFlags { foreign: false, copying: Default::default(), ..*f }).collect();
+        d.dig_flags = self.dig_flags.iter().map(|f| crate::app::DigFlags { foreign: false, lane: None, copying: Default::default(), ..*f }).collect();
         d.set.keys.clone_from(&set_keys);
         d.set.tree = self.set.tree.clone();
         self.copies_have_groups(&mut d.set.tree);
@@ -706,8 +706,19 @@ impl Doc {
         (d.v_shown, d.v1_placed, d.diff_band) = (self.v_shown, self.v1_placed, self.diff_band);
         let no_curve = |k: Option<ChanKey>| matches!(k, Some(ChanKey::Computed(j)) if lost.contains(&j));
         d.hviz = self.hviz.map(|h| if no_curve(h.chan) { HVizir::default() } else { HVizir { chan: h.chan.map(to), value: h.value * h.chan.map_or(1.0, times), ..h } });
-        let level_of = |c: &Comment| if let CommentKind::Level { chan, .. } = c.kind { Some(chan) } else { None };
-        d.comments = self.comments.iter().filter(|c| !no_curve(level_of(c))).map(|c| moved_comment(c, &to, &times)).collect();
+        let level_of = |m: &Mark| if let MarkKind::Level { chan, .. } = m.kind { Some(chan) } else { None };
+        let named: Vec<(String, String)> = keys.iter().map(|(a, b, _)| (a.clone(), b.clone())).collect();
+        d.marks = self.marks.iter().filter(|m| !no_curve(level_of(m))).map(|m| {
+            let mut m = m.clone();
+            match &mut m.kind {
+                // (A level is kept in the values that its formula has from the stored ones, as the limits are.)
+                MarkKind::Level { chan: ChanKey::Computed(j), value, .. } if moved.get(&ChanKey::Computed(*j)).is_some_and(|k| !matches!(k, ChanKey::Computed(_))) => *value *= times(ChanKey::Computed(*j)) * self.computed[*j].raw_k.unwrap_or(1.0),
+                MarkKind::Kept(k) => k.follow_keys(&named),
+                _ => {}
+            }
+            m.chans_mut().for_each(|k| *k = to(*k));
+            m
+        }).collect();
         let pairs = |v: &[ChanPair]| -> Vec<ChanPair> { v.iter().filter(|p| !gone(&p.a) && !gone(&p.b)).map(|p| ChanPair { a: shown_as(&p.a).unwrap_or_else(|| p.a.clone()), b: shown_as(&p.b).unwrap_or_else(|| p.b.clone()), on: p.on }).collect() };
         (d.rx_pairs, d.dif_pairs) = (pairs(&self.rx_pairs), pairs(&self.dif_pairs));
         d.rx_pairs.extend(split.iter().filter_map(|s| s.pair.clone()));
@@ -908,7 +919,7 @@ impl Doc {
             let osc = match step {
                 UndoStep::Record(r) => &mut r.osc,
                 UndoStep::Settings(s) => &mut s.record.osc,
-                UndoStep::Delete(_) | UndoStep::View(_) => continue,
+                UndoStep::Delete(_) | UndoStep::View(_) | UndoStep::Marks(_) => continue,
             };
             if let Some(a) = osc.analog.get_mut(i).filter(|a| a.samples.is_shared_with(&self.osc.analog[i].samples) || a.samples == self.osc.analog[i].samples) {
                 *a = AnalogChannel { id: a.id.clone(), primary: a.primary, secondary: a.secondary, own_freq: std::mem::take(&mut a.own_freq), own_freq_gen: a.own_freq_gen, own_rate: a.own_rate, ..c.clone() };
@@ -951,6 +962,11 @@ impl Doc {
             }
         };
         member(&mut self.group_names);
+        for m in &mut self.marks {
+            if let MarkKind::Kept(k) = &mut m.kind {
+                k.follow_keys(&new.keys);
+            }
+        }
         for step in self.undo.iter_mut().chain(&mut self.redo) {
             let r = match step {
                 UndoStep::Record(r) => {
@@ -974,7 +990,7 @@ impl Doc {
                     s.follow_file(&chans);
                     continue;
                 }
-                UndoStep::View(_) => continue,
+                UndoStep::View(_) | UndoStep::Marks(_) => continue,
             };
             if r.keys != old {
                 continue;
@@ -1023,19 +1039,6 @@ fn scaled(w: Window, k: f64) -> Option<Window> {
     let (a, b) = (w.lo * k, w.hi * k);
     let w = Window { lo: a.min(b), hi: a.max(b), kind: w.kind };
     (w.lo.is_finite() && w.hi.is_finite() && w.lo < w.hi).then_some(w)
-}
-
-fn moved_comment(c: &Comment, to: &dyn Fn(ChanKey) -> ChanKey, times: &dyn Fn(ChanKey) -> f64) -> Comment {
-    let mut c = c.clone();
-    match &mut c.kind {
-        CommentKind::Level { chan, value, .. } => {
-            *value *= times(*chan);
-            *chan = to(*chan);
-        }
-        CommentKind::Area { chan_from, chan_to, .. } => (*chan_from, *chan_to) = (to(*chan_from), to(*chan_to)),
-        CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
-    }
-    c
 }
 
 /// The diagrams with their sections in the settings.

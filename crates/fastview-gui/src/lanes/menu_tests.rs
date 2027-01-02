@@ -743,7 +743,7 @@ fn an_added_axis_takes_no_comment_level_or_horizontal_visor() {
     for mode in [2, 3] {
         h.app.active_doc_mut().unwrap().comment_mode = mode;
         h.button(Pos2::new(700.0, y), egui::PointerButton::Primary);
-        assert!(h.doc().comments.is_empty(), "tool {mode}");
+        assert!(h.doc().marks.is_empty(), "tool {mode}");
     }
     // An area drawn from the next lane over the axis stays on the channels.
     h.app.active_doc_mut().unwrap().comment_mode = 3;
@@ -752,7 +752,7 @@ fn an_added_axis_takes_no_comment_level_or_horizontal_visor() {
     h.frame(vec![egui::Event::PointerMoved(Pos2::new(800.0, y))]);
     h.frame(vec![event::primary(Pos2::new(800.0, y), false)]);
     h.idle(1);
-    let areas: Vec<_> = h.doc().comments.iter().filter_map(|c| if let crate::comments::CommentKind::Area { chan_from, chan_to, .. } = c.kind { Some((chan_from, chan_to)) } else { None }).collect();
+    let areas: Vec<_> = h.doc().marks.iter().filter_map(|c| if let MarkKind::Interval { a: crate::marks::End { chan: chan_from, .. }, b: crate::marks::End { chan: chan_to, .. }, .. } = c.kind { Some((chan_from, chan_to)) } else { None }).collect();
     assert_eq!(areas, [(ChanKey::Analog(1), ChanKey::Analog(1))]);
     h.app.active_doc_mut().unwrap().comment_mode = 0;
     h.held = egui::Modifiers::SHIFT;

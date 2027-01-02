@@ -1,4 +1,4 @@
-//! The lanes' painting: the ground, each lane's header and curves, the visors, the comments, and the window's scroll bars.
+//! The lanes' painting: the ground, each lane's header and curves, the visors, the marks, and the window's scroll bars.
 
 use super::*;
 
@@ -38,7 +38,7 @@ impl<'a> LaneView<'a> {
 }
 
 /// The paint phases of one frame of the view, in the order `lanes_ui` calls them: what is painted later lies over what
-/// came before. One phase is not here: the comments, between the visors and the insertion line, are painted by
+/// came before. One phase is not here: the marks, between the visors and the insertion line, are painted by
 /// [`App::paint_comments`], which reads the app's drags and its level edit.
 pub(super) struct LanePaint<'a> {
     pub(super) lv: &'a LaneView<'a>,
@@ -217,6 +217,8 @@ pub struct OscView<'a> {
     pub print: bool,
     /// The pointer, for the toggles' hover face (never in a print).
     pub hover: Option<Pos2>,
+    /// The marks, for the labels of the band.
+    pub marks: &'a [Mark],
 }
 
 impl OscView<'_> {
@@ -673,7 +675,7 @@ pub(super) fn on_name_row(name_rect: Rect, p: Pos2, x0: f32, x1: f32) -> bool {
 }
 
 impl App {
-    /// The comments, the one under the pointer selected. Returns the selected one and the place of the level edit when
+    /// The marks, the one under the pointer selected. Returns the selected one and the place of the level edit when
     /// this view runs it (`level_own`).
     pub(super) fn paint_comments(&self, ui: &egui::Ui, paint: &LanePaint, pointer_now: Option<Pos2>, level_own: bool, actions: &mut Vec<Act>) -> (Option<usize>, Option<Rect>) {
         let (lv, menu_busy) = (paint.lv, paint.menu_busy);
@@ -693,11 +695,12 @@ impl App {
             }
             None => doc.comment_hot,
         };
-        let hovered = self.drags.comment_drag.map(|(i, _)| i).or(hot);
-        lv.with_comment_geo(|cgeo| crate::comments::paint(&paint.pp, &doc.comments, hovered, cgeo));
+        let dragged = self.drags.comment_drag.as_ref().and_then(|(m, _)| fr.marks.iter().position(|o| o.id.same(m.id)));
+        let hovered = dragged.or(hot);
+        lv.with_comment_geo(|cgeo| crate::marks::paint(&paint.pp, fr.marks, hovered, cgeo));
         let mut level_rect: Option<Rect> = None;
         if let Some((i, _)) = self.drags.level_edit.as_ref().filter(|_| level_own) {
-            if let Some(crate::comments::CommentKind::Level { chan, value, from, .. }) = doc.comments.get(*i).map(|c| &c.kind) {
+            if let Some(MarkKind::Level { chan, value, span, .. }) = doc.marks.get(*i).map(|c| &c.kind) {
                 if let Some(y) = fr.level_y(*chan, *value).map(|l| l.draw) {
                     // The level edit's box: left max(x(from), leftW),
                     // top y + 3 (scaled), 25 × the width of "A", 1.2 × the text height.
@@ -707,7 +710,7 @@ impl App {
                     });
                     // The view's scroll is not added (in a scrolled view
                     // the edit sits that far below the line).
-                    level_rect = Some(Rect::from_min_size(Pos2::new(lv.x_of(*from as f64).max(left), y - vscroll + crate::dpi::zs(3.0)), Vec2::new(25.0 * aw, (1.2 * th).trunc())));
+                    level_rect = Some(Rect::from_min_size(Pos2::new(lv.x_of(span.map_or(0, |s| s.0) as f64).max(left), y - vscroll + crate::dpi::zs(3.0)), Vec2::new(25.0 * aw, (1.2 * th).trunc())));
                 }
             }
         }

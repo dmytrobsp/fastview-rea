@@ -504,7 +504,7 @@ impl App {
             Command::StatsRow(k) => d.stats_row_state(*k),
             Command::ToggleVizir(k) => ItemState { enabled: true, checked: if *k < 3 { d.v_shown[*k] } else { d.hviz[*k - 3].shown } },
             Command::RectZoom => ItemState { enabled: true, checked: self.drags.rect_zoom != crate::app::RectZoom::Off },
-            Command::CommentMode(m) => ItemState { enabled: d.comments_allowed(), checked: d.comment_mode == *m },
+            Command::CommentMode(m) => ItemState { enabled: true, checked: d.comment_mode == *m },
             Command::ZoomX(grow) => {
                 let [g, s] = d.zoom_x_enabled(self.client_width());
                 ItemState { enabled: if *grow { g } else { s }, checked: false }

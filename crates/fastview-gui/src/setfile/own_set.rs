@@ -5,7 +5,8 @@ use crate::app::{ChanKey, Doc};
 use crate::merge_ui::PENDING;
 use fvb_core::comtrade::{self, Encoding};
 use fvb_core::expr::{Channels, Expr, ExprError};
-use fvb_core::recset::{self, CommentKindRec, CommentRec, SetNode, SetTree};
+use crate::marks::{Kept, Mark, MarkKind};
+use fvb_core::recset::{self, CommentKindRec, SetNode, SetTree};
 use num_complex::Complex64;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -159,9 +160,9 @@ impl Doc {
         let ours = |n: &str| !names.iter().any(|f| f == n);
         let defs: Vec<_> = self.file_definitions().into_iter().filter(|(n, _)| ours(n)).collect();
         recset::write_calculated(t.section_mut("CalculatedChannels"), &defs);
-        let marks: Vec<CommentRec> = self.comments.iter().filter_map(|c| self.own_mark(self.comment_rec(c), &ours)).collect();
+        let marks: Vec<Mark> = self.marks.iter().filter(|m| m.chans().all(|k| !foreign.contains(&k))).filter_map(|m| self.own_mark(m.clone(), &ours)).collect();
         let c = t.section_mut("Comments");
-        recset::write_comments(c, &marks);
+        Doc::write_marks(c, &marks, &self.mark_refs_in_file());
         // The code page of the summary of two records, which is in no settings.
         restore(c, was.section("Comments"), "Codepage");
         for (chart, keys) in [("Diff Chart", recset::DIFF_KEYS), ("Circle Chart", recset::CIRCLE_KEYS)] {
@@ -361,25 +362,44 @@ impl Doc {
         (i32::try_from(k).unwrap_or(i32::MAX), inside)
     }
 
-    /// The mark `m` on the file's record: one on a channel of another record, or wholly outside the file's time, is none;
-    /// one that sticks out ends with it.
-    fn own_mark(&self, mut m: CommentRec, ours: &dyn Fn(&str) -> bool) -> Option<CommentRec> {
-        let span = |from: &mut i32, to: &mut i32| {
-            let (a, b) = (self.own_sample(*from), self.own_sample(*to));
-            // Both ends outside, on one side.
-            let gone = !a.1 && !b.1 && a.0 == b.0;
-            (*from, *to) = (a.0, b.0);
-            !gone
-        };
-        let kept = match &mut m.kind {
-            CommentKindRec::Moment { position } => {
-                let (k, inside) = self.own_sample(*position);
-                *position = k;
-                inside
+    /// What the settings call the channels of the document that its file has, and the computed ones: those of the file are
+    /// counted with the ones deleted from the document.
+    fn mark_refs_in_file(&self) -> HashMap<ChanKey, crate::marks::set::FileRef> {
+        let mut all: Vec<(bool, usize, String, Option<ChanKey>)> = self.gone.iter().map(|g| (g.digital, g.at, g.key.clone(), None)).collect();
+        let mut others = Vec::new();
+        for (i, k) in self.record_channels().enumerate() {
+            match self.in_file(k) {
+                true => all.push((matches!(k, ChanKey::Digital(_)), self.file_place(k), self.file_key(i), Some(k))),
+                false => others.push((Some(k), self.file_key(i))),
             }
-            CommentKindRec::Level { channel, from, to, .. } => ours(channel) && span(from, to),
-            CommentKindRec::Area { channel_from, channel_to, from, to } => ours(channel_from) && ours(channel_to) && span(from, to),
+        }
+        all.sort_by_key(|a| (a.0, a.1));
+        let computed = (0..self.computed.len()).map(|j| (Some(ChanKey::Computed(j)), self.computed[j].def_name().to_string()));
+        crate::marks::set::refs(all.into_iter().map(|a| (a.3, a.2)).chain(others).chain(computed))
+    }
+
+    /// The mark `m` on the file's record: one that is wholly outside the file's time is none, nor one on a channel of another
+    /// record; one that sticks out ends with it.
+    fn own_mark(&self, mut m: Mark, ours: &dyn Fn(&str) -> bool) -> Option<Mark> {
+        let named = match &m.kind {
+            MarkKind::Kept(k) => match &**k {
+                Kept::Old(r) => match &r.kind {
+                    CommentKindRec::Moment { .. } => true,
+                    CommentKindRec::Level { channel, .. } => ours(channel),
+                    CommentKindRec::Area { channel_from, channel_to, .. } => ours(channel_from) && ours(channel_to),
+                },
+                Kept::New(_) => true,
+            },
+            _ => true,
         };
-        kept.then_some(m)
+        let mut at = Vec::new();
+        m.map_samples(&mut |k| {
+            let (k, inside) = self.own_sample(i32::try_from(k).unwrap_or(i32::MAX));
+            at.push((k, inside));
+            k.max(0) as usize
+        });
+        // All ends outside, on one side. (A text's arrow may point to an end of the record.)
+        let gone = at.iter().all(|a| !a.1 && a.0 == at[0].0) && !at.is_empty();
+        (named && !gone).then_some(m)
     }
 }

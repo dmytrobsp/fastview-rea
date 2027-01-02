@@ -10,13 +10,13 @@ use crate::testkit::event;
 /// selected with its info box); a move off it in the plot drops it.
 #[test]
 fn the_comment_under_the_pointer_sticks_until_the_next_plot_move() {
-    use crate::comments::{Comment, CommentKind};
+    use crate::marks::{Mark, MarkKind};
     let mut h = Harness::new();
     let y0 = h.row(0).y;
     h.app.dispatch(Command::CommentMode(1));
     h.button(Pos2::new(500.0, y0), egui::PointerButton::Primary);
     let x = 500.0;
-    assert!(matches!(h.doc().comments[0].kind, CommentKind::Moment { .. }));
+    assert!(matches!(h.doc().marks[0].kind, MarkKind::Time { .. }));
     let info_boxes = |h: &Harness| {
         h.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == Color32::from_rgb(255, 230, 230))).count()
     };
@@ -33,7 +33,7 @@ fn the_comment_under_the_pointer_sticks_until_the_next_plot_move() {
     h.frame(vec![]);
     assert_eq!(info_boxes(&h), 0);
     // A second element: still none until the pointer moves onto it.
-    h.app.active_doc_mut().unwrap().comments.push(Comment::new(CommentKind::Moment { pos: 0 }));
+    h.app.active_doc_mut().unwrap().marks.push(Mark::moment_at(ChanKey::Analog(0), 0));
     h.frame(vec![]);
     assert_eq!(h.doc().comment_hot, None);
 }
@@ -58,41 +58,42 @@ fn comment_cursor_codes_lock_and_visir_suppression() {
     assert_eq!(hover(&mut h, at(650.0)), ResizeVertical, "the body moves the line vertically");
     assert_eq!(hover(&mut h, at(600.0)), ResizeHorizontal, "an end");
     // Locked: selected, but an arrow, no drag and no В1 under it.
-    h.app.active_doc_mut().unwrap().comments[0].locked = true;
+    h.app.active_doc_mut().unwrap().marks[0].locked = true;
     hover(&mut h, at(900.0));
     assert_ne!(hover(&mut h, at(650.0)), ResizeVertical);
     assert_eq!(h.doc().comment_hot, Some(0));
-    let before = h.doc().comments[0].kind.clone();
+    let before = h.doc().marks[0].kind.clone();
     drag(&mut h, at(600.0), at(500.0));
-    assert_eq!(h.doc().comments[0].kind, before, "a locked line stays");
+    assert_eq!(h.doc().marks[0].kind, before, "a locked line stays");
     assert!(!h.doc().v_shown[0], "no візир under a selected element");
     // Unlocked with its text hidden: the end still drags.
     let d = h.app.active_doc_mut().unwrap();
-    d.comments[0].locked = false;
-    d.comments[0].hidden = true;
+    d.marks[0].locked = false;
+    d.marks[0].hidden = true;
     hover(&mut h, at(600.0));
     drag(&mut h, at(600.0), at(500.0));
-    assert_ne!(h.doc().comments[0].kind, before, "a hidden text does not stop the drag");
+    assert_ne!(h.doc().marks[0].kind, before, "a hidden text does not stop the drag");
 }
 
-/// The level edit's commit: `_wtof` of the text, kept
-/// only within the channel's range, on the element selected now; the
-/// document marked modified on every commit, not on Esc.
+/// The level edit's commit: `_wtof` of the text, a level above the curve too, on the mark selected now, one step of the history;
+/// nothing on Esc, nor with the text it was opened with.
 #[test]
-fn the_level_edit_commits_within_the_range_on_the_selected_level() {
-    use crate::comments::{Comment, CommentKind};
+fn the_level_edit_commits_on_the_selected_level() {
+    use crate::marks::{Mark, MarkKind};
     let key = |k| event::key(k);
     let mut h = Harness::new();
     let d = h.app.active_doc_mut().unwrap();
-    d.comments.push(Comment { kind: CommentKind::Level { chan: crate::app::ChanKey::Analog(0), value: 0.0, from: 0, to: 50 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
+    d.marks.push(Mark::level(crate::app::ChanKey::Analog(0), 0.0, 0, 50));
     d.comment_hot = Some(0);
     d.set.modified = false;
-    let value = |h: &Harness| match h.doc().comments[0].kind {
-        CommentKind::Level { value, .. } => value,
+    let value = |h: &Harness| match h.doc().marks[0].kind {
+        MarkKind::Level { value, .. } => value,
         _ => f64::NAN,
     };
-    for (text, k, want, modified) in [("1,5", egui::Key::Enter, 1.0, true), ("1e9", egui::Key::Enter, 1.0, true), ("2", egui::Key::Escape, 1.0, false)] {
+    for (text, k, want, modified) in [("1,5", egui::Key::Enter, 1.0, true), ("1.00", egui::Key::Enter, 1.0, false), ("1e9", egui::Key::Enter, 1e9, true), ("2", egui::Key::Escape, 1e9, false)] {
+        h.app.track_settings();
         h.app.active_doc_mut().unwrap().set.modified = false;
+        let steps = h.doc().undo.len();
         h.app.drags.level_edit = Some((0, text.into()));
         h.frame(vec![]);
         h.frame(vec![key(k)]);
@@ -103,7 +104,8 @@ fn the_level_edit_commits_within_the_range_on_the_selected_level() {
         h.frame(vec![]);
         assert!(h.app.drags.level_edit.is_none(), "{text}: closed");
         assert_eq!(value(&h), want, "{text}");
-        assert_eq!(h.doc().set.modified, modified, "{text}: modified");
+        h.app.track_settings();
+        assert_eq!((h.doc().set.modified, h.doc().undo.len()), (modified, steps + usize::from(modified)), "{text}: modified");
     }
 }
 
@@ -402,16 +404,16 @@ fn a_press_in_the_rename_field_over_the_panel_edge_starts_no_panel_drag() {
 /// marked modified), not dropped.
 #[test]
 fn a_level_edit_without_a_place_is_committed_not_dropped() {
-    use crate::comments::{Comment, CommentKind};
+    use crate::marks::{Mark, MarkKind};
     crate::dpi::set(96);
     let mut h = Harness::new();
-    let value = |h: &Harness| match &h.doc().comments[0].kind {
-        CommentKind::Level { value, .. } => *value,
+    let value = |h: &Harness| match &h.doc().marks[0].kind {
+        MarkKind::Level { value, .. } => *value,
         _ => unreachable!(),
     };
     {
         let d = h.app.active_doc_mut().unwrap();
-        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
+        d.marks.push(Mark::level(ChanKey::Analog(0), 0.0, 10, 20));
         d.comment_hot = Some(0);
         d.set.modified = false;
     }
@@ -420,15 +422,13 @@ fn a_level_edit_without_a_place_is_committed_not_dropped() {
     h.frame(vec![]);
     h.frame(vec![]);
     assert!(h.app.drags.level_edit.is_some(), "open while its line is in view");
-    // The same edit on a line that has no place now (the value moved off the scale).
-    if let CommentKind::Level { value, .. } = &mut h.app.active_doc_mut().unwrap().comments[0].kind {
-        *value = 1.0e12;
-    }
+    // The same edit on a line that has no place now (its channel hidden).
+    h.app.drags.level_edit = Some((0, "1.25".into()));
+    h.app.active_doc_mut().unwrap().chans[0].visible = false;
     h.frame(vec![]);
     h.frame(vec![]);
-    let _ = value(&h);
     assert!(h.app.drags.level_edit.is_none(), "closed");
-    assert!(h.doc().set.modified, "by a commit: the record is marked modified");
+    assert_eq!((value(&h), h.doc().undo.len()), (1.25, 1), "by a commit");
 }
 
 /// An edit closed from outside (the ribbon, a menu) leaves nothing behind: the next rename of the same channel
@@ -521,22 +521,20 @@ fn a_grip_press_while_a_rename_is_open_commits_it_and_resizes() {
     assert_eq!(h.doc().osc.analog[0].id, own);
 }
 
-/// The inline rename as the channels dialog's: a level keeps its channel's old name
-/// (unbound), and a formula takes the new one (issue #7).
+/// The inline rename as the channels dialog's: a level stays on its channel, and a formula takes the new name (issue #7).
 #[test]
-fn an_inline_rename_unbinds_a_level_and_feeds_the_formulas() {
-    use crate::comments::{Comment, CommentKind};
+fn an_inline_rename_leaves_a_level_and_feeds_the_formulas() {
+    use crate::marks::{Mark, MarkKind};
     let enter = || event::key(egui::Key::Enter);
     let mut h = Harness::new();
-    let old = h.doc().osc.analog[0].id.clone();
-    h.app.active_doc_mut().unwrap().comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
+    h.app.active_doc_mut().unwrap().marks.push(Mark::level(ChanKey::Analog(0), 1.0, 10, 20));
     h.app.drags.rename_edit = Some((0, "Новое".to_string()));
     h.frame(vec![]);
     h.frame(vec![enter()]);
     h.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
     h.frame(vec![]);
     assert_eq!(h.doc().osc.analog[0].id, "Новое");
-    assert!(matches!(&h.doc().comments[0].kind, CommentKind::Kept(r) if matches!(&r.kind, fvb_core::recset::CommentKindRec::Level { channel, .. } if *channel == old)));
+    assert_eq!(h.doc().marks[0].kind, MarkKind::level(ChanKey::Analog(0), 1.0, 10, 20));
     assert!(h.app.append_computed(&[("X".into(), "Новое*2".into())]).is_some(), "{:?}", h.app.dlg.alert());
 }
 
@@ -544,7 +542,7 @@ fn an_inline_rename_unbinds_a_level_and_feeds_the_formulas() {
 /// channel's too — and is saved by that channel's name.
 #[test]
 fn a_level_line_on_a_formula_channel() {
-    use crate::comments::CommentKind;
+    use MarkKind;
     let mut h = Harness::new();
     h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
     for c in h.app.active_doc_mut().unwrap().chans.iter_mut().skip(1) {
@@ -554,7 +552,7 @@ fn a_level_line_on_a_formula_channel() {
     let y = h.row(1).y;
     h.app.dispatch(Command::CommentMode(2));
     drag(&mut h, Pos2::new(600.0, y), Pos2::new(700.0, y));
-    assert!(matches!(h.doc().comments.last().map(|c| &c.kind), Some(CommentKind::Level { chan: ChanKey::Computed(0), .. })), "{:?}", h.doc().comments);
+    assert!(matches!(h.doc().marks.last().map(|c| &c.kind), Some(MarkKind::Level { chan: ChanKey::Computed(0), .. })), "{:?}", h.doc().marks);
 }
 
 /// A record channel and a formula channel of twice its range in one group lane (#405). The lane's curves are drawn
@@ -577,17 +575,17 @@ fn group_with_formula() -> Harness {
 /// record channel's, so the upper and the lower part of the lane lie outside the first member's own range).
 #[test]
 fn a_level_line_on_a_group_lane_with_a_formula_channel_is_placed_and_dragged() {
-    use crate::comments::CommentKind;
+    use MarkKind;
     for dy in [-35.0f32, -20.0, 0.0, 20.0, 35.0] {
         let mut h = group_with_formula();
         let y = h.row(0).y + dy;
         h.app.dispatch(Command::CommentMode(2));
         drag(&mut h, Pos2::new(600.0, y), Pos2::new(700.0, y));
-        let Some(CommentKind::Level { value, .. }) = h.doc().comments.last().map(|c| c.kind.clone()) else { panic!("dy {dy}: no level") };
+        let Some(MarkKind::Level { value, .. }) = h.doc().marks.last().map(|c| c.kind.clone()) else { panic!("dy {dy}: no level") };
         h.frame(vec![egui::Event::PointerMoved(Pos2::new(300.0, 5.0))]);
         h.frame(vec![]);
         drag(&mut h, Pos2::new(650.0, y), Pos2::new(650.0, y + 10.0));
-        let Some(CommentKind::Level { value: moved, .. }) = h.doc().comments.last().map(|c| c.kind.clone()) else { panic!() };
+        let Some(MarkKind::Level { value: moved, .. }) = h.doc().marks.last().map(|c| c.kind.clone()) else { panic!() };
         assert!(moved < value, "dy {dy}: the line was grabbed and dragged down ({value} -> {moved})");
     }
 }
@@ -596,15 +594,15 @@ fn a_level_line_on_a_group_lane_with_a_formula_channel_is_placed_and_dragged() {
 /// formula's own range reaches beyond the record channel's).
 #[test]
 fn the_level_edit_on_a_group_lane_takes_the_lane_scale() {
-    use crate::comments::{Comment, CommentKind};
+    use crate::marks::{Mark, MarkKind};
     let mut h = group_with_formula();
     let hi = row_range(h.doc(), &lane_layout(h.doc())[0]).1;
     let own = chan_range(h.doc(), 0).1;
     assert!(hi > own * 1.5, "the formula reaches further ({hi} vs {own})");
-    h.app.active_doc_mut().unwrap().comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }));
+    h.app.active_doc_mut().unwrap().marks.push(Mark::level(ChanKey::Analog(0), 0.0, 10, 20));
     h.app.active_doc_mut().unwrap().comment_hot = Some(0);
     h.app.finish_level(h.app.active.unwrap(), &format!("{:.2}", hi * 0.9));
-    assert!(matches!(h.doc().comments[0].kind, CommentKind::Level { value, .. } if value > own), "{:?}", h.doc().comments[0].kind);
+    assert!(matches!(h.doc().marks[0].kind, MarkKind::Level { value, .. } if value > own), "{:?}", h.doc().marks[0].kind);
 }
 
 /// #405: the print plan places a level line on a group lane with a formula channel as the screen does.
@@ -628,19 +626,19 @@ fn a_level_line_on_a_group_lane_is_placed_on_the_lane_scale() {
 
 #[test]
 fn comment_tools_are_one_shot_and_drag_out_levels_and_areas() {
-    use crate::comments::CommentKind;
+    use MarkKind;
     let mut h = Harness::new();
     let (y0, y1) = (h.row(0).y, h.row(1).y);
     h.app.dispatch(Command::CommentMode(1));
     h.button(Pos2::new(500.0, y0), egui::PointerButton::Primary);
-    assert!(matches!(h.doc().comments[0].kind, CommentKind::Moment { .. }));
+    assert!(matches!(h.doc().marks[0].kind, MarkKind::Time { .. }));
     assert_eq!(h.doc().comment_mode, 0, "the moment tool pops out");
     assert!(!h.doc().v_shown[0], "placing a comment does not place В1");
 
     h.app.dispatch(Command::CommentMode(2));
     drag(&mut h, Pos2::new(700.0, y0), Pos2::new(600.0, y0));
-    match h.doc().comments[1].kind {
-        CommentKind::Level { chan, from, to, .. } => {
+    match h.doc().marks[1].kind {
+        MarkKind::Level { chan, span: Some((from, to)), .. } => {
             assert_eq!(chan, ChanKey::Analog(0));
             assert!(from < to, "normalised on release");
         }
@@ -651,17 +649,17 @@ fn comment_tools_are_one_shot_and_drag_out_levels_and_areas() {
 
     h.app.dispatch(Command::CommentMode(3));
     drag(&mut h, Pos2::new(800.0, y0), Pos2::new(900.0, y1));
-    assert!(matches!(h.doc().comments[2].kind, CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Analog(1), .. }));
+    assert!(matches!(h.doc().marks[2].kind, MarkKind::Interval { a: crate::marks::End { chan: ChanKey::Analog(0), .. }, b: crate::marks::End { chan: ChanKey::Analog(1), .. }, .. }));
 
     // Grab the moment and move it; a locked one stays.
-    let before = h.doc().comments[0].moment().unwrap();
+    let before = h.doc().marks[0].moment().unwrap();
     drag(&mut h, Pos2::new(500.0, y1 + 20.0), Pos2::new(560.0, y1 + 20.0));
-    let moved = h.doc().comments[0].moment().unwrap();
+    let moved = h.doc().marks[0].moment().unwrap();
     assert!(moved > before, "{moved} > {before}");
-    h.app.active_doc_mut().unwrap().comments[0].locked = true;
+    h.app.active_doc_mut().unwrap().marks[0].locked = true;
     let x = 560.0;
     drag(&mut h, Pos2::new(x, y1 + 20.0), Pos2::new(x + 60.0, y1 + 20.0));
-    assert_eq!(h.doc().comments[0].moment().unwrap(), moved, "locked");
+    assert_eq!(h.doc().marks[0].moment().unwrap(), moved, "locked");
 
     // The comment menu is relabelled by kind.
     h.button(Pos2::new(x, y1 + 20.0), egui::PointerButton::Secondary);
@@ -691,23 +689,23 @@ fn a_horizontal_visor_follows_its_channel_across_a_rename_and_an_undo() {
 /// undo and the redo, which leave the name (was: dropped, its name found no channel).
 #[test]
 fn a_comment_follows_its_channel_across_a_rename_and_an_undo() {
-    use crate::comments::{Comment, CommentKind};
+    use crate::marks::Mark;
     let mut h = Harness::new();
     h.app.snapshot_undo();
     h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
     let d = h.app.active_doc_mut().unwrap();
     d.osc.analog[2].id = "Renamed".into();
-    d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(2), value: 0.5, from: 1, to: 2 }));
-    d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(2), chan_to: ChanKey::Analog(0), from: 3, to: 4 }));
-    let all = d.comments.clone();
+    d.marks.push(Mark::level(ChanKey::Analog(2), 0.5, 1, 2));
+    d.marks.push(Mark::area(ChanKey::Analog(2), ChanKey::Analog(0), 3, 4));
+    let all = d.marks.clone();
     h.app.undo();
     h.frame(vec![]);
     assert_eq!(h.doc().osc.analog[2].id, "Renamed", "no step gave it the name");
-    assert_eq!(h.doc().comments, all, "both comments stay on channel 2");
+    assert_eq!(h.doc().marks, all, "both comments stay on channel 2");
     h.app.redo();
     h.frame(vec![]);
     assert_eq!(h.doc().osc.analog[2].id, "Renamed");
-    assert_eq!(h.doc().comments, all);
+    assert_eq!(h.doc().marks, all);
 }
 
 /// #394: an undo of a lane step gives back only the lanes that step changed: a height set outside the history

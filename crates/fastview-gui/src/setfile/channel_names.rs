@@ -6,11 +6,9 @@ use super::delete::Chan;
 use super::page_picks::Spot;
 use super::{complex, copies, flag, recset, rename_channels_in, view_state};
 use crate::app::{free_name, ChanKey, Computed, Doc, DocSnapshot, Ident, RawName};
-use crate::comments::{Comment, CommentKind, MarkId};
 use crate::merge_ui::PENDING;
 use fvb_core::comtrade::{self, Encoding};
 use fvb_core::quick::unique_name;
-use fvb_core::recset::{CommentKindRec, CommentRec};
 
 /// The name is refused as the one a channel of the record has in the file, which is not shown: it has been renamed or deleted,
 /// or reads so in another code page.
@@ -58,8 +56,6 @@ pub struct NameStep {
     file: Option<Ident>,
     before: Called,
     after: Called,
-    /// The marks that were bound to a channel by the last name given, and were not before it.
-    bound: Vec<MarkId>,
     /// The formulas written anew for the names, and those that said the new name before, when nothing had it: by whose they are
     /// ([`Doc::formula_texts`]), the text on either side. The way back gives the text as it was.
     formulas: Vec<[String; 3]>,
@@ -74,16 +70,6 @@ pub(crate) enum Given {
     /// A formula made since could not say the name: the channel keeps the one it has.
     Unsayable,
     Nothing,
-}
-
-/// The kind of the mark `r` on the channels `on`.
-fn mark_on(r: &CommentKindRec, (chan_from, chan_to): (ChanKey, ChanKey)) -> CommentKind {
-    let s = |v: i32| v.max(0) as usize;
-    match *r {
-        CommentKindRec::Moment { position } => CommentKind::Moment { pos: s(position) },
-        CommentKindRec::Level { y, from, to, .. } => CommentKind::Level { chan: chan_from, value: y, from: s(from), to: s(to) },
-        CommentKindRec::Area { from, to, .. } => CommentKind::Area { chan_from, chan_to, from: s(from), to: s(to) },
-    }
 }
 
 impl NameStep {
@@ -232,7 +218,8 @@ impl Doc {
         Called { of_file: raw.is_some_and(|r| !r.alias && r.seen == name), alias: raw.is_some_and(|r| r.alias), name, beside }
     }
 
-    /// Channel `k` is called `name`, which is its alias or not. What names it in the document follows, but for the marks.
+    /// Channel `k` is called `name`, which is its alias or not. What names it in the document follows. (The marks are on the
+    /// channel whatever it is called.)
     fn name_channel(&mut self, k: ChanKey, name: &str, alias: bool) {
         let picks = self.page_picks(None);
         self.formulas_follow(k, name);
@@ -263,17 +250,12 @@ impl Doc {
         if before.name == name {
             return self.mark_alias(k, alias);
         }
-        // A level or an area keeps the name it was made on: after a rename it no longer resolves (nor is drawn) and is
-        // saved with that name; one naming the new name now resolves.
-        let on: Vec<MarkId> = self.comments.iter().filter(|c| c.kind.is_on(k)).map(|c| c.id).collect();
-        let recs = self.comments.iter().map(|c| self.comment_rec(c)).collect();
         let (left, unread, picks) = (self.formula_texts(), self.unread(name), self.picks_of(name));
         self.name_channel(k, name, alias);
-        let bound = self.rebind_marks(k, recs, &on, name);
         let now = self.formula_texts();
         let formulas = left.into_iter().zip(now).zip(unread).filter(|((a, b), unread)| *unread || a != b).map(|(((who, a), (_, b)), _)| [who, a, b]).collect();
         let file = self.record_idents(false).into_iter().find(|x| x.0 == k).map(|x| x.1);
-        let step = NameStep { chan: self.chan_of(k), file, before, after: self.called_as(k), bound, formulas, picks };
+        let step = NameStep { chan: self.chan_of(k), file, before, after: self.called_as(k), formulas, picks };
         self.push_view_step(Some(crate::lanesize::ViewStep::Name(Box::new(step))));
     }
 
@@ -292,32 +274,6 @@ impl Doc {
         let names = self.channel_names();
         let unread = |f: &String| super::formula_refs(f).iter().any(|r| same_name(r, name) && super::found(&names, r).is_none());
         self.formula_texts().iter().map(|f| unread(&f.1)).collect()
-    }
-
-    /// The marks after channel `k` got another name, which they know as `name`; `recs`: with the names from before it. Those of
-    /// `off` are on their channels no more; those on no channel whose channels there are now are on them: these are returned.
-    fn rebind_marks(&mut self, k: ChanKey, recs: Vec<CommentRec>, off: &[MarkId], name: &str) -> Vec<MarkId> {
-        let find = |d: &Doc, n: &str| if n == name { Some(k) } else { d.key_by_name(n) };
-        let mut bound = Vec::new();
-        for (i, r) in recs.into_iter().enumerate() {
-            let c = &self.comments[i];
-            let kind = if matches!(c.kind, CommentKind::Kept(_)) {
-                let on = match &r.kind {
-                    CommentKindRec::Level { channel, .. } => find(self, channel).map(|a| (a, a)),
-                    CommentKindRec::Area { channel_from, channel_to, .. } => find(self, channel_from).zip(find(self, channel_to)),
-                    CommentKindRec::Moment { .. } => None,
-                };
-                let Some(on) = on else { continue };
-                bound.push(c.id);
-                mark_on(&r.kind, on)
-            } else if off.iter().any(|m| m.same(c.id)) {
-                CommentKind::Kept(Box::new(r))
-            } else {
-                continue;
-            };
-            self.comments[i] = Comment { kind, ..c.clone() };
-        }
-        bound
     }
 
     /// The undo (`back`) or the redo of a rename. A name that another channel has been given since is not given: the channel
@@ -346,7 +302,6 @@ impl Doc {
             let since = |c: &Computed| !side.beside.contains(&Some(Chan::Computed(c.seq)));
             room = self.make_room(std::slice::from_ref(&name), &since, &[]);
         }
-        let recs = self.comments.iter().map(|c| self.comment_rec(c)).collect();
         let (left, unread) = (self.formula_texts(), self.unread(&name));
         self.name_channel(k, &name, alias);
         if back {
@@ -366,7 +321,6 @@ impl Doc {
             }
             s.formulas.extend(new);
         }
-        s.bound = self.rebind_marks(k, recs, &s.bound, &side.name);
         self.set.modified = true;
         Given::Name((old, name), room)
     }

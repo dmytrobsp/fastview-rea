@@ -456,7 +456,9 @@ impl Doc {
         if self.codepage == cp {
             return Vec::new();
         }
-        self.show_names_in(cp)
+        let renamed = self.show_names_in(cp);
+        self.try_kept_marks();
+        renamed
     }
 
     /// The record put back by an undo or a redo has its names as they read in the code page of then, which no step takes
@@ -470,10 +472,7 @@ impl Doc {
         if !self.name_raw.iter().zip(names).chain(pasted).any(other) {
             return;
         }
-        // (The comments are not the step's: they find their channels afterwards.)
-        let comments = std::mem::take(&mut self.comments);
         self.show_names_in(cp);
-        self.comments = comments;
     }
 
     /// Works the names out of their bytes in the page `cp`; also at the open, when that is the page they were read in.
@@ -481,7 +480,6 @@ impl Doc {
         use crate::app::ChanKey;
         let from = self.codepage;
         let read = self.read_enc;
-        let recs: Vec<_> = self.comments.iter().map(|c| self.comment_rec(c)).collect();
         let picks = self.page_picks(None);
         // Every channel's name before (the formulas' resolver order: analog,
         // computed, then digital, `OscChannels`; then every row for the rest).
@@ -639,28 +637,6 @@ impl Doc {
         }
         self.follow_page_picks(picks);
         self.recolor();
-        // A level or area stays bound to its channel; one kept unbound
-        // (from a `.set`, or a rename) is tried again with the new names.
-        let comments = std::mem::take(&mut self.comments);
-        self.comments = comments
-            .into_iter()
-            .zip(recs)
-            .map(|(c, mut r)| {
-                if !matches!(c.kind, crate::comments::CommentKind::Kept(_)) {
-                    return c;
-                }
-                use fvb_core::recset::CommentKindRec as K;
-                match &mut r.kind {
-                    K::Level { channel, .. } => *channel = by_row(channel).unwrap_or(channel.clone()),
-                    K::Area { channel_from, channel_to, .. } => {
-                        *channel_from = by_row(channel_from).unwrap_or(channel_from.clone());
-                        *channel_to = by_row(channel_to).unwrap_or(channel_to.clone());
-                    }
-                    K::Moment { .. } => {}
-                }
-                self.comment_of(&r)
-            })
-            .collect();
         renamed
     }
 
@@ -2099,7 +2075,7 @@ mod tests {
     #[test]
     fn references_follow_their_channel_across_a_code_page_switch() {
         use crate::app::{AnalysisTab, ChanKey};
-        use crate::comments::{Comment, CommentKind};
+        use crate::marks::{Mark, MarkKind};
         let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
@@ -2111,7 +2087,7 @@ mod tests {
         d.init_set_keys();
         d.osc.analog[1].id = "Другой".into();
         for i in [3, 1] {
-            d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(i), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
+            d.marks.push(Mark::level(ChanKey::Analog(i), 1.0, 10, 20));
         }
         d.dif_pairs.push(crate::diagram::ChanPair::new("IA ДОМНА 6", "IB ДОМНА 6"));
         app.analysis_tab = AnalysisTab::Zero;
@@ -2140,8 +2116,8 @@ mod tests {
         assert_eq!(ia, "IA -+¦=L 6");
         let i0 = d.computed.iter().find(|c| c.name == "3I0").unwrap();
         assert!(i0.formula.contains(&format!("\"{ia}\"")), "{}", i0.formula);
-        assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(3), .. }), "the level stays on IA");
-        assert!(matches!(d.comments[1].kind, CommentKind::Level { chan: ChanKey::Analog(1), .. }), "the alias's too");
+        assert!(matches!(d.marks[0].kind, MarkKind::Level { chan: ChanKey::Analog(3), .. }), "the level stays on IA");
+        assert!(matches!(d.marks[1].kind, MarkKind::Level { chan: ChanKey::Analog(1), .. }), "the alias's too");
         assert_eq!(d.dif_pairs[0].a, ia);
         let pick = d.set.tree.section(crate::quick_ui::PAGE_KEYS[z]).and_then(|s| s.children.get("IA")).and_then(|c| c.attrs.get("channelName")).cloned();
         assert_eq!(pick.as_deref(), Some(ia.as_str()));
@@ -2160,21 +2136,21 @@ mod tests {
     #[test]
     fn names_that_decode_alike_are_not_followed() {
         use crate::app::ChanKey;
-        use crate::comments::{Comment, CommentKind};
+        use crate::marks::{Mark, MarkKind};
         let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[3].id = "Ток линии В".into();
         d.osc.analog[4].id = "Ток линии С".into();
         d.init_set_keys();
-        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(4), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
+        d.marks.push(Mark::level(ChanKey::Analog(4), 1.0, 10, 20));
         assert!(app.append_computed(&[("X".into(), "\"Ток линии С\"*2".into())]).is_some());
         let d = app.active_doc_mut().unwrap();
         let before = d.computed[0].samples.clone();
         d.set_codepage(Encoding::Cp866);
         assert_eq!(d.osc.analog[3].id, d.osc.analog[4].id);
         assert_eq!(d.computed[0].formula, "\"Ток линии С\"*2", "not rewritten");
-        assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(4), .. }));
+        assert!(matches!(d.marks[0].kind, MarkKind::Level { chan: ChanKey::Analog(4), .. }));
         d.set_codepage(Encoding::Cp1251);
         assert!(app.append_computed(&[("Y".into(), "1".into())]).is_some(), "{:?}", app.dlg.alert());
         assert_eq!(app.active_doc().unwrap().computed[0].samples, before);
@@ -2327,14 +2303,14 @@ mod tests {
     #[test]
     fn a_utf8_record_s_references_follow_the_code_page() {
         use crate::app::ChanKey;
-        use crate::comments::{Comment, CommentKind};
+        use crate::marks::{Mark, MarkKind};
         let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.osc.text_enc = Some(Encoding::Utf8);
         d.osc.analog[0].id = "Uл√3".into();
         d.init_record_text(Encoding::Cp1251);
         d.init_set_keys();
-        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
+        d.marks.push(Mark::level(ChanKey::Analog(0), 1.0, 10, 20));
         assert!(app.append_computed(&[("X".into(), "\"Uл√3\"*2".into())]).is_some());
         let formula = |app: &App| app.active_doc().unwrap().computed.iter().find(|c| c.name == "X").unwrap().formula.clone();
         let d = app.active_doc_mut().unwrap();
@@ -2345,7 +2321,7 @@ mod tests {
         let d = app.active_doc_mut().unwrap();
         d.set_codepage(Encoding::Utf8);
         assert_eq!(d.osc.analog[0].id, "Uл√3");
-        assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(0), .. }));
+        assert!(matches!(d.marks[0].kind, MarkKind::Level { chan: ChanKey::Analog(0), .. }));
         assert_eq!(formula(&app), "\"Uл√3\"*2");
     }
 

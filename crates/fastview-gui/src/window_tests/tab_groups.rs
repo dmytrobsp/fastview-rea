@@ -518,7 +518,7 @@ fn an_inline_edit_is_settled_when_its_record_is_switched_away_or_closed() {
             }
             let own = w.app.docs[a].osc.analog[0].id.clone();
             if level {
-                w.app.docs[a].comments.push(comments::Comment { kind: comments::CommentKind::Level { chan: app::ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
+                w.app.docs[a].marks.push(crate::marks::Mark::level(app::ChanKey::Analog(0), 0.0, 10, 20));
                 w.app.docs[a].comment_hot = Some(0);
                 w.app.drags.level_doc = Some(w.app.docs[a].serial);
                 w.app.drags.level_seen = u64::MAX;
@@ -579,7 +579,7 @@ fn a_level_edit_acts_only_in_its_own_groups_document() {
         w.app.active = Some(a);
         w.app.touch_front();
         for d in w.app.docs.iter_mut() {
-            d.comments.push(comments::Comment { kind: comments::CommentKind::Level { chan: app::ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
+            d.marks.push(crate::marks::Mark::level(app::ChanKey::Analog(0), 0.0, 10, 20));
             d.comment_hot = Some(0);
             d.set.modified = false;
         }
@@ -657,7 +657,7 @@ fn pointer_drags_act_only_on_their_own_groups_document() {
                 d.main_cursor = d.first + 20;
                 if mode == "comment" {
                     let k = d.first + 40;
-                    d.comments.push(comments::Comment::new(comments::CommentKind::Moment { pos: k }));
+                    d.marks.push(crate::marks::Mark::moment_at(ChanKey::Analog(0), k));
                 }
                 if mode == "paste" {
                     d.selection = [ChanKey::Analog(1)].into_iter().collect();
@@ -678,7 +678,7 @@ fn pointer_drags_act_only_on_their_own_groups_document() {
             // What a drag can change in a document.
             let state = |w: &Win, i: usize| {
                 let d = &w.app.docs[i];
-                format!("{} {:?} {:?} {:?} {}", d.main_cursor, d.chans.iter().map(|c| c.window.is_some()).collect::<Vec<_>>(), d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.chans.iter().map(|c| c.order).collect::<Vec<_>>(), d.merge_offset)
+                format!("{} {:?} {:?} {:?} {}", d.main_cursor, d.chans.iter().map(|c| c.window.is_some()).collect::<Vec<_>>(), d.marks.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.chans.iter().map(|c| c.order).collect::<Vec<_>>(), d.merge_offset)
             };
             let (before_a, before_o) = (state(&w, a), state(&w, o));
             match mode {
@@ -748,7 +748,7 @@ fn a_lane_menu_belongs_to_the_document_that_opened_it() {
                 if i == a {
                     d.selection = [ChanKey::Analog(0)].into_iter().collect();
                     let (from, to) = (d.first, d.first + d.osc.time.len().saturating_sub(d.first + 1));
-                    d.comments.push(comments::Comment::new(comments::CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from, to }));
+                    d.marks.push(crate::marks::Mark::level(ChanKey::Analog(0), 0.0, from, to));
                 }
             }
             w.idle(3);
@@ -802,8 +802,8 @@ fn a_lane_menu_belongs_to_the_document_that_opened_it() {
         w.key(egui::Key::Enter);
         w.idle(3);
         assert!(w.app.lane_menu.is_none(), "{case}: the comment command picked and closed");
-        assert!(w.app.docs[a].comments[0].locked, "{case}: the active record took the comment command");
-        assert!(w.app.docs[o].comments.is_empty(), "{case}: the other record has no comment");
+        assert!(w.app.docs[a].marks[0].locked, "{case}: the active record took the comment command");
+        assert!(w.app.docs[o].marks.is_empty(), "{case}: the other record has no comment");
         // The menu open, the active document moved to the other group (a keyboard switch): it closes, and Enter
         // runs nothing.
         let (mut w, a) = setup();

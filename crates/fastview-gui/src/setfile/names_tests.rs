@@ -713,7 +713,7 @@ fn a_paste_done_again_after_a_save_in_another_page_has_its_name() {
 /// load has taken a copy away.
 #[test]
 fn a_mark_stays_over_the_undo_of_a_load_in_another_page() {
-    use crate::comments::{Comment, CommentKind};
+    use crate::marks::{Mark, MarkKind};
     for copies in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let rec = record_of(dir.path(), ["S", "Напруга", "Струм", "D1"], Encoding::Cp866);
@@ -727,7 +727,7 @@ fn a_mark_stays_over_the_undo_of_a_load_in_another_page() {
         }
         let at = 1 + usize::from(copies);
         let chan = ChanKey::Analog(at);
-        app.docs[0].comments.push(Comment::new(CommentKind::Level { chan, value: 1.0, from: 1, to: 5 }));
+        app.docs[0].marks.push(Mark::level(chan, 1.0, 1, 5));
         app.docs[0].hviz[0] = crate::app::HVizir { shown: true, chan: Some(chan), value: 0.5 };
         app.load_settings_from(0, &dir.path().join("rec.set"));
         assert_ne!(names_of(&app)[3], "Струм");
@@ -735,7 +735,7 @@ fn a_mark_stays_over_the_undo_of_a_load_in_another_page() {
             if what == "redone" { app.redo() } else { app.undo() }
             let now = ChanKey::Analog(if what == "redone" { 1 } else { at });
             let d = &app.docs[0];
-            assert!(matches!(d.comments[..], [Comment { kind: CommentKind::Level { chan, .. }, .. }] if chan == now), "copies {copies}, {what}: {:?}", d.comments);
+            assert!(matches!(d.marks[..], [Mark { kind: MarkKind::Level { chan, .. }, .. }] if chan == now), "copies {copies}, {what}: {:?}", d.marks);
             assert_eq!(d.hviz[0].chan, Some(now), "copies {copies}, {what}");
         }
     }
@@ -808,7 +808,7 @@ fn older_settings_of_a_koi8_record_are_found() {
         let rec = record_of(dir.path(), ["S", first, second, "D1"], Encoding::Koi8r);
         let mut app = koi8(&rec);
         app.append_computed(&[("K".into(), format!("\"{first}\"*2"))]).unwrap();
-        app.docs[0].comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 1, to: 5 }));
+        app.docs[0].marks.push(crate::marks::Mark::level(ChanKey::Analog(0), 1.0, 1, 5));
         app.docs[0].chans.iter_mut().for_each(|c| c.invert = true);
         app.docs[0].set.modified = true;
         app.dispatch(Command::Save);
@@ -829,7 +829,7 @@ fn older_settings_of_a_koi8_record_are_found() {
         assert_eq!([0, 1].map(|i| d.chans[i].invert), found, "{first}, {second}");
         if found[0] {
             assert_eq!(d.computed.iter().map(|c| c.formula.clone()).collect::<Vec<_>>(), [format!("\"{first}\"*2")], "{:?}", d.open_alerts);
-            assert!(matches!(d.comments[0].kind, crate::comments::CommentKind::Level { chan: ChanKey::Analog(0), .. }), "{:?}", d.comments);
+            assert!(matches!(d.marks[0].kind, crate::marks::MarkKind::Level { chan: ChanKey::Analog(0), .. }), "{:?}", d.marks);
             assert_eq!(d.original_name(ChanKey::Analog(0)), None);
         }
     }

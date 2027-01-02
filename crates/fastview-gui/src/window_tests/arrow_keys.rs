@@ -684,7 +684,7 @@ fn every_dialogs_arrow_spans_follow_its_template() {
     w.idle(4);
     check(&w, &crate::i18n::tr("ratios-title"), &["OPP"]);
     let mut w = Win::new();
-    w.app.slots.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() });
+    w.app.slots.comment_edit = Some(crate::marks::MarkEdit { idx: 0, text: "x".into() });
     w.idle(4);
     check(&w, &crate::i18n::tr("comment-title"), &["OPP"]);
     // The finder, the settings (no folder: no link), the pair dialog.

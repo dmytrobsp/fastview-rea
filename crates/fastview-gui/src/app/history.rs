@@ -64,8 +64,6 @@ pub(crate) struct Moved {
     pub went: BTreeSet<u64>,
     /// Those that came with the side put in.
     pub came: BTreeSet<u64>,
-    /// The channels of that side, by their places in it, that are called otherwise now than there.
-    pub renamed: Vec<(ChanKey, String)>,
     /// Those of them that came and another one has the name of, and the computed channels that stayed and gave way to the
     /// record's channels (#674): the name they had and the one they got.
     pub named: Vec<(String, String)>,
@@ -230,8 +228,6 @@ impl Doc {
     pub(super) fn rejoin(&mut self, live: Live, own: &BTreeSet<u64>, other: &BTreeSet<u64>, load: bool) -> Moved {
         let by_place = live.by_place;
         let side_names = self.idents(by_place);
-        let keys = self.record_idents(by_place).into_iter().map(|x| x.0).chain((0..self.computed.len()).map(ChanKey::Computed));
-        let side_called: Vec<(ChanKey, String)> = keys.map(|k| (k, self.key_name(k))).collect();
         let choice = live.correction.clone().unwrap_or_else(|| self.correction_choice(by_place));
         let side: Vec<Computed> = std::mem::take(&mut *self.computed);
         let side_rows = self.loose_defs.clone();
@@ -364,10 +360,6 @@ impl Doc {
         for c in self.computed.iter_mut().filter(|c| c.formula != PENDING && c.raw.len() != n) {
             c.set_values(vec![f64::NAN; n].into(), None);
         }
-        let place = |k: ChanKey| match k {
-            ChanKey::Computed(j) => side.get(j).and_then(|c| self.computed.iter().position(|x| x.seq == c.seq)).map(ChanKey::Computed),
-            k => Some(k),
-        };
         let (chosen, axes) = live.selection;
         let selection = chosen.iter().filter_map(|id| self.key_of_ident(id, &record)).chain(axes.into_iter().filter(|&k| self.lane_visible(k))).collect();
         // What the hide buttons hid is known by its place, too.
@@ -377,10 +369,6 @@ impl Doc {
         } else {
             Default::default()
         };
-        // What was dropped with that side names the channels as they were called there.
-        let called = |k: ChanKey| place(k).map(|now| (k, self.key_name(now)));
-        let all = self.record_idents(by_place).into_iter().map(|x| x.0).chain((0..side.len()).map(ChanKey::Computed));
-        moved.renamed = all.filter_map(called).filter(|(k, n)| side_called.iter().any(|(s, was)| s == k && was != n)).collect();
         let before: Vec<Option<ChanKey>> = self
             .computed
             .iter()

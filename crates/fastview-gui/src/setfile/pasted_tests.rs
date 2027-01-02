@@ -3,7 +3,7 @@
 use super::own_set_tests::{at, files, new_app, open, pasted, record, set};
 use super::About;
 use crate::app::{App, ChanKey, Command, Doc};
-use crate::comments::{Comment, CommentKind};
+use crate::marks::Mark;
 use crate::sysdlg::testing;
 use eframe::egui;
 use std::path::Path;
@@ -87,9 +87,9 @@ fn a_paste_is_saved_as_a_merge_would_be() {
                 let d = &mut app.docs[0];
                 (d.main_cursor, d.v_shown[0]) = (120, true);
                 let i1 = at(d, "I1");
-                d.comments = vec![Comment::new(CommentKind::Level { chan: i1, value: 5.0, from: 100, to: 200 }), Comment::new(CommentKind::Moment { pos: 50 })];
+                d.marks = vec![Mark::level(i1, 5.0, 100, 200), Mark::moment_at(ChanKey::Analog(0), 50)];
                 let lane = at(d, "U2 (вст.)");
-                d.comments.push(Comment::new(CommentKind::Level { chan: lane, value: 7.0, from: 100, to: 200 }));
+                d.marks.push(Mark::level(lane, 7.0, 100, 200));
                 if let ChanKey::Computed(j) = lane {
                     (d.computed[j].invert, d.computed[j].name_style.bold) = (true, true);
                 }
@@ -112,7 +112,7 @@ fn a_paste_is_saved_as_a_merge_would_be() {
                     let other: Vec<_> = a.lines().zip(b.lines()).filter(|(a, b)| a != b).collect();
                     assert!(a == b, "{what} {merged}: the tab is the file: {other:#?}");
                     assert_eq!((samples(tab), &tab.osc.time), (samples(disk), &disk.osc.time), "{what} {merged}");
-                    assert!(tab.main_cursor == disk.main_cursor && tab.comments == disk.comments, "{what} {merged}");
+                    assert!(tab.main_cursor == disk.main_cursor && tab.marks == disk.marks, "{what} {merged}");
                     assert!(tab.undo.is_empty(), "{what}: the history starts anew");
                 }
                 if rate <= 1000 && earlier >= 0.0 {
@@ -139,14 +139,14 @@ fn a_failed_save_leaves_the_paste() {
     let d = &mut app.docs[0];
     (d.main_cursor, d.v_shown[0], d.first, d.xscale) = (120, true, 30, Some(0.5));
     let i1 = at(d, "I1");
-    d.comments = vec![Comment::new(CommentKind::Level { chan: i1, value: 5.0, from: 100, to: 200 })];
+    d.marks = vec![Mark::level(i1, 5.0, 100, 200)];
     d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(at(d, "S")), value: 3.0 };
     app.track_settings();
     let state = |app: &App| {
         let d = &app.docs[0];
         let lanes: Vec<String> = crate::lanes::lane_layout(d).iter().map(|r| d.key_name(r.key)).collect();
         let values: Vec<Vec<f64>> = d.computed.iter().map(|c| [&c.raw[..], &c.pending_own[..]].concat()).collect();
-        let places = (d.main_cursor, d.first, d.xscale, d.comments.iter().map(|c| c.kind.clone()).collect::<Vec<_>>(), d.hviz, d.visor_last, d.merge_offset);
+        let places = (d.main_cursor, d.first, d.xscale, d.marks.iter().map(|c| c.kind.clone()).collect::<Vec<_>>(), d.hviz, d.visor_last, d.merge_offset);
         let marks = (d.pending.len(), d.undo.len(), d.redo.len(), d.set.modified, d.title(), app.merge.is_some());
         let record = (d.osc.time.clone(), d.osc.analog.iter().map(|c| c.samples.clone()).collect::<Vec<_>>(), d.osc.stamps.clone(), d.chan_names());
         (format!("{places:?} {marks:?} {:?} {:?} {:?} {lanes:?}", d.unlike_file(), d.set.tree, d.set.keys), record, values)

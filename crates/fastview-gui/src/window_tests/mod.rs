@@ -139,7 +139,7 @@ impl Win {
     /// The view state that pointer and key input can change.
     fn view_state(&self) -> String {
         let d = self.app.active_doc().unwrap();
-        format!("{} {} {:?} {} {} {:?} {} {:?}", d.main_cursor, d.aux_cursor, d.v_shown, d.first, d.vscroll, d.selection, d.comments.len(), d.xscale)
+        format!("{} {} {:?} {} {} {:?} {} {:?}", d.main_cursor, d.aux_cursor, d.v_shown, d.first, d.vscroll, d.selection, d.marks.len(), d.xscale)
     }
 
     /// Every kind of pointer and key input the view reacts to, at `at`.

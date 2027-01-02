@@ -3,33 +3,8 @@
 //! the rate, its undo and its redo) each goes to the sample at its moment (#577).
 
 use crate::app::Doc;
-use crate::comments::{CommentKind, MarkId};
+use crate::marks::MarkId;
 use fvb_core::comtrade::Oscillogram;
-use fvb_core::recset::CommentKindRec;
-
-/// The sample numbers of a mark, from and to.
-fn span(k: &CommentKind) -> (usize, usize) {
-    let at = |v: i32| v.max(0) as usize;
-    match k {
-        CommentKind::Moment { pos } => (*pos, *pos),
-        CommentKind::Level { from, to, .. } | CommentKind::Area { from, to, .. } => (*from, *to),
-        CommentKind::Kept(r) => match r.kind {
-            CommentKindRec::Moment { position } => (at(position), at(position)),
-            CommentKindRec::Level { from, to, .. } | CommentKindRec::Area { from, to, .. } => (at(from), at(to)),
-        },
-    }
-}
-
-fn set_span(k: &mut CommentKind, (a, b): (usize, usize)) {
-    match k {
-        CommentKind::Moment { pos } => *pos = a,
-        CommentKind::Level { from, to, .. } | CommentKind::Area { from, to, .. } => (*from, *to) = (a, b),
-        CommentKind::Kept(r) => match &mut r.kind {
-            CommentKindRec::Moment { position } => *position = a as i32,
-            CommentKindRec::Level { from, to, .. } | CommentKindRec::Area { from, to, .. } => (*from, *to) = (a as i32, b as i32),
-        },
-    }
-}
 
 /// The record's sampling rate on average: its one rate line, else by its times.
 fn mean_rate(o: &Oscillogram) -> f64 {
@@ -54,7 +29,7 @@ struct Places {
     last: [Option<usize>; 3],
     first: usize,
     xscale: Option<f64>,
-    marks: Vec<(MarkId, (usize, usize))>,
+    marks: Vec<(MarkId, Vec<usize>)>,
 }
 
 /// The places on both sides of a change of the time grid, kept with the history's step over it. The grid gone to may have
@@ -73,7 +48,7 @@ impl Doc {
             last: self.visor_last.map(|v| v.at),
             first: self.first,
             xscale: self.xscale,
-            marks: self.comments.iter().map(|c| (c.id, span(&c.kind))).collect(),
+            marks: self.marks.iter().map(|m| (m.id, m.samples())).collect(),
         }
     }
 
@@ -112,11 +87,12 @@ impl Doc {
         if let (Some(x), Some(v)) = (scale.filter(|_| scale != from.xscale), view.filter(|v| v.attrs.contains_key("XScale"))) {
             v.set_dbl("XScale", x);
         }
-        for c in &mut self.comments {
-            let now = span(&c.kind);
-            let of = |p: &Places| p.marks.iter().find(|m| m.0.same(c.id)).map(|m| m.1);
-            let known = back.and_then(|b| of(&b.from).filter(|_| of(&b.to) == Some(now)));
-            set_span(&mut c.kind, known.unwrap_or_else(|| (f(now.0), f(now.1))));
+        for m in &mut self.marks {
+            let (now, id) = (m.samples(), m.id);
+            let of = |p: &'_ Places| p.marks.iter().find(|m| m.0.same(id)).map(|m| m.1.clone());
+            let known = back.and_then(|b| of(&b.from).filter(|was| was.len() == now.len() && of(&b.to).as_ref() == Some(&now)));
+            let mut to = known.unwrap_or_else(|| now.iter().map(|&k| f(k)).collect()).into_iter();
+            m.map_samples(&mut |k| to.next().unwrap_or(k));
         }
         Carried { from, to: self.places() }
     }

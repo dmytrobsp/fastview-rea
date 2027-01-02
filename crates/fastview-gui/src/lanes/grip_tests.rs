@@ -509,9 +509,9 @@ fn a_kept_grip_click_expires_after_the_double_click_delay() {
         let x = if in_plot {
             let d = h.app.active_doc_mut().unwrap();
             let k = d.first + 10;
-            let mut c = crate::comments::Comment::new(crate::comments::CommentKind::Moment { pos: k });
+            let mut c = crate::marks::Mark::moment_at(ChanKey::Analog(0), k);
             c.locked = true;
-            d.comments.push(c);
+            d.marks.push(c);
             let d = h.doc();
             8.0 + h.app.geo.view_left + ((k - d.first) as f64 * g::px_per_sample() * d.xscale.unwrap()).trunc() as f32
         } else {
@@ -557,9 +557,9 @@ fn a_kept_grip_click_expires_even_when_the_double_click_comes_in_one_frame() {
     two_selected(&mut h);
     let d = h.app.active_doc_mut().unwrap();
     let k = d.first + 10;
-    let mut c = crate::comments::Comment::new(crate::comments::CommentKind::Moment { pos: k });
+    let mut c = crate::marks::Mark::moment_at(ChanKey::Analog(0), k);
     c.locked = true;
-    d.comments.push(c);
+    d.marks.push(c);
     h.frame(vec![]);
     let d = h.doc();
     let x = 8.0 + h.app.geo.view_left + ((k - d.first) as f64 * g::px_per_sample() * d.xscale.unwrap()).trunc() as f32;

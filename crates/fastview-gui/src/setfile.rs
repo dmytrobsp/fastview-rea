@@ -18,12 +18,12 @@
 //! question, and so does leaving the program, once per modified document.
 
 use crate::app::{App, ChanKey, Command, Doc, NameStyle, PaneId, TimeUnit, UndoStep, ValueMode};
-use crate::comments::{Comment, CommentKind};
+use crate::marks::DroppedMark;
 use crate::oscgeom::Window;
 use crate::timeaxis::{AxisPlace, AxisZero, TimeAxis};
 use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
-use fvb_core::recset::{self, flag, ChannelRec, CommentKindRec, CommentRec, PairRec, SetNode, SetTree};
+use fvb_core::recset::{self, flag, ChannelRec, PairRec, SetNode, SetTree};
 
 /// Per document: the settings tree, the modified flag
 ///  and our change detector.
@@ -681,19 +681,13 @@ impl Doc {
         (file != *id).then_some(file)
     }
 
-    /// The displayed name of a channel for the comment records.
+    /// The displayed name of a channel.
     pub(crate) fn key_name(&self, k: ChanKey) -> String {
         crate::chandlg::row_name(self, k)
     }
 
-    fn key_by_name(&self, n: &str) -> Option<ChanKey> {
+    pub(crate) fn key_by_name(&self, n: &str) -> Option<ChanKey> {
         crate::chandlg::rows(self).into_iter().find(|&k| self.key_name(k) == n)
-    }
-
-    /// The displayed names the horizontal visors' channels have now, to give [`Doc::rebind_hviz`] after the channel
-    /// lists changed.
-    pub(crate) fn hviz_names(&self) -> [Option<String>; 2] {
-        self.hviz.map(|h| h.chan.filter(|&k| self.key_resolves(k)).map(|k| self.key_name(k)))
     }
 
     fn key_resolves(&self, k: ChanKey) -> bool {
@@ -705,171 +699,37 @@ impl Doc {
         }
     }
 
-    /// Puts each horizontal visor back on its channel after the channel lists changed (`names` from
-    /// [`Doc::hviz_names`], taken before): a key that still names the channel stays (so a duplicate name never moves
-    /// it), else the channel is found by name; one that is gone — or a key that never resolved — is "never placed".
-    /// `computed_only`: record channels do not change, only their keys are left alone.
-    /// `moved` (where a channel was, where it is): what is known of the channels goes before their names.
-    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool, moved: &[(ChanKey, ChanKey)]) {
-        for (j, n) in names.into_iter().enumerate() {
-            let Some(k) = self.hviz[j].chan else { continue };
-            if computed_only && !matches!(k, ChanKey::Computed(_)) {
-                continue;
-            }
-            match self.rebound_moved(k, &n, moved) {
-                Some(k) => self.hviz[j].chan = Some(k),
-                None => self.hviz[j] = crate::app::HVizir::default(),
-            }
-        }
-    }
-
-    /// Where the channel at `k` is by `moved`, else by its name ([`Doc::rebound`]).
-    fn rebound_moved(&self, k: ChanKey, n: &Option<String>, moved: &[(ChanKey, ChanKey)]) -> Option<ChanKey> {
-        moved.iter().find(|m| m.0 == k).map(|m| m.1).or_else(|| self.rebound(k, n.clone()))
-    }
-
-    /// Where a channel key named `n` before the channel lists changed is now: the same key while it still names that
-    /// channel (so a duplicate name never moves it), else the first channel of that name; `None` when nothing does.
-    fn rebound(&self, k: ChanKey, n: Option<String>) -> Option<ChanKey> {
-        let n = n?;
-        if self.key_resolves(k) && self.key_name(k) == n {
-            Some(k)
-        } else {
-            self.key_by_name(&n)
-        }
-    }
-
-    /// The displayed names the level / area comments' channels have now (`None` for a key naming no channel), to give
-    /// [`Doc::rebind_comments`] after the channel lists changed.
-    pub(crate) fn comment_names(&self) -> Vec<[Option<String>; 2]> {
-        let name = |k: ChanKey| self.key_resolves(k).then(|| self.key_name(k));
-        self.comments
-            .iter()
-            .map(|c| match c.kind {
-                CommentKind::Level { chan, .. } => [name(chan), None],
-                CommentKind::Area { chan_from, chan_to, .. } => [name(chan_from), name(chan_to)],
-                _ => [None, None],
-            })
-            .collect()
-    }
-
-    /// Puts each level / area comment back on its channel(s) after the channel lists changed (`names` from
-    /// [`Doc::comment_names`], taken before), as [`Doc::rebind_hviz`] does; one whose channel is gone is dropped (a
-    /// comment must name a channel) and returned as it was, for [`Doc::put_back_comments`] when the channel comes back
-    /// (an undo / redo keeps them in the step it leaves, #414). A moment stays.
-    /// `moved` (where a channel was, where it is) goes before the names, so a comment follows its channel whatever the
-    /// restore calls it.
-    /// A comment `gone` says of is dropped (and returned) whatever its names find.
-    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>, moved: &[(ChanKey, ChanKey)], gone: impl Fn(&Comment) -> bool) -> Vec<DroppedComment> {
-        let comments = std::mem::take(&mut self.comments);
-        let mut dropped = Vec::new();
-        for (at, (c, names)) in comments.into_iter().zip(names).enumerate() {
-            match self.rebound_comment(&c, &names, moved).filter(|_| !gone(&c)) {
-                Some(kept) => self.comments.push(kept),
-                None => dropped.push(DroppedComment { at, comment: c, names }),
-            }
-        }
-        if !dropped.is_empty() {
-            self.comment_hot = None;
-        }
-        dropped
-    }
-
-    /// The comment `c` with its channel key(s) found again by `names` ([`Doc::rebound`]), or through `moved`;
-    /// `None` when a channel is gone.
-    fn rebound_comment(&self, c: &Comment, [a, b]: &[Option<String>; 2], moved: &[(ChanKey, ChanKey)]) -> Option<Comment> {
-        let find = |k: ChanKey, n: &Option<String>| self.rebound_moved(k, n, moved);
-        let mut c = c.clone();
-        match &mut c.kind {
-            CommentKind::Level { chan, .. } => *chan = find(*chan, a)?,
-            CommentKind::Area { chan_from, chan_to, .. } => {
-                *chan_from = find(*chan_from, a)?;
-                *chan_to = find(*chan_to, b)?;
-            }
-            CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
-        }
-        Some(c)
-    }
-
-    /// The comments an undo / redo dropped with their channel, given back when a later undo / redo brings the channel
-    /// back (#414): each one whose channel(s) the names find again returns to its place in the list, as it was.
-    pub(crate) fn put_back_comments(&mut self, mut back: Vec<DroppedComment>) {
-        back.sort_by_key(|b| b.at);
-        let mut any = false;
-        for b in back {
-            if let Some(c) = self.rebound_comment(&b.comment, &b.names, &[]) {
-                self.comments.insert(b.at.min(self.comments.len()), c);
-                any = true;
-            }
-        }
-        if any {
-            self.comment_hot = None;
-        }
-    }
-
-    /// Delete channels (`remove`) by name: when anything went, the review list is swept —
-    /// a level or an area stays while its channel(s) still resolve by name,
-    /// re-bound to their new places; a moment always stays;
-    /// an element already naming a missing channel goes; the hot element
-    /// is cleared. Returns whether any channel went.
+    /// Deletes computed channels (`remove`): the marks and the horizontal visors on them go too, the others stay on their
+    /// channels. Returns whether any channel went.
     pub fn removing_channels(&mut self, remove: impl FnOnce(&mut Doc)) -> bool {
-        self.removing_channels_inner(remove, false).is_some()
+        self.removing_channels_inner(remove).is_some()
     }
 
-    /// The sweep alone, as the rollback of a failed quick analysis runs it after deleting the channels
-    /// it had added (#31): the batch's channels are never added here, so only
-    /// the sweep is left.
-    pub fn sweep_review_list(&mut self) {
-        self.removing_channels_inner(|_| {}, true);
-    }
-
-    /// [`Doc::removing_channels`] (`None`: no channel went), with the review elements the sweep dropped, each with its
-    /// place in the list and its channels' names, for the undo of a settings load to give back (#478).
-    fn removing_channels_inner(&mut self, remove: impl FnOnce(&mut Doc), force: bool) -> Option<Vec<DroppedComment>> {
-        let before = (self.computed.len(), self.osc.digital.len());
-        let full = self.comment_names();
-        let names: Vec<Vec<String>> = self
-            .comments
-            .iter()
-            .map(|c| match c.kind {
-                CommentKind::Level { chan, .. } => vec![self.key_name(chan)],
-                CommentKind::Area { chan_from, chan_to, .. } => vec![self.key_name(chan_from), self.key_name(chan_to)],
-                _ => Vec::new(),
-            })
-            .collect();
-        // A horizontal visor follows its channel by name too; one on a channel that went is "never placed".
-        let hnames = self.hviz_names();
+    /// [`Doc::removing_channels`] (`None`: no channel went), with the marks that went, for the undo of a settings load to give
+    /// back (#478).
+    fn removing_channels_inner(&mut self, remove: impl FnOnce(&mut Doc)) -> Option<Vec<DroppedMark>> {
         let seqs: Vec<u64> = self.computed.iter().map(|c| c.seq).collect();
         remove(self);
-        // The selection is on the same channels (#669).
+        let now: Vec<u64> = self.computed.iter().map(|c| c.seq).collect();
         let to = |k: ChanKey| match k {
-            ChanKey::Computed(j) => self.computed.iter().position(|c| Some(&c.seq) == seqs.get(j)).map(ChanKey::Computed),
+            ChanKey::Computed(j) => now.iter().position(|c| Some(c) == seqs.get(j)).map(ChanKey::Computed),
             k => Some(k),
         };
+        // The selection is on the same channels (#669).
         let selected = (self.selection.iter().filter_map(|&k| to(k)).collect(), self.sel_anchor.and_then(to));
         (self.selection, self.sel_anchor) = selected;
-        if !force && (self.computed.len(), self.osc.digital.len()) == before {
+        if now.len() == seqs.len() {
             return None;
         }
         // The places behind the removed ones moved; so did the indices -C remembers.
         self.hide_memo.unchanged.clear();
         self.recolor();
-        let comments = std::mem::take(&mut self.comments);
-        let mut dropped = Vec::new();
-        for (at, ((c, n), full)) in comments.into_iter().zip(names).zip(full).enumerate() {
-            let mut kept = c.clone();
-            let found = match &mut kept.kind {
-                CommentKind::Moment { .. } => Some(()),
-                CommentKind::Level { chan, .. } => self.key_by_name(&n[0]).map(|k| *chan = k),
-                CommentKind::Area { chan_from, chan_to, .. } => self.key_by_name(&n[0]).zip(self.key_by_name(&n[1])).map(|(a, b)| (*chan_from, *chan_to) = (a, b)),
-                CommentKind::Kept(_) => None,
-            };
-            match found {
-                Some(()) => self.comments.push(kept),
-                None => dropped.push(DroppedComment { at, comment: c, names: full }),
-            }
-        }
-        self.rebind_hviz(hnames, true, &[]);
+        let on = |k: ChanKey| match k {
+            ChanKey::Computed(j) => seqs.get(j).copied().map(Chan::Computed),
+            k => Some(Chan::Record(k)),
+        };
+        self.visors_follow(&to, &on);
+        let dropped = self.marks_follow(&to, &on);
         self.comment_hot = None;
         // A combined lane goes with a channel of it, whether the formulas can be evaluated after this or not.
         self.prune_groups();
@@ -1060,49 +920,13 @@ impl Doc {
         let swapped = |v: &[crate::diagram::ChanPair]| -> Vec<PairRec> { v.iter().map(|p| PairRec { a: p.b.clone(), b: p.a.clone(), visible: p.on }).collect() };
         recset::write_pairs(t.section_mut("Diff Chart"), recset::DIFF_KEYS, &swapped(&self.dif_pairs));
         recset::write_pairs(t.section_mut("Circle Chart"), recset::CIRCLE_KEYS, &pairs(&self.rx_pairs));
-        let items: Vec<CommentRec> = self.comments.iter().map(|c| self.comment_rec(c)).collect();
-        recset::write_comments(t.section_mut("Comments"), &items);
+        Doc::write_marks(t.section_mut("Comments"), &self.marks, &self.mark_refs());
         // The summary comment a paste makes is a `.hdr` text with its code
         // page (`Comments/Codepage`, 1), set at every paste, whatever the reader
         // guessed before (#28).
         if !print && self.hdr.is_some() && self.hdr_pasted {
             t.section_mut("Comments").set_int("Codepage", 1);
         }
-    }
-
-    pub(crate) fn comment_rec(&self, c: &Comment) -> CommentRec {
-        let kind = match &c.kind {
-            CommentKind::Kept(r) => return (**r).clone(),
-            CommentKind::Moment { pos } => CommentKindRec::Moment { position: *pos as i32 },
-            CommentKind::Level { chan, value, from, to } => CommentKindRec::Level {
-                channel: self.key_name(*chan),
-                y: *value,
-                from: *from as i32,
-                to: *to as i32,
-            },
-            CommentKind::Area { chan_from, chan_to, from, to } => CommentKindRec::Area {
-                channel_from: self.key_name(*chan_from),
-                channel_to: self.key_name(*chan_to),
-                from: *from as i32,
-                to: *to as i32,
-            },
-        };
-        CommentRec { kind, text: c.text.clone(), locked: c.locked, visible: !c.hidden }
-    }
-
-    /// An element read back; one naming a channel we do not have stays in
-    /// its place as [`CommentKind::Kept`] (every item is appended).
-    pub(crate) fn comment_of(&self, r: &CommentRec) -> Comment {
-        let s = |v: i32| v.max(0) as usize;
-        let kind = match &r.kind {
-            CommentKindRec::Moment { position } => Some(CommentKind::Moment { pos: s(*position) }),
-            CommentKindRec::Level { channel, y, from, to } => self.key_by_name(channel).map(|chan| CommentKind::Level { chan, value: *y, from: s(*from), to: s(*to) }),
-            CommentKindRec::Area { channel_from, channel_to, from, to } => self.key_by_name(channel_from).zip(self.key_by_name(channel_to)).map(|(chan_from, chan_to)| {
-                CommentKind::Area { chan_from, chan_to, from: s(*from), to: s(*to) }
-            }),
-        };
-        let kind = kind.unwrap_or_else(|| CommentKind::Kept(Box::new(r.clone())));
-        Comment { kind, text: r.text.clone(), locked: r.locked, hidden: !r.visible, id: Default::default() }
     }
 
     /// The change detector's view of the saved state.
@@ -1175,6 +999,11 @@ fn rename_channels_in(t: &mut SetTree, keys: &[(String, String, bool)], names: &
                         rename(e, &["channel", "channelFrom", "channelTo"]);
                     }
                 }
+                // (A mark says its channels by their keys.)
+                let keys: Vec<(String, String)> = keys.iter().map(|(a, b, _)| (a.clone(), b.clone())).collect();
+                for m in section.children.get_mut(crate::marks::set::MARKS).into_iter().flat_map(|m| m.children.values_mut()) {
+                    crate::marks::set::follow_keys(m, &keys);
+                }
             }
             "Diff Chart" | "Circle Chart" => {
                 for pair in section.children.get_mut("Channels").into_iter().flat_map(|c| c.children.values_mut()) {
@@ -1228,13 +1057,14 @@ pub(crate) fn mode_of(f: u32) -> ValueMode {
 
 /// What [`Doc::settings_read`] leaves for the rest of the read.
 pub(crate) struct SettingsPass {
-    comment_recs: Option<Vec<CommentRec>>,
+    /// The settings' marks are the document's: an open's.
+    marks: bool,
     calc: Vec<(String, String)>,
     /// What is read once the formula channels are there ([`view_state`]), and the correction's channel until then.
     late: view_state::LateState,
     used: i32,
-    /// The review elements dropped with the formula channels the read deleted (#478).
-    swept: Vec<DroppedComment>,
+    /// The marks dropped with the formula channels the read deleted (#478).
+    swept: Vec<DroppedMark>,
 }
 
 impl Doc {
@@ -1308,7 +1138,7 @@ impl Doc {
         // sweeps the review list (`Command::LoadSettings`; at an open there are none yet).
         let mut swept = Vec::new();
         if d.computed.iter().any(is_formula) {
-            swept = d.removing_channels_inner(|d| d.computed.retain(|c| !is_formula(c)), false).unwrap_or_default();
+            swept = d.removing_channels_inner(|d| d.computed.retain(|c| !is_formula(c))).unwrap_or_default();
             d.channels_changed();
         }
         // The manager's lists are emptied with them: kept rows and their order go too.
@@ -1340,9 +1170,8 @@ impl Doc {
         }
         d.adopt_sections();
         d.part_shared_sections();
-        let comment_recs = d.set.tree.section("Comments").filter(|_| !from_command).map(recset::read_comments);
         // The copies are channels of the record like the others.
-        // (These are counted among the elements the first sweep left.)
+        // (These are counted among the marks the first sweep left.)
         let mut copies = Vec::new();
         for mut c in d.read_copies() {
             let mut gone: Vec<usize> = swept.iter().map(|s| s.at).collect();
@@ -1436,14 +1265,14 @@ impl Doc {
         d.show_grid = view.sells;
         d.read_complex();
         d.copies_have_angles();
-        SettingsPass { comment_recs, calc, late, used, swept }
+        SettingsPass { marks: !from_command, calc, late, used, swept }
     }
 
     /// The second half: the formula channels (the batch), then the new channels' own sections and the
-    /// comments. The alerts it raises (a failing batch) are returned for the caller to show.
+    /// marks. The alerts it raises (a failing batch) are returned for the caller to show.
     pub(crate) fn settings_formulas(&mut self, pass: SettingsPass, prog: Option<&fvb_core::comtrade::Progress>) -> Vec<String> {
         let d = self;
-        let SettingsPass { comment_recs, calc, late, used, .. } = pass;
+        let SettingsPass { marks, calc, late, used, .. } = pass;
         let mut alerts = Vec::new();
         if !calc.is_empty() {
             // The rows join the record's definition list in the file's order and the batch runs over the whole
@@ -1507,8 +1336,8 @@ impl Doc {
         // The automatic colours are those of the names as shown (#609), and the copies give no places for them.
         d.recolor();
         alerts.extend(d.read_view_state_late(&late, used));
-        if let Some(recs) = comment_recs {
-            d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
+        if let Some(sec) = d.set.tree.section("Comments").filter(|_| marks).cloned() {
+            d.marks = d.read_marks(&sec);
         }
         d.settle_formula_limits(&[]);
         d.deselect_hidden();
@@ -1564,10 +1393,10 @@ impl Doc {
 
 impl App {
     /// Read the settings for document `di`; `from_command` =
-    /// `Command::LoadSettings` (comments are not re-read).
+    /// `Command::LoadSettings` (the marks are not re-read).
     /// (An open reads them on the loader's thread, [`Doc::finish_open`].)
-    /// Returns the review elements dropped with the formula channels the read deleted.
-    pub fn apply_record_settings(&mut self, di: usize, from_command: bool) -> Vec<DroppedComment> {
+    /// Returns the marks dropped with the formula channels the read deleted.
+    pub fn apply_record_settings(&mut self, di: usize, from_command: bool) -> Vec<DroppedMark> {
         let Some(d) = self.docs.get_mut(di) else { return Vec::new() };
         let mut pass = d.settings_read(from_command);
         let swept = std::mem::take(&mut pass.swept);
@@ -1581,7 +1410,7 @@ impl App {
     }
 
     /// «Завантажити набір параметрів…»: pick a `.set`, read it
-    /// without the comments, mark modified, refresh.
+    /// without the marks, mark modified, refresh.
     pub fn load_settings_command(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let serial = self.docs[ai].serial;
@@ -1613,15 +1442,16 @@ impl App {
         complex::keep_groups(&mut tree, &d.set.tree);
         let mut before = d.settings_snapshot();
         before.record.own = d.formula_seqs();
-        let (names, on) = (d.names_without_copies(), d.comment_names());
+        let (names, visors) = (d.names_without_copies(), d.hviz.map(|h| Some((d.chan_of(h.chan?), h))));
         // The quick analysis's picks that the file does not say itself stay on their channels.
         let mut own = SetTree::default();
         own.load_path(path);
         let picks = d.page_picks(Some(&own));
         d.set.tree = tree;
         before.record.dropped = self.apply_record_settings(di, true);
-        // (Those dropped with the copies were read in the page of the load already.)
-        before.record.dropped.iter_mut().for_each(|c| c.called_as_in(&on));
+        // (The horizontal visors it has taken off, with their channels or their combined lanes.)
+        let now = self.docs[di].hviz;
+        before.record.visors = [0, 1].map(|n| visors[n].filter(|_| now[n].chan.is_none()).map(|(c, h)| crate::marks::bind::SideVisor::Back(c, h)));
         // The renames carried as an undo / redo of the load carries them: file channels only, the pairs the file's own.
         let d = &self.docs[di];
         before.record.other = d.formula_seqs();
@@ -2176,11 +2006,9 @@ impl App {
 }
 
 /// The document's settings as one side of a settings load (#478, [`crate::app::UndoStep::Settings`]): the settings
-/// tree, and everything the load reads from it — the record's data model ([`crate::app::DocSnapshot`], with the review
-/// elements the load dropped with its formula channels), the lanes' heights, places and limits, the panel width, the view's
-/// values, the diagram pairs and the code page. Visors, the other review elements and the modified flag are not in it:
-/// a review element kept unbound that the load's code page bound to a channel (its name now decoded so) stays bound
-/// after the undo — the review list is edited outside the undo history, so its places cannot be kept in a step.
+/// tree, and everything the load reads from it — the record's data model ([`crate::app::DocSnapshot`], with the marks and
+/// the horizontal visors the load took away with its formula channels), the lanes' heights, places and limits, the panel width, the view's
+/// values, the diagram pairs and the code page. The other visors and marks and the modified flag are not in it.
 /// The record comment the user types is edited outside the history too: once typed it is in every step's tree
 /// ([`Doc::type_record_comment`], #521).
 #[derive(Clone)]
@@ -2312,8 +2140,7 @@ impl Doc {
 
 impl Doc {
     /// The record comment as typed in its dialog (`Comments/UserData`), the document marked modified. Typing it is no
-    /// step of the history, as the text of a review element, typed in the same dialog, is none: so it must not be lost
-    /// by one either. A new text goes into the settings trees of the history's steps too, and an undo or redo of a
+    /// step of the history: so it must not be lost by one either. A new text goes into the settings trees of the history's steps too, and an undo or redo of a
     /// settings load leaves it (#521). A text confirmed as it was shown is not typed: the steps keep theirs. CRs are
     /// removed; they count for nothing in that either, as a text of several lines read from a file has them.
     pub(crate) fn type_record_comment(&mut self, text: &str) {
@@ -2361,7 +2188,7 @@ impl Doc {
                 UndoStep::Settings(s) => !same_grid(&s.record.own_grid, &grid),
                 // The channels on its other side are not the file's.
                 UndoStep::Delete(s) => s.of_another_record(&grid),
-                UndoStep::View(_) => false,
+                UndoStep::View(_) | UndoStep::Marks(_) => false,
             };
             let from = steps.iter().rposition(other).map_or(0, |i| i + 1);
             steps.drain(..from);
@@ -2373,7 +2200,7 @@ impl Doc {
                         s.is_file_now();
                         continue;
                     }
-                    UndoStep::View(_) => continue,
+                    UndoStep::View(_) | UndoStep::Marks(_) => continue,
                 };
                 (r.rec_diff, r.own_grid, r.gone) = (RecDiff::default(), None, Vec::new());
                 r.chans.iter_mut().for_each(|c| c.foreign = false);
@@ -2484,7 +2311,7 @@ impl Doc {
 impl App {
     /// Puts the settings side `s` into document `di` for an undo or (`redo`) a redo of a settings load (#478): the
     /// record as a record step restores it, but with the formula channels of the two sides as other channels
-    /// ([`App::restore_with`], whose dropped review elements are returned for the step left); then the lanes, the tree
+    /// ([`App::restore_with`], whose dropped marks are returned for the step left); then the lanes, the tree
     /// and the view's values as they were. A formula channel made since the side was left is of neither and stays. The
     /// diagrams re-read the document, which is marked modified.
     pub(crate) fn put_settings(&mut self, di: usize, s: SettingsSnapshot, redo: bool) -> crate::app::Left {
@@ -2518,49 +2345,6 @@ impl App {
     }
 }
 
-/// A level / area comment an undo / redo dropped because its channel went (#414), or a review element a settings load
-/// dropped with its formula channel (#478): its place in the list, the comment as it was, and the names of its
-/// channel(s) then, by which it is put back.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DroppedComment {
-    at: usize,
-    comment: Comment,
-    names: [Option<String>; 2],
-}
-
-impl DroppedComment {
-    /// Its number when it is one kept without a channel.
-    pub(crate) fn kept_unbound(&self) -> Option<crate::comments::MarkId> {
-        matches!(self.comment.kind, CommentKind::Kept(_)).then_some(self.comment.id)
-    }
-
-    /// It has the names it has in `all`, the ones of every element of the list it was in ([`Doc::comment_names`]).
-    fn called_as_in(&mut self, all: &[[Option<String>; 2]]) {
-        if let Some(names) = all.get(self.at) {
-            self.names.clone_from(names);
-        }
-    }
-
-    /// Its channels are called as in `renamed` now, by their places when it was dropped.
-    pub(crate) fn renamed(&mut self, renamed: &[(ChanKey, String)]) {
-        follow_names(&self.comment.kind, &mut self.names, renamed);
-    }
-}
-
-/// The names of a review element's channels ([`Doc::comment_names`]) once the channels `renamed` are called otherwise.
-pub(crate) fn follow_names(kind: &CommentKind, names: &mut [Option<String>; 2], renamed: &[(ChanKey, String)]) {
-    let on = match *kind {
-        CommentKind::Level { chan, .. } => [Some(chan), None],
-        CommentKind::Area { chan_from, chan_to, .. } => [Some(chan_from), Some(chan_to)],
-        CommentKind::Moment { .. } | CommentKind::Kept(_) => [None, None],
-    };
-    for (k, name) in on.into_iter().zip(names) {
-        if let Some((_, new)) = renamed.iter().find(|r| Some(r.0) == k) {
-            *name = Some(new.clone());
-        }
-    }
-}
-
 mod archive;
 mod channel_names;
 mod complex;
@@ -2580,7 +2364,7 @@ pub use complex::ComplexAs;
 pub use save_window::SaveWindow;
 pub use saving::{Control, Saving};
 use saving::Failed;
-pub(crate) use delete::{formula_refs, found, RecordComment};
+pub(crate) use delete::{formula_refs, found, Chan, RecordComment};
 pub use delete::{DeleteBox, DeleteStep};
 pub use own_set::{GoneChannel, OwnGrid, RecDiff};
 
@@ -2598,6 +2382,10 @@ pub(crate) use copies::MOST_VALUES;
 mod delete_tests;
 #[cfg(test)]
 mod formats_tests;
+#[cfg(test)]
+mod marks_chain_tests;
+#[cfg(test)]
+mod marks_tests;
 #[cfg(test)]
 mod long_tests;
 #[cfg(test)]
@@ -2849,22 +2637,22 @@ mod tests {
     /// when the record is reopened (the formula channels are rebuilt first).
     #[test]
     fn a_level_on_a_formula_channel_survives_save_and_reopen() {
-        use crate::comments::{Comment, CommentKind};
+        use crate::marks::{Mark, MarkKind};
         let dir = temp_dir("lvlcomp");
         let cfg = write_record(&dir);
         let mut app = App::new();
         app.persist = false;
         let di = open(&mut app, &cfg);
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
-        app.docs[di].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 1.5, from: 3, to: 9 }));
-        app.docs[di].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 0.5, from: 3, to: 9 }));
+        app.docs[di].marks.push(Mark::level(ChanKey::Computed(0), 1.5, 3, 9));
+        app.docs[di].marks.push(Mark::level(ChanKey::Analog(0), 0.5, 3, 9));
         app.save_settings(di).unwrap();
         let mut app2 = App::new();
         app2.persist = false;
         let d2 = open(&mut app2, &cfg);
-        let kinds: Vec<CommentKind> = app2.docs[d2].comments.iter().map(|c| c.kind.clone()).collect();
-        assert!(kinds.contains(&CommentKind::Level { chan: ChanKey::Computed(0), value: 1.5, from: 3, to: 9 }), "{kinds:?}");
-        assert!(kinds.contains(&CommentKind::Level { chan: ChanKey::Analog(0), value: 0.5, from: 3, to: 9 }), "{kinds:?}");
+        let kinds: Vec<MarkKind> = app2.docs[d2].marks.iter().map(|c| c.kind.clone()).collect();
+        assert!(kinds.contains(&MarkKind::level(ChanKey::Computed(0), 1.5, 3, 9)), "{kinds:?}");
+        assert!(kinds.contains(&MarkKind::level(ChanKey::Analog(0), 0.5, 3, 9)), "{kinds:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2888,7 +2676,7 @@ mod tests {
     /// Deleting a channel drops the levels / areas
     /// on it and the kept ones, re-binds the rest by name, keeps moments.
     #[test]
-    fn removing_a_channel_sweeps_the_review_list() {
+    fn the_marks_on_a_removed_channel_go_with_it() {
         use crate::app::Computed;
         let mut app = demo_app();
         let d = &mut app.docs[0];
@@ -2897,31 +2685,33 @@ mod tests {
             d.computed.push(Computed::new(name.into(), "Ua".into(), vec![0.0; n].into(), egui::Color32::RED));
         }
         d.channels_changed();
-        let c = |kind| Comment { kind, text: String::new(), locked: false, hidden: false, id: Default::default() };
-        let kept = CommentRec {
-            kind: CommentKindRec::Level { channel: "Нет".into(), y: 0.0, from: 0, to: 1 },
+        let c = crate::marks::Mark::new;
+        let kept = fvb_core::recset::CommentRec {
+            kind: fvb_core::recset::CommentKindRec::Level { channel: "Нет".into(), y: 0.0, from: 0, to: 1 },
             text: String::new(),
             locked: false,
             visible: true,
         };
-        d.comments = vec![
-            c(CommentKind::Level { chan: ChanKey::Computed(1), value: 1.0, from: 0, to: 5 }),
-            c(CommentKind::Level { chan: ChanKey::Computed(0), value: 2.0, from: 0, to: 5 }),
-            c(CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Analog(1), from: 0, to: 5 }),
-            c(CommentKind::Moment { pos: 3 }),
-            c(CommentKind::Kept(Box::new(kept))),
+        let unbound = c(crate::marks::MarkKind::Kept(Box::new(crate::marks::Kept::Old(kept))));
+        d.marks = vec![
+            c(crate::marks::MarkKind::level(ChanKey::Computed(1), 1.0, 0, 5)),
+            c(crate::marks::MarkKind::level(ChanKey::Computed(0), 2.0, 0, 5)),
+            c(crate::marks::MarkKind::area(ChanKey::Analog(0), ChanKey::Analog(1), 0, 5)),
+            c(crate::marks::MarkKind::moment(ChanKey::Analog(0), 3)),
+            unbound.clone(),
         ];
         d.comment_hot = Some(1);
-        assert!(!d.removing_channels(|_| {}), "nothing removed: no sweep");
-        assert_eq!(d.comments.len(), 5);
+        assert!(!d.removing_channels(|_| {}), "nothing removed: no removal");
+        assert_eq!(d.marks.len(), 5);
         assert!(d.removing_channels(|d| d.computed.retain(|c| c.name != "X")));
-        let kinds: Vec<_> = d.comments.iter().map(|c| c.kind.clone()).collect();
+        let kinds: Vec<_> = d.marks.iter().map(|c| c.kind.clone()).collect();
         assert_eq!(
             kinds,
             [
-                CommentKind::Level { chan: ChanKey::Computed(0), value: 1.0, from: 0, to: 5 },
-                CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Analog(1), from: 0, to: 5 },
-                CommentKind::Moment { pos: 3 },
+                crate::marks::MarkKind::level(ChanKey::Computed(0), 1.0, 0, 5),
+                crate::marks::MarkKind::area(ChanKey::Analog(0), ChanKey::Analog(1), 0, 5),
+                crate::marks::MarkKind::moment(ChanKey::Analog(0), 3),
+                unbound.kind,
             ]
         );
         assert_eq!(d.comment_hot, None);
@@ -4039,11 +3829,11 @@ mod tests {
             d.chans[0].invert = true;
             (d.chans[1].color, d.chans[1].custom_color) = (egui::Color32::from_rgb(1, 2, 3), true);
             d.chans[4].stats.minmax = true;
-            d.comments.push(Comment::new(CommentKind::Moment { pos: 100 }));
-            let mut lvl = Comment::new(CommentKind::Level { chan: ChanKey::Analog(3), value: 2.5, from: 10, to: 20 });
-            lvl.text = "уровень\r\nвторая".into();
+            d.marks.push(crate::marks::Mark::moment_at(ChanKey::Analog(0), 100));
+            let mut lvl = crate::marks::Mark::level(ChanKey::Analog(3), 2.5, 10, 20);
+            lvl.text = lvl.with_words("уровень\r\nвторая");
             lvl.locked = true;
-            d.comments.push(lvl);
+            d.marks.push(lvl);
             crate::chandlg::rename(d, ChanKey::Analog(2), "Uc'").unwrap();
             d.dif_pairs.push(crate::diagram::ChanPair::new("Ia", "Ib"));
         }
@@ -4094,12 +3884,8 @@ mod tests {
         let x = &d.computed[0];
         assert!(x.invert && x.mode == crate::app::ValueMode::Rms, "restored after the evaluation");
         assert!(x.samples.iter().zip(&x.raw).all(|(s, r)| (s + r).abs() < 1e-9), "and applied");
-        // Levels are read before moments; the text comes back with CR LF.
-        assert_eq!(d.comments.len(), 2);
-        assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(3), value, from: 10, to: 20 } if value == 2.5));
-        assert_eq!(d.comments[0].text, "уровень\r\nвторая");
-        assert!(d.comments[0].locked);
-        assert_eq!(d.comments[1].kind, CommentKind::Moment { pos: 100 });
+        assert_eq!(d.marks, app.docs[di].marks, "in their order");
+        assert_eq!((d.marks[1].kind.clone(), d.marks[1].says().as_str(), d.marks[1].locked), (crate::marks::MarkKind::level(ChanKey::Analog(3), 2.5, 10, 20), "уровень\nвторая", true));
         assert_eq!(back.insts[PaneId::VECTOR].opts.vec_show_values, vec_shown);
         assert!(!d.set.modified);
         let _ = std::fs::remove_dir_all(&dir);
@@ -4109,10 +3895,10 @@ mod tests {
         let lost = rec(fvb_core::recset::CommentKindRec::Level { channel: "нет такого".into(), y: 1.0, from: 1, to: 2 });
         let lost_area = rec(fvb_core::recset::CommentKindRec::Area { channel_from: "Ia".into(), channel_to: "нет".into(), from: 1, to: 2 });
         let d = &mut back.docs[bi];
-        let (a, b) = (d.comment_of(&lost), d.comment_of(&lost_area));
-        assert!(matches!(a.kind, CommentKind::Kept(_)) && matches!(b.kind, CommentKind::Kept(_)));
-        d.comments.insert(0, a);
-        d.comments.push(b);
+        let (a, b) = (d.mark_of(&lost), d.mark_of(&lost_area));
+        assert!(matches!(a.kind, crate::marks::MarkKind::Kept(_)) && matches!(b.kind, crate::marks::MarkKind::Kept(_)));
+        d.marks.insert(0, a);
+        d.marks.push(b);
         let mut t = d.set.tree.clone();
         d.store_settings(&mut t, true);
         let saved = fvb_core::recset::read_comments(t.section("Comments").unwrap());
@@ -4137,7 +3923,7 @@ mod tests {
         assert!(app.save_active());
         assert!(!app.docs[di].set.modified && dir.join("rec.set").exists());
         // Any saved state changed through the UI marks it.
-        app.docs[di].comments.push(Comment::new(CommentKind::Moment { pos: 5 }));
+        app.docs[di].marks.push(crate::marks::Mark::moment_at(ChanKey::Analog(0), 5));
         app.track_settings();
         assert!(app.docs[di].set.modified);
         // Closing a modified document asks; No closes without writing.
@@ -4189,7 +3975,7 @@ mod tests {
         assert_eq!(d.computed[0].name, "U0");
         assert_eq!(d.xscale, Some(0.125));
         assert_eq!((d.y_analog, d.time_unit, d.show_grid), (121.0, TimeUnit::Samples, false));
-        assert_eq!(d.comments, vec![Comment { kind: CommentKind::Moment { pos: 42 }, text: "пуск".into(), locked: false, hidden: true, id: Default::default() }]);
+        assert_eq!(d.marks, vec![crate::marks::Mark { hidden: true, ..crate::marks::Mark::moment_at(ChanKey::Analog(0), 42).said("пуск") }]);
         assert!(!d.set.modified);
 
         // `Command::LoadSettings` reads another file without its comments and marks the
@@ -4201,8 +3987,8 @@ mod tests {
         app.load_settings_from(di, &other);
         let d = &app.docs[di];
         assert_eq!(d.computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["I0"]);
-        assert_eq!(d.comments.len(), 1);
-        assert_eq!(d.comments[0].kind, CommentKind::Moment { pos: 42 });
+        assert_eq!(d.marks.len(), 1);
+        assert_eq!(d.marks[0].kind, crate::marks::MarkKind::moment(ChanKey::Analog(0), 42));
         assert!(d.set.modified);
         // The view's keys are read again: the other file has none, so the defaults (#464).
         assert_eq!((d.y_analog, d.time_unit, d.show_grid), (crate::oscgeom::Y_ANALOG_DEFAULT, TimeUnit::Milli, true));
@@ -4365,7 +4151,7 @@ mod tests {
         styles: Vec<NameStyle>,
         names: Vec<String>,
         formulas: Vec<String>,
-        comments: Vec<Comment>,
+        comments: Vec<crate::marks::Mark>,
         pairs: (Vec<crate::diagram::ChanPair>, Vec<crate::diagram::ChanPair>),
         codepage: (Encoding, Option<i32>),
         xscale: Option<f64>,
@@ -4385,7 +4171,7 @@ mod tests {
             styles: rows.iter().map(|&k| d.name_style_of(k)).collect(),
             names: d.osc.analog.iter().map(|c| c.id.clone()).collect(),
             formulas: d.computed.iter().map(|c| c.name.clone()).collect(),
-            comments: d.comments.clone(),
+            comments: d.marks.clone(),
             pairs: (d.dif_pairs.clone(), d.rx_pairs.clone()),
             codepage: (d.codepage, d.cp_raw),
             xscale: d.xscale,
@@ -4643,24 +4429,24 @@ mod tests {
         let set = write_loaded_set(&dir);
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         let j = app.docs[di].computed.iter().position(|c| c.name == "X").unwrap();
-        let level = |chan, text: &str| Comment { kind: CommentKind::Level { chan, value: 1.0, from: 10, to: 20 }, text: text.into(), locked: false, hidden: false, id: Default::default() };
+        let level = |chan, text: &str| crate::marks::Mark::level(chan, 1.0, 10, 20).said(text);
         let on_x = level(ChanKey::Computed(j), "on X");
-        let moment = Comment { kind: CommentKind::Moment { pos: 5 }, text: "m".into(), locked: false, hidden: false, id: Default::default() };
-        let rec = CommentRec { kind: CommentKindRec::Level { channel: "nowhere".into(), y: 0.0, from: 1, to: 2 }, text: "kept".into(), locked: false, visible: true };
-        let kept = Comment { kind: CommentKind::Kept(Box::new(rec)), text: "kept".into(), locked: false, hidden: false, id: Default::default() };
+        let moment = crate::marks::Mark::moment_at(ChanKey::Analog(0), 5).said("m");
+        let rec = fvb_core::recset::CommentRec { kind: fvb_core::recset::CommentKindRec::Level { channel: "nowhere".into(), y: 0.0, from: 1, to: 2 }, text: "kept".into(), locked: false, visible: true };
+        let kept = crate::marks::Mark::new(crate::marks::MarkKind::Kept(Box::new(crate::marks::Kept::Old(rec))));
         let pre = vec![on_x.clone(), moment.clone(), kept.clone()];
-        app.docs[di].comments = pre.clone();
+        app.docs[di].marks = pre.clone();
         app.load_settings_from(di, &set);
-        assert_eq!(app.docs[di].comments, vec![moment.clone()], "the level went with X, the kept one with the sweep");
+        assert_eq!(app.docs[di].marks, vec![moment.clone(), kept.clone()], "the level went with X");
         let i0 = app.docs[di].computed.iter().position(|c| c.name == "I0").map(ChanKey::Computed).unwrap();
         let on_i0 = level(i0, "on I0");
-        app.docs[di].comments.push(on_i0.clone());
+        app.docs[di].marks.push(on_i0.clone());
         app.dispatch(Command::Undo);
-        assert_eq!(app.docs[di].comments, pre, "the dropped ones are back, in their places; the one on I0 went");
+        assert_eq!(app.docs[di].marks, pre, "the dropped ones are back, in their places; the one on I0 went");
         app.dispatch(Command::Redo);
-        assert_eq!(app.docs[di].comments, vec![moment.clone(), on_i0.clone()], "as after the load");
+        assert_eq!(app.docs[di].marks, vec![moment.clone(), kept.clone(), on_i0.clone()], "as after the load");
         app.dispatch(Command::Undo);
-        assert_eq!(app.docs[di].comments, pre);
+        assert_eq!(app.docs[di].marks, pre);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

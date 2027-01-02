@@ -281,18 +281,16 @@ fn window_dump() {
     }
     // `commentdlg`: the same, with the first element's text dialog open.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "comments" || s == "commentdlg") {
-        use comments::{Comment, CommentKind};
+        use crate::marks::Mark;
         use app::ChanKey;
         if let Some(d) = app.active_doc_mut() {
-            let mut m = Comment::new(CommentKind::Moment { pos: 60 });
-            m.text = "Пуск".into();
-            d.comments.push(m);
-            d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from: 20, to: 50 }));
-            d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(1), chan_to: ChanKey::Analog(2), from: 100, to: 160 }));
-            d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Digital(0), value: 0.3, from: 20, to: 120 }));
+            d.marks.push(Mark::moment_at(ChanKey::Analog(0), 60).said("Пуск"));
+            d.marks.push(Mark::level(ChanKey::Analog(0), 0.0, 20, 50));
+            d.marks.push(Mark::area(ChanKey::Analog(1), ChanKey::Analog(2), 100, 160));
+            d.marks.push(Mark::level(ChanKey::Digital(0), 0.3, 20, 120));
         }
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "commentdlg") {
-            app.slots.comment_edit = Some(comments::CommentEdit { idx: 0, text: "Пуск
+            app.slots.comment_edit = Some(crate::marks::MarkEdit { idx: 0, text: "Пуск
 другий рядок".into() });
         }
     }

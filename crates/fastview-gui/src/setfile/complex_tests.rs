@@ -4,7 +4,7 @@ use super::new_record_tests::{again, opened};
 use super::own_set_tests::set;
 use super::{ComplexAs, SaveWindow};
 use crate::app::{App, ChanKey, Doc};
-use crate::comments::{Comment, CommentKind};
+use crate::marks::{Mark, MarkKind};
 use fvb_core::comtrade::Angle;
 use num_complex::Complex64;
 use std::path::Path;
@@ -197,8 +197,8 @@ fn two_channels_have_the_parts() {
             // (Its angle is asked about only when it is used, #602.)
             d.computed[4].on_vector = true;
             d.make_group(&[ChanKey::Computed(1), ChanKey::Analog(1)]);
-            let level = |k| Comment::new(CommentKind::Level { chan: k, value: 3.0, from: 5, to: 9 });
-            d.comments = vec![level(ChanKey::Computed(1)), level(ChanKey::Computed(0)), Comment::new(CommentKind::Area { chan_from: ChanKey::Computed(1), chan_to: ChanKey::Computed(1), from: 1, to: 9 })];
+            let level = |k| Mark::level(k, 3.0, 5, 9);
+            d.marks = vec![level(ChanKey::Computed(1)), level(ChanKey::Computed(0)), Mark::area(ChanKey::Computed(1), ChanKey::Computed(1), 1, 9)];
             d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(1)), value: 4.0 };
             d.dif_pairs = vec![crate::diagram::ChanPair { a: "Z".into(), b: "Ia".into(), on: true }];
             d.selection = [ChanKey::Computed(1)].into();
@@ -220,8 +220,8 @@ fn two_channels_have_the_parts() {
             assert!(d.chans[4].invert && d.chans[5].invert && !d.chans[4].on_circle, "{tab}");
             let g = d.group_of(ChanKey::Analog(1));
             assert!(g.is_some() && g == d.group_of(ChanKey::Analog(4)) && g == d.group_of(ChanKey::Analog(5)), "{tab}");
-            let kinds: Vec<_> = d.comments.iter().map(|c| c.kind.clone()).collect();
-            assert_eq!(kinds, [CommentKind::Area { chan_from: ChanKey::Analog(4), chan_to: ChanKey::Analog(4), from: 1, to: 9 }, CommentKind::Level { chan: ChanKey::Analog(3), value: 3.0, from: 5, to: 9 }], "{tab}");
+            let kinds: Vec<_> = d.marks.iter().map(|c| c.kind.clone()).collect();
+            assert_eq!(kinds, [MarkKind::level(ChanKey::Analog(3), 3.0, 5, 9), MarkKind::area(ChanKey::Analog(4), ChanKey::Analog(4), 1, 9)], "{tab}");
             assert_eq!(d.hviz[0], Default::default(), "{tab}");
             assert!(d.dif_pairs.is_empty(), "{tab}");
         }

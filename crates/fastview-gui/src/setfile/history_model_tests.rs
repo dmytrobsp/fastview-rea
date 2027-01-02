@@ -13,7 +13,7 @@
 use super::delete_tests::{open, opened, record};
 use super::order_tests::{name, rows};
 use crate::app::{App, ChanKey, Command, Doc, HVizir, NamePart, TimeUnit, UndoStep, ValueMode};
-use crate::comments::{Comment, CommentKind};
+use crate::marks::{Mark, MarkKind};
 use crate::lanecmd::HideKind;
 use crate::lanes::{AxisCmd, MenuCmd};
 use crate::timeaxis::AxisZero;
@@ -49,7 +49,7 @@ fn all(d: &Doc) -> Vec<String> {
     v.push(format!("loose {:?} order {:?}", d.loose_defs, d.def_order));
     v.push(format!("pend {:?} off {}", d.pending.iter().map(|p| p.name().to_string()).collect::<Vec<_>>(), d.merge_offset));
     v.push(format!("rate {} {} n{} t{:x} sel {:?} front {} diff {:?} gone {}", d.osc.rate_r, d.osc.sample_rate, d.osc.time.len(), h(&d.osc.time), d.correction_channel().map(|k| name(d, k)), d.front, d.rec_diff, d.gone.len()));
-    v.push(format!("comments {:?}", d.comment_names()));
+    v.extend(d.marks.iter().map(|m| format!("mark {}", m.told(d))));
     v.extend((0..2).map(|n| format!("hviz {n} {:?}", d.hviz[n].chan.map(|k| (name(d, k), d.hviz[n].value, d.hviz[n].shown)))));
     v.push(format!("roles {:?} {:?}", d.analysis.u_abc.map(|i| i.map(|i| d.osc.analog[i].id.clone())), d.analysis.i_abc.map(|i| i.map(|i| d.osc.analog[i].id.clone()))));
     v.push(format!("panel {:?} y {}", d.panel_w, d.y_analog));
@@ -121,7 +121,7 @@ fn diff(now: &[String], was: &[String], soft: bool) -> Vec<String> {
 }
 
 fn kind(s: &UndoStep) -> &'static str {
-    match s { UndoStep::Record(_) => "Record", UndoStep::View(_) => "View", UndoStep::Settings(_) => "Settings", UndoStep::Delete(_) => "Delete" }
+    match s { UndoStep::Record(_) => "Record", UndoStep::View(_) => "View", UndoStep::Settings(_) => "Settings", UndoStep::Delete(_) => "Delete", UndoStep::Marks(_) => "Marks" }
 }
 
 /// What is no step, by what tells the channels apart: the ratios, the flags, the rows of values, the diagrams they are on.
@@ -231,10 +231,7 @@ fn sane(app: &mut App, di: usize) -> Result<(), String> {
     // Evaluated anew it is the same.
     let was: Vec<(String, u64)> = d.computed.iter().filter(|c| super::is_formula(c)).map(|c| (format!("{}={}", c.name, c.formula), h(&c.samples))).collect();
     let d = &mut *app.docs[di];
-    for (c, n) in d.comments.iter().zip(d.comment_names()) {
-        let on = match c.kind { CommentKind::Level { .. } => 1, CommentKind::Area { .. } => 2, _ => 0 };
-        if n[..on].contains(&None) { return Err(format!("comment {n:?}")); }
-    }
+    if let Some(m) = d.marks.iter().find(|m| !m.chans().all(|k| d.key_resolves(k))) { return Err(format!("mark {m:?}")); }
     let analog = (0..d.osc.analog.len()).map(|i| h(&d.flagged.analog[i].samples)).collect::<Vec<_>>();
     d.flag_channels();
     if (0..d.osc.analog.len()).map(|i| h(&d.flagged.analog[i].samples)).ne(analog) { return Err("STALE signals".into()); }
@@ -528,8 +525,8 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
             34 | 35 if o.nonsteps => {
                 nonstep = true;
                 let (a, b) = (chans[r.n(chans.len())], r.n(300));
-                let c = if matches!(k, Digital(_)) || r.n(2) == 0 { CommentKind::Area { chan_from: k, chan_to: a, from: b, to: b + 9 } } else { CommentKind::Level { chan: k, value: 1.0, from: b, to: b + 9 } };
-                app.docs[di].comments.push(Comment::new(c));
+                let c = if matches!(k, Digital(_)) || r.n(2) == 0 { MarkKind::area(k, a, b, b + 9) } else { MarkKind::level(k, 1.0, b, b + 9) };
+                app.docs[di].marks.push(Mark::new(c));
                 format!("comment on {n}")
             }
             36 if o.nonsteps && !matches!(k, Digital(_)) && !matches!(k, Computed(j) if d.pending_digital(j)) => {

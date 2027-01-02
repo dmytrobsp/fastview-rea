@@ -427,18 +427,18 @@ fn a_drag_whose_document_was_closed_ends_at_the_release() {
     let at = Pos2::new(600.0, h.row(0).y);
     let press = event::primary(at, true);
     let release = event::primary(at, false);
-    h.app.active_doc_mut().unwrap().comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Moment { pos: 30 }));
+    h.app.active_doc_mut().unwrap().marks.push(crate::marks::Mark::moment_at(ChanKey::Analog(0), 30));
     let y0 = h.row(0).y;
     let state = |h: &Harness| {
         let d = h.doc();
-        format!("{:?} {} {} {:?} {:?} {:?} {} {:?}", d.chans.iter().map(|c| c.window).collect::<Vec<_>>(), d.main_cursor, d.aux_cursor, d.v_shown, d.hviz, d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.merge_offset, d.comment_hot)
+        format!("{:?} {} {} {:?} {:?} {:?} {} {:?}", d.chans.iter().map(|c| c.window).collect::<Vec<_>>(), d.main_cursor, d.aux_cursor, d.v_shown, d.hviz, d.marks.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.merge_offset, d.comment_hot)
     };
     let drag_state = |h: &mut Harness| {
         h.app.drags.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: Box::new(h.doc().lane_view_state()) });
         h.app.drags.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: None });
         h.app.drags.rect_zoom = RectZoom::Dragging { chan: 0, x: 400.0, y0: y0 - 20.0, y1: y0 + 20.0 };
         h.app.drags.vizir_drag = Some(VizDrag::V(0));
-        h.app.drags.comment_drag = Some((0, 0));
+        h.app.drags.comment_drag = Some((crate::marks::Mark::moment_at(ChanKey::Analog(0), 99), 0));
         h.app.drags.merge_drag = Some((at.x, 0.0));
         h.app.drags.drag_doc = Some(gone);
     };
