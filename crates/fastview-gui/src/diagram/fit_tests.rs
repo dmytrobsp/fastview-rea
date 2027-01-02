@@ -47,7 +47,7 @@ fn some_view(dice: &mut Dice, (w, h): (i32, i32), max: [f64; 2]) -> PlaneView {
         match dice.below(4) {
             0 => _ = v.zoom(dice.below(3) > 0, 0.0, |z| plane_scale(w, h, z, max).ppu[zoom_scale(max)], 1.0, (w, h)),
             1 => _ = v.pan(dice.below(2) == 0, 2 * (dice.below(21) as i32 - 10), 40),
-            2 => _ = v.scroll_to(dice.below(2) == 0, dice.below(5000) as i32, 30, 5000),
+            2 => v.scroll_to(dice.below(2) == 0, dice.below(5000) as i32, 30, 5000),
             _ => {
                 let sc = v.scale(w, h, max, 1.0);
                 let size = [dice.of(5.0, f64::from(w)) as f32, dice.of(5.0, f64::from(h)) as f32];
@@ -96,8 +96,8 @@ fn everything_drawn_comes_into_sight() {
             let sc = v.scale(size.0, size.1, max, 1.0);
             let cell = f64::from(sc.cell_pt) / usual;
             assert!((0.5..=2.0).contains(&cell) && (scales == [true; 2] || (0.7..=1.42).contains(&cell)), "{what}: a cell of {cell}");
-            for s in 0..2 {
-                assert!(!scales[s] || is_round(sc.upc[s]), "{what}: a cell of {:?}", sc.upc);
+            for (shown, upc) in scales.iter().zip(sc.upc) {
+                assert!(!shown || is_round(upc), "{what}: a cell of {:?}", sc.upc);
             }
             let lim = pan_limits(v.z, size, &sc, Some(Unzoomed::of(size.0, size.1, size, max, 1.0, [0.0; 2])));
             assert!(v.z <= ZOOM_MAX && v.ox.abs() <= max_pan(size.0, v.z).max(lim.0) && v.oy.abs() <= max_pan(size.1, v.z).max(lim.1), "{what}");
