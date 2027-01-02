@@ -281,7 +281,7 @@ impl Told {
         // FLOAT32 rounds is far under what an angle bears.)
         let one: Vec<usize> = self.complex.iter().copied().filter(|j| how.complex == ComplexAs::One || !self.asked.contains(j)).collect();
         let anew = |i: usize| found.rounded.contains(&i) || found.limits.iter().any(|l| l.0 == d.osc.analog[i].id);
-        if found.lost.is_none() && (!mixed && (single || !d.angles_are_over(&one, &anew)) || one.is_empty() && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
+        if found.lost.is_none() && (!mixed && d.groups_are_exact() && (single || !d.angles_are_over(&one, &anew)) || one.is_empty() && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
             found.lost = Some(String::new());
         }
         if found.lost.is_none() && tried {

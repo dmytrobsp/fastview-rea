@@ -91,7 +91,8 @@ fn chain(seed: u64) -> [usize; 3] {
             }
             2..=5 => {
                 let (a, b) = (&analog[random(na)], &analog[random(na)]);
-                if [a, b].iter().any(|n| n.contains('"')) || nc > 4 {
+                // (The one part of a quotient that has next to none of it is noise.)
+                if [a, b].iter().any(|n| n.contains('"') || n.ends_with(" Q") || n.ends_with(" X")) || nc > 4 {
                     continue;
                 }
                 let f = FORMULAS[random(FORMULAS.len())].replace('A', "\u{1}").replace('B', "\u{2}").replace("V\u{1}", "VA").replace('\u{1}', &format!("\"{}\"", a.trim_end())).replace('\u{2}', &format!("\"{}\"", b.trim_end()));
@@ -228,10 +229,10 @@ fn chain(seed: u64) -> [usize; 3] {
                                 sizes.sort_by(f64::total_cmp);
                                 let middle = sizes.get(sizes.len() / 2).copied().unwrap_or_default();
                                 // (A phasor that is little beside the values it is of goes with their steps.)
-                                let peak = d.osc.analog.iter().find(|c| c.id.trim() == name).map_or(0.0, |c| c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())));
+                                let peak = d.osc.analog.iter().find(|c| c.id.trim() == name).map_or(0.0, |c| 1e-3 * c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())) + 2.0 * c.step().abs());
                                 // (Where a merge has added time there is no signal, and its formula may have given one.)
                                 let silent = |k: usize| d.osc.analog.iter().any(|c| c.id.trim() == name && c.samples[k] == 0.0);
-                                let off = |(k, (a, b)): &(usize, (&Complex64, &Complex64))| !(a.norm() == 0.0 && silent(*k)) && a.is_finite() && b.is_finite() && (*a - *b * unit).norm() > 0.1 * (*b * unit).norm() + 0.01 * middle + 1e-3 * peak + 1e-9;
+                                let off = |(k, (a, b)): &(usize, (&Complex64, &Complex64))| !(a.norm() == 0.0 && silent(*k)) && a.is_finite() && b.is_finite() && (*a - *b * unit).norm() > 0.1 * (*b * unit).norm() + 0.01 * middle + peak + 1e-9;
                                 let far: Vec<_> = y.iter().zip(z).enumerate().filter(off).collect();
                                 assert!(far.len() <= y.len() / 10, "{tag}: {name}: {} angles of {} are others: {:?} {:?} by {unit}", far.len(), y.len(), far.first(), far.last());
                             }

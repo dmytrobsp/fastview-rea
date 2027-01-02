@@ -126,6 +126,10 @@ impl NewRecord {
             let mut read = osc.clone();
             for i in 0..read.analog.len() {
                 read.analog[i].samples = comtrade::as_written(&osc, &osc.analog[i]).into();
+                if osc.file_type().rev < 1999 {
+                    // (The file does not say which are missing.)
+                    read.analog[i].missing = Default::default();
+                }
                 if expected.contains(&i) {
                     read.analog[i].angle = Angle::Unknown;
                 }

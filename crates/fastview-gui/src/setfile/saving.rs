@@ -140,7 +140,7 @@ pub(super) struct Written {
 
 pub(super) enum Record {
     /// Another one than the document had: read from its file, with how the document was looked at.
-    Read(Box<Doc>, Seen),
+    Read(Box<Doc>, Box<Seen>),
     /// The document's: the channels that the file has with other samples, and the document with what is worked out of them, when
     /// there is something.
     Same(Vec<(usize, AnalogChannel)>, Option<Box<Doc>>),
@@ -228,7 +228,7 @@ impl Doc {
                 let why = e.text(&crate::i18n::tr_with);
                 crate::i18n::tr_args("error-new-record-unread", &[("error", why.into())])
             })?;
-            Record::Read(read, seen)
+            Record::Read(read, Box::new(seen))
         } else {
             let anew: Vec<(usize, AnalogChannel)> = record.into_iter().flat_map(|r| anew.iter().map(|&i| (i, r.analog[i].clone())).collect::<Vec<_>>()).collect();
             let changed = !anew.is_empty() || !new.orphans.is_empty();
@@ -323,7 +323,7 @@ impl App {
     fn take_written(&mut self, di: usize, target: &Path, w: Written) {
         match w.record {
             Record::Read(doc, seen) => {
-                self.put_new_record(di, doc, seen, &w.new);
+                self.put_new_record(di, doc, *seen, &w.new);
                 // The diagrams read the record in the tab anew.
                 self.setfile.sync = self.setfile.sync.take().filter(|s| s.0 != di);
                 if w.put_in && self.active == Some(di) {

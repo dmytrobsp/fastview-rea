@@ -225,7 +225,7 @@ fn no_data_in_two_channels_is_no_load() {
                     // The limit: what stands where there is nothing.
                     let limit = r.samples[790].abs();
                     assert!(limit >= 100.0, "{tag}: {limit}");
-                    for (k, z) in level.iter().enumerate().filter(|(_, z)| !(**z <= limit)) {
+                    for (k, z) in level.iter().enumerate().filter(|(_, z)| z.is_nan() || **z > limit) {
                         assert!(r.samples[k].abs() >= limit - 2.0 * r.step() && x.samples[k].abs() >= limit - 2.0 * x.step(), "{tag} at {k}: {} and {} for {z}", r.samples[k], x.samples[k]);
                     }
                 };
@@ -408,4 +408,35 @@ fn very_small_values_are_kept() {
         let now = &again(&new).docs[0].osc.analog[0].samples;
         assert!(now.iter().zip(&was).all(|(a, b)| (a - b).abs() < 1e-15), "{to:?}: {} for {}", now[5], was[5]);
     }
+}
+
+/// At 1991, which cannot mark a missing sample, a formula over an impedance reads what stands for it: where that takes its angle,
+/// the window says so.
+#[test]
+fn an_angle_over_what_stands_for_no_value_is_told_of() {
+    let mut told = 0;
+    for data in [DataFormat::Int16, DataFormat::Ascii] {
+        let dir = tempfile::tempdir().unwrap();
+        // No current for two thirds of it.
+        let path = line(dir.path(), file(1999, DataFormat::Ascii), 600, |k| (wave(k, 100.0, 0.0), if k < 200 { wave(k, 5.0, -30.0) } else { 0.0 }));
+        let mut app = new_app();
+        open(&mut app, &path);
+        app.append_computed(&[("Z".into(), "Mod:(U/I)[Ohm]".into())]).unwrap();
+        app.save_doc_to(0, &dir.path().join("first.cfg")).unwrap();
+        app.append_computed(&[("K".into(), "Mod:(U-Z)".into())]).unwrap();
+        app.save_doc_to(0, &dir.path().join("second.cfg")).unwrap();
+        let how = SaveHow { file: file(1991, data), complex: ComplexAs::One };
+        let mut w = window(&mut app);
+        w.how = how;
+        w.told.look(how, &mut app.docs[0], Encoding::Cp1251, true);
+        let said = |name: &str| w.notes().iter().any(|n| ["save-note-no-angle", "save-note-angle-merged"].iter().any(|k| *n == crate::i18n::tr_args(k, &[("names", name.into())])));
+        let new = dir.path().join("new.cfg");
+        app.save_doc_with(0, &new, how).unwrap();
+        for app in [&app, &again(&new)] {
+            assert!(has_angle(app, "Z"), "{data:?}");
+            assert_eq!(has_angle(app, "K"), !said("K"), "{data:?}: {:?}", w.notes());
+        }
+        told += usize::from(said("K"));
+    }
+    assert_eq!(told, 2, "it is lost in both");
 }

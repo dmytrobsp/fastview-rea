@@ -238,6 +238,12 @@ impl Doc {
         [asked.to_vec(), self.formula_lost(all)].map(|list| some_of(computed(list).into_iter().chain(own.iter().cloned())))
     }
 
+    /// Whether the settings' formulas give the very curves of their channels: after a merge, or in a type that rounds what they
+    /// are over, they are only near, and may not be in another type.
+    pub(super) fn groups_are_exact(&self) -> bool {
+        groups_of(&self.set.tree).iter().all(|g| !g.get_bool(MERGED, false) && numbered(g, "Formula").all(|f| !f.attrs.contains_key(ROUNDED)))
+    }
+
     /// Whether an angle is worked out from one of the record's channels that `anew` tells of, or from a channel that has only
     /// values, or is that of a channel that it tells of: of the computed channels `complex`, and of those that the settings'
     /// formulas give.
