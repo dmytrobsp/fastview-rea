@@ -208,6 +208,10 @@ impl SaveWindow {
         });
         let found = &mut self.found[at].1;
         out.extend(d.ohm_notes(&found.limits));
+        let apart = d.told_apart_in_file();
+        if !apart.is_empty() {
+            out.push(tr_args("save-note-alike", &[("names", super::complex::some_of(apart.into_iter().map(|(shown, name)| format!("{shown} → {name}"))).into())]));
+        }
         let (Some(old), Some(from)) = (old, from) else { return (out, true) };
         if !found.rounded.is_empty() {
             let part = format!("{:.0e}", d.osc.rounding() * 100.0).parse::<f64>().unwrap_or_default().to_string();

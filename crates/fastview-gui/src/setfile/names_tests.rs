@@ -782,3 +782,19 @@ fn a_save_as_does_not_stand_for_a_share_that_is_gone() {
     }
     assert_eq!(ask(&there, 1.0, "a tab on this disk").as_deref(), Some("there.cfg"));
 }
+
+/// The Save As window says which channels get another name in the file for reading alike in the page shown.
+#[test]
+fn the_save_window_says_which_names_read_alike() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Фаз", "Фаза", "D1"], Encoding::Cp866);
+    for page in [Encoding::Cp866, Encoding::Cp1251] {
+        let mut app = again(&rec);
+        app.apply_codepage(0, page);
+        let name = names_of(&app)[2].clone();
+        app.ask_save_as(0, |_, _, _| {});
+        let notes = app.setfile.window.as_ref().unwrap().notes();
+        let want = crate::i18n::tr_args("save-note-alike", &[("names", format!("{name} → {name}_2").into())]);
+        assert_eq!(notes.contains(&want), page == Encoding::Cp1251, "{page:?}: {notes:?}");
+    }
+}

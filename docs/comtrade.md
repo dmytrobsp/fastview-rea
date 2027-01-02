@@ -398,7 +398,9 @@ it came with.
 
 A new record has its names as they were shown, whatever page «Кодування» showed them in, and is read back with them. Of a
 record read in 1251 or 866 they go in the page shown, or in 1251 when that holds more of them; of one read in UTF-8 or
-KOI8-R in that encoding again (#683), and «Кодування» says that one afterwards. What KOI8-R has no letter for is in full in
+KOI8-R in that encoding again (#683), and «Кодування» says that one afterwards. Two channels whose names only read alike in the
+page shown («Фаз» and «Фаза» of 866 in 1251) are told apart in the file: the second is «…_2» there, and shown as before; the
+Save As window says so. What KOI8-R has no letter for is in full in
 the `.set`. Save keeps the page shown, 1251 of such a record too. (An archive of a record that is read in KOI8-R by the
 program's setting alone, and shown in another page, is made as a new record: no other program reads those names from its bytes.)
 The texts that are no names (the phase, the circuit, the unit) and the INF section go back in the encoding they
@@ -411,7 +413,7 @@ and an undo alike. Two or more in a row are blanks. A new record that would have
 0xA0 is written in 1251 when that holds the names.
 
 A channel's key in the `.set` is its name's bytes as read, whatever page shows it (#667). Older versions cut the byte 0xA0
-at an end, or had «?» or a look-alike where the page guessed has no such letter: «Uі» of 1251 read as 866. A `.set` with
+at an end, or had «?» or a look-alike where the page guessed has no such letter: «Uі» of 1251 read as 866; of a record in KOI8-R they had «?» for every sign that is no Russian letter. A `.set` with
 such a key is still applied, and what it says of that name (settings, formulas, pairs, marks, not the texts typed) goes to
 the channel, unless two channels would fit («Фаза» and «аФаз», both «Фаз» in the older key); of «Фаз» and «Фаза» in
 one record, what it says of «Фаз» belongs to «Фаз».

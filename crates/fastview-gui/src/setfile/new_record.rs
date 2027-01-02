@@ -480,20 +480,7 @@ impl Doc {
         let mut in_file: Vec<String> = Vec::new();
         let made_names = formulas.iter().map(|&j| self.computed[j].name.as_str());
         let (cp, read_enc) = self.names_page([&self.osc.station, &self.osc.device].into_iter().chain(&taken).map(String::as_str).chain(made_names));
-        for (i, id) in taken.iter().enumerate() {
-            let k = if i < na { ChanKey::Analog(i) } else { ChanKey::Digital(i - na) };
-            // (An own name goes as it came, one that another channel has as well: but not where they only read alike in this
-            // page, for the settings would be one's. A pasted one may have come from a rename, with what a field of the `.cfg`
-            // cannot hold.)
-            let twin = || (0..i).any(|j| taken[j] == *id && self.file_key(j) != self.file_key(i));
-            let own = self.original_name(k).is_none() && comtrade::field(id) == *id && !twin();
-            in_file.push(if own { id.clone() } else { String::new() });
-        }
-        for i in 0..in_file.len() {
-            if in_file[i].is_empty() {
-                in_file[i] = file_name(&taken[i], cp, &in_file);
-            }
-        }
+        in_file.extend(self.names_in_file(cp).0);
         let digital_files = in_file.split_off(na);
         let digital_ids = taken.split_off(na);
 
@@ -814,6 +801,41 @@ impl Doc {
         for g in self.gone.iter().map(|g| g.key()).filter(|g| !keys.contains(g)) {
             t.sections.remove(g);
         }
+    }
+
+    /// The names of the record's channels in a new file, in the code page `cp`; and which of them get another one there than they
+    /// are shown by, for it reads like that of a channel before it in this page only.
+    fn names_in_file(&self, cp: Encoding) -> (Vec<String>, Vec<usize>) {
+        let na = self.osc.analog.len();
+        let shown: Vec<&String> = self.osc.analog.iter().map(|c| &c.id).chain(self.osc.digital.iter().map(|c| &c.id)).collect();
+        let mut twins = Vec::new();
+        let mut out: Vec<String> = Vec::new();
+        for (i, id) in shown.iter().enumerate() {
+            let k = if i < na { ChanKey::Analog(i) } else { ChanKey::Digital(i - na) };
+            // (An own name goes as it came, one that another channel has as well: but not where they only read alike in this
+            // page, for the settings would be one's. A pasted one may have come from a rename, with what a field of the `.cfg`
+            // cannot hold.)
+            let own = self.original_name(k).is_none() && comtrade::field(id) == **id;
+            let twin = own && (0..i).any(|j| shown[j] == *id && self.file_key(j) != self.file_key(i));
+            if twin {
+                twins.push(i);
+            }
+            out.push(if own && !twin { id.to_string() } else { String::new() });
+        }
+        for i in 0..out.len() {
+            if out[i].is_empty() {
+                out[i] = file_name(shown[i], cp, &out);
+            }
+        }
+        (out, twins)
+    }
+
+    /// The channels whose names read alike in the page shown and are told apart in a new file, with their names there.
+    pub(super) fn told_apart_in_file(&self) -> Vec<(String, String)> {
+        let names = [&self.osc.station, &self.osc.device].into_iter().chain(self.osc.analog.iter().map(|c| &c.id)).chain(self.osc.digital.iter().map(|c| &c.id)).chain(self.computed.iter().filter(|c| is_made(c)).map(|c| &c.name));
+        let (names, twins) = self.names_in_file(self.names_page(names.map(String::as_str)).0);
+        let shown = |i: usize| self.osc.analog.get(i).map_or_else(|| self.osc.digital[i - self.osc.analog.len()].id.clone(), |c| c.id.clone());
+        twins.into_iter().map(|i| (shown(i), names[i].clone())).collect()
     }
 
     /// The code page the texts `names` go into a file in: the record's, but 1251 when they would lose more in 866 than in

@@ -1424,6 +1424,8 @@ save-note-no-angle = The angle of { $names } is not kept: the currents and volta
 save-note-missing = The 1991 standard does not mark missing data: the value before it stands there.
 save-note-ratios = The 1991 standard has no transformer ratios: they are not in the file.
 save-note-zone = Only the 2013 standard has the time zone: it is not in the file.
+# Channels whose names read alike in the code page shown. $names: some of them by commas, each as "the name shown → its name in the file".
+save-note-alike = In the code page shown, some channels have the same name. Such channels get other names in the file: { $names }. The program shows them as now.
 save-note-newer = Older programs may not open such a file.
 save-note-lost = There is no formula any more for { $names }: channels they were computed from have been deleted. With “One channel” their angle is lost.
 
