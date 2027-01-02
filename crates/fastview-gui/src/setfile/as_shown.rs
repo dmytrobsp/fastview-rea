@@ -123,7 +123,7 @@ impl Shown {
                             z.map(|z| if z.is_finite() { z } else { num_complex::Complex64::new(f64::NAN, f64::NAN) }).collect::<Vec<_>>()
                         });
                         let z = pair.as_deref().or(c.known_phasors());
-                        let limit = fvb_core::comtrade::ohm_curve(&d.osc, &values, z, 1.0, d.period_of(at), None).1.filter(|l| l.cut);
+                        let limit = fvb_core::comtrade::ohm_curve(&d.osc, &values, z, 1.0, d.period_of(at), super::complex::limit_of(&d.set.tree, &d.file_keys(), at)).1.filter(|l| l.cut);
                         let levels = z.map_or_else(|| values.iter().map(|v| v.abs()).collect(), |z| z.iter().map(|z| z.norm()).collect());
                         Ohms { levels, limit: limit.map_or(f64::INFINITY, |l| l.ohms), foreign: true, period: d.period_of(at) }
                     }),
@@ -237,8 +237,9 @@ impl Shown {
         let (was, now) = (&self.record, &d.osc);
         assert_eq!(now.file_type(), was.file_type(), "{what}");
         // (A field of the file has no blanks at its ends.)
+        // (KOI8-R has not every letter that another page showed; a channel's name is whole in the settings.)
         let texts = |o: &fvb_core::Oscillogram| [&o.station, &o.device].map(|t| fvb_core::comtrade::field(t));
-        assert_eq!(texts(now), texts(was), "{what}");
+        assert!(d.read_enc == fvb_core::comtrade::Encoding::Koi8r || texts(now) == texts(was), "{what}: {:?} for {:?}", texts(now), texts(was));
         assert_eq!(now.digital.len(), was.digital.len(), "{what}");
         for (a, b) in now.digital.iter().zip(&was.digital) {
             assert!((&a.id, a.normal) == (&b.id, b.normal) && a.samples == b.samples, "{what}: {}", b.id);

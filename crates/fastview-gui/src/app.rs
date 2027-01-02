@@ -1442,16 +1442,27 @@ impl Doc {
         self.rms.resize(self.osc.analog.len(), Default::default());
         self.shown.resize(self.osc.analog.len(), None);
         for i in 0..self.osc.analog.len() {
-            self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i]);
-            // Known phasors go with the values.
-            let by = if self.chans[i].invert { -1.0 } else { 1.0 } * shown_factor(&self.osc.analog[i], &self.chans[i]);
-            if let Some(p) = self.osc.analog[i].known_phasors().filter(|_| by != 1.0) {
-                self.flagged.analog[i].angle = fvb_core::comtrade::Angle::Series(std::sync::Arc::new(p.iter().map(|z| z * by).collect()));
-            }
-            // Every readout sums the samples as the accessor returns them: times the shown factor.
-            self.shown[i] = shown_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i].0, shown_factor(&self.osc.analog[i], &self.chans[i]));
+            self.flag_channel(i);
         }
         self.flag_digital(false);
+    }
+
+    fn flag_channel(&mut self, i: usize) {
+        self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i]);
+        // Known phasors go with the values.
+        let by = if self.chans[i].invert { -1.0 } else { 1.0 } * shown_factor(&self.osc.analog[i], &self.chans[i]);
+        if let Some(p) = self.osc.analog[i].known_phasors().filter(|_| by != 1.0) {
+            self.flagged.analog[i].angle = fvb_core::comtrade::Angle::Series(std::sync::Arc::new(p.iter().map(|z| z * by).collect()));
+        }
+        // Every readout sums the samples as the accessor returns them: times the shown factor.
+        self.shown[i] = shown_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i].0, shown_factor(&self.osc.analog[i], &self.chans[i]));
+    }
+
+    /// Channel `i` has the DC part `mean` (of its values, or of its counts when it is shown in these), not the one of its
+    /// samples now.
+    pub(crate) fn flag_with_mean(&mut self, i: usize, mean: f64) {
+        self.dc_mean[i] = (mean, mean);
+        self.flag_channel(i);
     }
 
     /// Keeps the first `n` samples of the record and of what [`Doc::flag_channels`] made of it, for the formulas to be worked out

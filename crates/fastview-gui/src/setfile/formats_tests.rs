@@ -39,6 +39,11 @@ fn number(t: FileType, i: usize, k: usize) -> Option<f64> {
 /// A record of type `t` as a file of its own bytes: four analog channels on odd scales, seventeen discrete ones, two rate
 /// sections, names in Ukrainian (in UTF-8 when `utf8`).
 pub(super) fn source(dir: &Path, t: FileType, cff: bool, utf8: bool) -> PathBuf {
+    source_at(dir, t, cff, utf8, false)
+}
+
+/// [`source`], `even`: at one rate.
+pub(super) fn source_at(dir: &Path, t: FileType, cff: bool, utf8: bool, even: bool) -> PathBuf {
     let marks = t.rev >= 1999;
     let first = match t.rev {
         1991 => "Підстанція,Реєстратор".to_string(),
@@ -53,7 +58,8 @@ pub(super) fn source(dir: &Path, t: FileType, cff: bool, utf8: bool) -> PathBuf 
         cfg += &if marks { format!("{k},Вимикач {k},,,{}\r\n", k % 2) } else { format!("{k},Вимикач {k},{}\r\n", k % 2) };
     }
     let date = if marks { "25/03/2024" } else { "03/25/24" };
-    cfg += &format!("50\r\n2\r\n1000,150\r\n2000,{N}\r\n{date},10:20:30.123456\r\n{date},10:20:30.198456\r\n{}\r\n", t.data.name());
+    let rates = if even { format!("1\r\n1000,{N}") } else { format!("2\r\n1000,150\r\n2000,{N}") };
+    cfg += &format!("50\r\n{rates}\r\n{date},10:20:30.123456\r\n{date},10:20:30.198456\r\n{}\r\n", t.data.name());
     if marks {
         cfg += "1\r\n";
     }
@@ -62,7 +68,7 @@ pub(super) fn source(dir: &Path, t: FileType, cff: bool, utf8: bool) -> PathBuf 
     }
     let mut dat = Vec::new();
     for k in 0..N {
-        let us = if k < 150 { k * 1000 } else { 149_000 + (k - 149) * 500 };
+        let us = if k < 150 || even { k * 1000 } else { 149_000 + (k - 149) * 500 };
         let bits: Vec<bool> = (0..17).map(|j| (k / (7 + j)) % 2 == 1).collect();
         if t.data == DataFormat::Ascii {
             let values: Vec<String> = (0..4).map(|i| number(t, i, k).map_or("99999".into(), |x| x.to_string())).collect();

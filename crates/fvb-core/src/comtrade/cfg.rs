@@ -93,7 +93,8 @@ fn name_field(s: &str) -> String {
 /// Takes the lone U+00A0 from the ends of the names too, as a blank of the record's code page; but not for a record read
 /// in 1251, where it may be «а» of 866: the program takes it away once the page is settled, when that is 1251.
 pub(super) fn trim_names(rec: &mut Oscillogram, read: Encoding) {
-    if matches!(read, Encoding::Cp1251 | Encoding::Auto) {
+    // (In 866 it is the byte 0xFF, which is «я» of 1251, and the program reads the names in either.)
+    if matches!(read, Encoding::Cp1251 | Encoding::Cp866 | Encoding::Auto) {
         return;
     }
     let names = [&mut rec.station, &mut rec.device].into_iter().chain(rec.analog.iter_mut().map(|c| &mut c.id)).chain(rec.digital.iter_mut().map(|c| &mut c.id));

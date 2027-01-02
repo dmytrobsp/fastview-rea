@@ -44,8 +44,8 @@ pub(super) struct NewRecord {
     pub orphans: Vec<usize>,
     /// The channels made with a complex value that a formula of the settings gives.
     angled: Vec<usize>,
-    /// The channels that had a complex value and have none in the file: of another type, where what their formulas are over is
-    /// rounded too much.
+    /// The channels that had a complex value and have none in the file: what their formulas are over is rounded too much in
+    /// another type, or a merge has left another curve than the formula gives.
     pub lost: Vec<usize>,
     name_raw: Vec<RawName>,
     set_keys: Vec<String>,
@@ -119,9 +119,10 @@ impl NewRecord {
         if converted.is_some() && d.osc.file_type().rev < 1999 {
             complex::note_primary(&mut self.tree, &self.set_keys, &d.osc.analog);
         }
-        if converted.is_some() {
-            let known = (0..d.osc.analog.len()).filter(|i| d.osc.analog[*i].known_phasors().is_some() && !self.orphans.contains(i));
-            let expected: Vec<usize> = known.chain(self.angled.iter().copied()).collect();
+        // The complex values are those that an open will work out.
+        if d.rec_diff.any() || converted.is_some() {
+            let known: Vec<usize> = (0..d.osc.analog.len()).filter(|i| d.osc.analog[*i].known_phasors().is_some() && !self.orphans.contains(i)).collect();
+            let expected: Vec<usize> = known.iter().chain(&self.angled).copied().collect();
             let mut read = osc.clone();
             for i in 0..read.analog.len() {
                 read.analog[i].samples = comtrade::as_written(&osc, &osc.analog[i]).into();
@@ -129,21 +130,16 @@ impl NewRecord {
                     read.analog[i].angle = Angle::Unknown;
                 }
             }
-            if !expected.is_empty() {
+            if !expected.is_empty() && !d.stopped() {
                 complex::settle_angles(&mut self.tree, &mut read, &self.set_keys);
             }
-            self.lost = expected.into_iter().filter(|&i| read.analog[i].known_phasors().is_none()).collect();
-        }
-        // The complex values are those that an open will work out.
-        if d.rec_diff.retimed {
-            let known: Vec<usize> = (0..d.osc.analog.len()).filter(|&i| osc.analog[i].known_phasors().is_some()).collect();
             for &i in &known {
-                osc.analog[i].angle = Angle::Unknown;
+                osc.analog[i].angle = read.analog[i].angle.clone();
             }
-            complex::give_angles(&self.tree, &mut osc, &self.set_keys);
             anew.extend(known);
             anew.sort_unstable();
             anew.dedup();
+            self.lost = expected.into_iter().filter(|&i| read.analog[i].known_phasors().is_none()).collect();
         }
         (osc, anew)
     }
@@ -389,10 +385,11 @@ impl Doc {
         Some(if c.unit == "Ohm" && !c.per_second { comtrade::ohm_parts(&self.osc, z, 1.0, self.period_of(i)) } else { (z.to_vec(), None) })
     }
 
-    /// The channels whose angle is lost in a file of the record's type, `from` being the one it has been of, by name.
-    pub(super) fn angles_lost(&self, how: ComplexAs, from: FileType) -> String {
+    /// The channels whose angle is lost in a file of the record's type, by name; `from`: the one it has been of when that was
+    /// another one.
+    pub(super) fn angles_lost(&self, how: ComplexAs, from: Option<FileType>) -> String {
         let mut new = self.new_record(how);
-        let _ = new.record(self, Some(from));
+        let _ = new.record(self, from);
         complex::some_of(new.lost.iter().map(|&i| new.names[i].clone()))
     }
 

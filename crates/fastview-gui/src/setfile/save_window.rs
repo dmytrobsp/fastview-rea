@@ -253,7 +253,21 @@ impl Told {
         });
         let found = &mut self.found[at].1;
         out.extend(d.ohm_notes(&found.limits));
-        let (Some(old), Some(from)) = (old, from) else { return (out, true) };
+        // After a merge a curve may be another one than its formula gives, in any type.
+        let mixed = d.rec_diff.any();
+        let (Some(old), Some(from)) = (old, from) else {
+            let one = self.complex.iter().any(|j| how.complex == ComplexAs::One || !self.asked.contains(j));
+            if found.lost.is_none() && (!mixed || !one && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
+                found.lost = Some(String::new());
+            }
+            if found.lost.is_none() && tried {
+                found.lost = Some(d.angles_lost(how.complex, None));
+            }
+            if let Some(lost) = found.lost.as_ref().filter(|l| !l.is_empty()) {
+                out.push(tr_args("save-note-angle-merged", &[("names", lost.as_str().into())]));
+            }
+            return (out, found.lost.is_some());
+        };
         if !found.rounded.is_empty() {
             let part = format!("{:.0e}", d.osc.rounding() * 100.0).parse::<f64>().unwrap_or_default().to_string();
             out.push(tr_args(if single { "save-note-digits" } else { "save-note-rounded" }, &[("count", found.rounded.len().into()), ("part", part.into())]));
@@ -267,14 +281,14 @@ impl Told {
         // FLOAT32 rounds is far under what an angle bears.)
         let one: Vec<usize> = self.complex.iter().copied().filter(|j| how.complex == ComplexAs::One || !self.asked.contains(j)).collect();
         let anew = |i: usize| found.rounded.contains(&i) || found.limits.iter().any(|l| l.0 == d.osc.analog[i].id);
-        if found.lost.is_none() && (single || !d.angles_are_over(&one, &anew)) {
+        if found.lost.is_none() && (!mixed && (single || !d.angles_are_over(&one, &anew)) || one.is_empty() && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
             found.lost = Some(String::new());
         }
         if found.lost.is_none() && tried {
-            found.lost = Some(d.angles_lost(how.complex, from));
+            found.lost = Some(d.angles_lost(how.complex, Some(from)));
         }
         if let Some(lost) = found.lost.as_ref().filter(|l| !l.is_empty()) {
-            out.push(tr_args("save-note-no-angle", &[("names", lost.as_str().into())]));
+            out.push(tr_args(if single { "save-note-angle-merged" } else { "save-note-no-angle" }, &[("names", lost.as_str().into())]));
         }
         if how.file.rev < 1999 {
             if d.osc.analog.iter().any(|c| c.missing.contains(&true) && !is_ohm(c.file_unit())) {

@@ -2559,6 +2559,8 @@ mod pages_tests;
 #[cfg(test)]
 mod pasted_tests;
 #[cfg(test)]
+mod save_chain_tests;
+#[cfg(test)]
 mod times_1991_tests;
 #[cfg(test)]
 mod values_tests;
