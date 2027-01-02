@@ -1563,6 +1563,43 @@ fn points_without_a_value_do_not_count() {
     assert!(reach[2][2] >= 6000.0, "{reach:?}");
 }
 
+/// Zoomed on from «Показати все» the view can still be moved as far as the whole plane could be, and no more than two
+/// cells further, though its cells have another size than that one's.
+#[test]
+fn from_there_the_moves_reach_the_whole_plane() {
+    let _g = crate::i18n::isolate();
+    for (p, size) in [(CIRCLE, OWN), (CIRCLE, vec2(811.0, 533.0)), (DIFF, OWN), (DIFF, vec2(903.0, 618.0))] {
+        let mut r = rig(with_block(plane_app(chans(3, 0, 3)), p), p, size, true);
+        // How far the plane's edges come from the origin at the ends of its moves: left, right, top, bottom.
+        let ends = |r: &mut Rig| {
+            [(true, 1), (true, -1), (false, 1), (false, -1)].map(|(x_axis, by)| {
+                for _ in 0..3000 {
+                    r.app.diag_cmd(p, DiagCmd::Pan(x_axis, by));
+                }
+                r.idle(1);
+                let w = seen(&r.app, p);
+                if x_axis { [w[0], w[2]][usize::from(by < 0)].abs() } else { [w[3], w[1]][usize::from(by < 0)].abs() }
+            })
+        };
+        let whole = ends(&mut r);
+        let at = show_all_at(&mut r);
+        r.click(at);
+        for zooms in 0..4 {
+            let cell = r.app.insts[p].geom.and_then(|g| g.map).unwrap().upc[0];
+            let v = r.view();
+            let now = ends(&mut r);
+            r.app.insts[p].view = v;
+            r.idle(1);
+            for k in 0..4 {
+                assert!(now[k] > whole[k] - 1e-3 * cell || v.z <= 1.0, "{p:?} {size:?}, {zooms} steps, {k}: {now:?} of {whole:?}, a cell {cell}, {v:?}");
+                assert!(now[k] < whole[k] + 2.0 * cell, "{p:?} {size:?}, {zooms} steps, {k}: {now:?} of {whole:?}, a cell {cell}, {v:?}");
+            }
+            r.app.diag_cmd(p, DiagCmd::Zoom(true));
+            r.idle(1);
+        }
+    }
+}
+
 /// The copied picture shows all that the window shows, though the view may be no larger than the whole plane, and leaves the
 /// window as it is. The zoom, the moves and a drag of the middle button go on from there.
 #[test]
