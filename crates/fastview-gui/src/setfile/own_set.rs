@@ -66,7 +66,7 @@ impl RecDiff {
 #[derive(Debug)]
 pub struct OwnGrid {
     /// As read, in seconds.
-    pub time: Vec<f64>,
+    pub time: fvb_core::Series<f64>,
     /// How much later its first sample is than the document's, in seconds.
     pub shift: f64,
     /// Its sample rate as set then.

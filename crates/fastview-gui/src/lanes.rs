@@ -3130,25 +3130,8 @@ impl App {
         // (MB_OK); an empty one shows the file's name again;
         // the document is marked modified
         // either way.
-        let d = &mut self.docs[ai];
-        let key = crate::app::ChanKey::Analog(i);
-        if crate::chandlg::name_taken(d, key, text) {
-            self.dlg.push_alert(tr(crate::chandlg::MSG_NAME_TAKEN));
-        } else if d.unsayable(key, &crate::chandlg::shown_after_rename(d, key, text)) {
-            self.dlg.push_alert(tr(crate::chandlg::MSG_NAME_IN_FORMULA));
-        } else {
-            // The levels and areas keep the names they were made on,
-            // as after a rename in the channels dialog.
-            let recs: Vec<_> = d.comments.iter().map(|c| d.comment_rec(c)).collect();
-            d.ensure_name_raw();
-            let new = crate::chandlg::shown_after_rename(d, key, text);
-            d.formulas_follow(key, &new);
-            let old = std::mem::replace(&mut d.osc.analog[i].id, new.clone());
-            d.mark_alias(key, !text.is_empty());
-            d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
-            // Every diagram keeps it under its new name: №1's pairs, the angle references, the copies' choices
-            // (#156: all diagrams equal).
-            self.rename_channel(ai, &old, &new);
+        if let Err(why) = self.rename_channel(ai, ChanKey::Analog(i), text) {
+            self.dlg.push_alert(tr(why));
         }
         self.docs[ai].set.modified = true;
         // The rename ends in the refresh-all.
@@ -3475,7 +3458,7 @@ impl App {
                         d.toggle_flag_selected(f);
                         self.after_flag_command(f);
                     }
-                    MenuCmd::Hide => d.hide_selected(),
+                    MenuCmd::Hide => d.lane_step(Doc::hide_selected),
                     MenuCmd::Mode(m) => {
                         d.set_mode_selected(m);
                         self.run_definition_batch();
@@ -4974,7 +4957,7 @@ mod menu_tests {
             let n = d.osc.sample_count();
             d.shown = vec![None; d.osc.analog.len()];
             if nan {
-                d.shown[0] = Some(vec![f64::NAN; n]);
+                d.shown[0] = Some(vec![f64::NAN; n].into());
             }
             d.series_gen += 1;
             d.xscale = Some(1.0);
@@ -6646,8 +6629,12 @@ mod menu_tests {
         assert_eq!(h.doc().osc.analog[0].id, own, "refused");
         assert!(h.doc().set.modified, "modified even when refused");
         h.app.dlg.alerts.clear();
+        // In another letter case too: formulas would not tell the two apart.
         commit(&mut h, &other.to_lowercase());
-        assert!(h.app.dlg.alert().is_none(), "the comparison is case-sensitive");
+        assert!(h.app.dlg.alert().is_some() && h.doc().osc.analog[0].id == own);
+        h.app.dlg.alerts.clear();
+        commit(&mut h, &own.to_lowercase());
+        assert_eq!((h.app.dlg.alert(), h.doc().osc.analog[0].id.clone()), (None, own.to_lowercase()), "its own name");
         commit(&mut h, " Ia 2 ");
         assert_eq!(h.doc().osc.analog[0].id, " Ia 2 ", "no trim");
         // A press elsewhere in the view commits too; idle
@@ -6798,9 +6785,9 @@ mod menu_tests {
         }
     }
 
-    /// Review of final-fixes-2, Important 1: an undo / redo across lane renames, a swap of two names (three renames: Pqrs →
-    /// Tuvw, Qrst → Pqrs, Tuvw → Qrst) included, leaves the names and what names the channels on the diagrams: a copy's choice, every
-    /// angle reference, №1's pairs. (Once an undo put the old names back and left the diagrams on the new ones.)
+    /// The undo and the redo of lane renames (#655), a swap of two names (three renames: Pqrs → Tuvw, Qrst → Pqrs, Tuvw →
+    /// Qrst) included, take along what names the channels on the diagrams: a copy's choice, every angle reference, №1's pairs.
+    /// (Once an undo put the old names back and left the diagrams on the new ones.)
     #[test]
     fn an_undo_and_a_redo_across_lane_renames_carry_the_diagrams_references() {
         use crate::app::{Pane, PaneId};
@@ -6834,29 +6821,32 @@ mod menu_tests {
             type_and_enter(h, text);
         };
         // One rename.
-        h.app.snapshot_undo();
         rename(&mut h, 0, "Qz");
         check(&mut h, "Qz", &b, "renamed");
         h.app.dispatch(Command::Undo);
-        check(&mut h, "Qz", &b, "undone");
+        check(&mut h, &a, &b, "undone");
         h.app.dispatch(Command::Redo);
         check(&mut h, "Qz", &b, "redone");
         h.app.dispatch(Command::Undo);
-        check(&mut h, "Qz", &b, "undone again");
+        check(&mut h, &a, &b, "undone again");
         // A swap of two names (a file's name is never another channel's, so the swap is of two given names, long
         // enough for a click on the painted name to open its edit).
         rename(&mut h, 0, "Pqrs");
         rename(&mut h, 1, "Qrst");
         check(&mut h, "Pqrs", "Qrst", "named");
-        h.app.snapshot_undo();
         rename(&mut h, 0, "Tuvw");
         rename(&mut h, 1, "Pqrs");
         rename(&mut h, 0, "Qrst");
         check(&mut h, "Qrst", "Pqrs", "swapped");
-        h.app.dispatch(Command::Undo);
-        check(&mut h, "Qrst", "Pqrs", "the step undone");
-        h.app.dispatch(Command::Redo);
-        check(&mut h, "Qrst", "Pqrs", "the step redone");
+        let ways = [("Tuvw", "Pqrs"), ("Tuvw", "Qrst"), ("Pqrs", "Qrst")];
+        for (n0, n1) in ways {
+            h.app.dispatch(Command::Undo);
+            check(&mut h, n0, n1, "the swap undone");
+        }
+        for (n0, n1) in [ways[1], ways[0], ("Qrst", "Pqrs")] {
+            h.app.dispatch(Command::Redo);
+            check(&mut h, n0, n1, "the swap redone");
+        }
     }
 
     /// End puts the caret after the name: the typed text is appended.
@@ -7030,6 +7020,11 @@ mod menu_tests {
         let now = h.doc().osc.analog[0].id.clone();
         assert!(now != own && now.contains("Qz7"), "{now}");
         assert_ne!(heights(&h)[1], before[1], "and the border drag took effect");
+        // Each is a step of its own.
+        h.app.undo();
+        assert_eq!((heights(&h)[1], h.doc().osc.analog[0].id.as_str()), (before[1], now.as_str()));
+        h.app.undo();
+        assert_eq!(h.doc().osc.analog[0].id, own);
     }
 
     /// The inline rename as the channels dialog's: a level keeps its channel's old name
@@ -8208,7 +8203,7 @@ ASCII
     }
 
     /// #628: «Приховати» hides every selected channel, whatever its kind, with the combined lane it is in, and takes it out
-    /// of the selection; as before it is no undo step. A selected time axis has a command of its own.
+    /// of the selection, one undo step (#655). A selected time axis has a command of its own.
     #[test]
     fn the_menus_hide_takes_every_selected_channel_of_any_kind() {
         let (a0, a1, a2, x, y, d0) = (ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Analog(2), ChanKey::Computed(0), ChanKey::Computed(1), ChanKey::Digital(0));
@@ -8243,7 +8238,7 @@ ASCII
             app.run_menu_cmd(0, MenuCmd::Hide);
             let d = app.active_doc().unwrap();
             let want: Vec<ChanKey> = before.iter().copied().filter(|k| !gone.contains(k)).collect();
-            if all(d) != want || d.selection != [axis].into() || d.undo.len() != steps {
+            if all(d) != want || d.selection != [axis].into() || d.undo.len() != steps + 1 {
                 failed.push((selected, all(d), d.selection.clone()));
             }
         }
@@ -10011,7 +10006,7 @@ ASCII
         let all = d.comments.clone();
         h.app.undo();
         h.frame(vec![]);
-        assert_eq!(h.doc().osc.analog[2].id, "Renamed", "a rename is no step");
+        assert_eq!(h.doc().osc.analog[2].id, "Renamed", "no step gave it the name");
         assert_eq!(h.doc().comments, all, "both comments stay on channel 2");
         h.app.redo();
         h.frame(vec![]);

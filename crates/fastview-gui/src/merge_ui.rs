@@ -153,7 +153,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     name_format: v.name_style.bits(),
                     show_flags: view_flags(v.invert, v.remove_dc, v.adc_counts, v.mode),
                     skew: d.osc.counted_skew_us(i),
-                    data: a.samples.clone(),
+                    data: a.samples.to_vec(),
                     missing: Gaps::marked(&a.missing),
                     ..common(&a.id)
                 });
@@ -242,13 +242,13 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     primary_tok: fvb_core::views::fmt_g(c.primary_value),
                     secondary_tok: fvb_core::views::fmt_g(c.secondary_value),
                     is_primary: c.primary_values,
-                    samples: c.data.clone(),
+                    samples: c.data.clone().into(),
                     angle: if c.no_angle { Angle::Unknown } else { Angle::Samples },
                     // The clip's net_frequency becomes the channel's own frequency track.
-                    own_freq: net_freq.clone(),
+                    own_freq: net_freq.clone().into(),
                     own_freq_gen: fvb_core::comtrade::next_freq_gen(),
                     own_rate: 0.0,
-                    missing: c.missing.marks(c.data.len()),
+                    missing: c.missing.marks(c.data.len()).into(),
                     // Between the steps of the scale: an ASCII record's own decimals.
                     decimals: c.mul != 0.0 && c.data.iter().any(|v| {
                         let x = (v - c.offset) / c.mul;
@@ -479,7 +479,7 @@ impl Doc {
     /// The series that go to the merged record's times beside its channels: the values of the computed channels with their
     /// two complex parts, and those of the record's channels that have a complex value. A formula gives its channel's anew
     /// then; one that has none any more ([`Computed::kept`]), or fails, leaves it with these.
-    fn series(&self) -> Vec<(Series, Vec<f64>, f64)> {
+    fn series(&self) -> Vec<(Series, fvb_core::Series<f64>, f64)> {
         let mut all = Vec::new();
         let mut parts = |of: Series, z: &[Complex64], rate: f64| all.extend([(of, z.iter().map(|z| z.re).collect(), rate), (of, z.iter().map(|z| z.im).collect(), rate)]);
         let computed = || self.computed.iter().enumerate().filter(|(_, c)| c.formula != PENDING);
@@ -512,7 +512,7 @@ impl Doc {
         let mut osc = self.osc.clone();
         osc.analog.extend(series.into_iter().map(|(of, samples, rate)| {
             let (mut c, _) = fvb_core::comtrade::made_channel(&self.osc, "", "", &[]);
-            c.missing = self.series_gaps(of).marks(samples.len());
+            c.missing = self.series_gaps(of).marks(samples.len()).into();
             (c.samples, c.own_rate) = (samples, rate);
             c
         }));
@@ -545,14 +545,14 @@ impl Doc {
                     let c = &mut self.computed[j];
                     c.raw_phasors = Some(match &gaps[i] {
                         Some(_) => channels[i].samples.iter().zip(&channels[i + 1].samples).map(|(re, im)| Complex64::new(*re, *im)).collect(),
-                        None => complex(i),
+                        None => complex(i).into(),
                     });
                     c.gaps.phasors = gaps[i].clone().unwrap_or_default();
                 }
                 Series::Values(j) => {
                     let c = &mut self.computed[j];
                     let (k, z, of_z) = (c.raw_k, c.raw_phasors.take(), std::mem::take(&mut c.gaps.phasors));
-                    c.set_values(if gaps[i].is_some() { channels[i].samples.clone() } else { values(&channels[i]) }, z);
+                    c.set_values(if gaps[i].is_some() { channels[i].samples.clone() } else { values(&channels[i]).into() }, z);
                     (c.gaps.values, c.gaps.phasors) = (gaps[i].clone().unwrap_or_default(), of_z);
                     c.raw_k = k;
                 }
@@ -753,7 +753,7 @@ impl Doc {
             d.rec_diff = crate::setfile::RecDiff { added: true, retimed, resampled, ..d.rec_diff };
             let own = match &d.own_grid {
                 Some(g) => crate::setfile::OwnGrid { time: g.time.clone(), shift: g.shift + merged.front, rate_r: g.rate_r },
-                None => crate::setfile::OwnGrid { time, shift: merged.front, rate_r: d.osc.rate_r },
+                None => crate::setfile::OwnGrid { time: time.clone(), shift: merged.front, rate_r: d.osc.rate_r },
             };
             d.own_grid = Some(std::sync::Arc::new(own));
         }
@@ -972,10 +972,11 @@ impl App {
         let at_digital = d.selection.iter().find_map(|k| matches!(k, ChanKey::Digital(_)).then_some(*k)).unwrap_or(ChanKey::Digital(d.osc.digital.len()));
         d.selection.clear();
         for mut c in clip {
-            // A channel of the file that is shown under another name keeps its own in the settings.
+            // A channel of the file that is shown under another name keeps its own in the settings; a formula channel has the
+            // one of its definition there.
+            let hidden = d.hidden_file_names();
             let taken = |n: &str, d: &Doc| {
-                let mut file = (0..d.osc.analog.len()).map(ChanKey::Analog).chain((0..d.osc.digital.len()).map(ChanKey::Digital));
-                file.any(|k| d.original_name(k).is_some_and(|o| o == n)) || d.osc.analog.iter().any(|a| a.id == n) || d.osc.digital.iter().any(|x| x.id == n) || d.computed.iter().any(|x| x.name == n)
+                hidden.iter().any(|o| o == n) || d.osc.analog.iter().any(|a| a.id == n) || d.osc.digital.iter().any(|x| x.id == n) || d.computed.iter().any(|x| x.name == n || x.def_name() == n) || d.loose_defs.iter().any(|l| l.0 == n)
             };
             let base = crate::i18n::tr_args("merge-pasted-name", &[("name", c.name().into())]);
             let mut name = base.clone();
@@ -994,7 +995,7 @@ impl App {
             } else {
                 c.color
             };
-            let mut lane = Computed::new(name, PENDING.into(), Vec::new(), color);
+            let mut lane = Computed::new(name, PENDING.into(), Default::default(), color);
             // A colour the clipboard carries stays the lane's own; so do its name's colour and format.
             lane.custom_color = c.color != egui::Color32::TRANSPARENT;
             (lane.name_color, lane.name_style) = (c.name_color, c.name_style);
@@ -1464,7 +1465,7 @@ mod tests {
     fn a_selected_formula_channel_is_the_paste_point() {
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
-        d.computed.push(Computed::new("F".into(), "1".into(), vec![1.0; d.osc.time.len()], egui::Color32::RED));
+        d.computed.push(Computed::new("F".into(), "1".into(), vec![1.0; d.osc.time.len()].into(), egui::Color32::RED));
         d.selection.insert(ChanKey::Analog(0));
         app.copy_channels_for_merge();
         let d = app.active_doc_mut().unwrap();
@@ -1489,7 +1490,7 @@ mod tests {
     fn the_coefficient_grid_lists_pasted_lanes() {
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
-        d.computed.push(Computed::new("F".into(), "1".into(), vec![1.0; d.osc.time.len()], egui::Color32::RED));
+        d.computed.push(Computed::new("F".into(), "1".into(), vec![1.0; d.osc.time.len()].into(), egui::Color32::RED));
         d.selection.insert(ChanKey::Analog(0));
         app.copy_channels_for_merge();
         app.active_doc_mut().unwrap().selection.clear();
@@ -1518,7 +1519,7 @@ mod tests {
         for before_formula in [false, true] {
             let mut app = demo_app();
             let d = app.active_doc_mut().unwrap();
-            d.computed.push(Computed::new("F".into(), "1".into(), vec![1.0; d.osc.time.len()], egui::Color32::RED));
+            d.computed.push(Computed::new("F".into(), "1".into(), vec![1.0; d.osc.time.len()].into(), egui::Color32::RED));
             d.selection.insert(ChanKey::Analog(0));
             app.copy_channels_for_merge();
             let d = app.active_doc_mut().unwrap();
@@ -1556,7 +1557,7 @@ mod tests {
     fn base_channel_combo_takes_formula_channels() {
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
-        d.computed.push(Computed::new("F".into(), "1".into(), vec![1.0; d.osc.time.len()], egui::Color32::RED));
+        d.computed.push(Computed::new("F".into(), "1".into(), vec![1.0; d.osc.time.len()].into(), egui::Color32::RED));
         d.selection.insert(ChanKey::Analog(0));
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
@@ -1881,7 +1882,7 @@ mod tests {
         assert!(!d.flag_state(ChanFlag::OnVector).enabled, "the unit is refused");
         d.computed[j].adc_counts = true;
         // A formula channel in the selection is counted, never set: unchecked.
-        let mut f = crate::app::Computed::new("F1".into(), "1".into(), vec![0.0; d.osc.time.len()], eframe::egui::Color32::RED);
+        let mut f = crate::app::Computed::new("F1".into(), "1".into(), vec![0.0; d.osc.time.len()].into(), eframe::egui::Color32::RED);
         f.unit = String::new();
         d.computed.push(f);
         let fj = d.computed.len() - 1;
@@ -2072,7 +2073,7 @@ mod tests {
         std::fs::write(dir.join("bad.dat"), "").unwrap();
         let mut app = App::new();
         app.load_comtrade_path(&path);
-        for _ in 0..200 {
+        for _ in crate::testkit::patience() {
             app.poll_loading();
             if app.loading.is_empty() {
                 break;
@@ -2255,11 +2256,11 @@ mod tests {
         }
     }
 
-    /// #357: a rename is no step: a channel renamed between the undo and the redo of a merge is the same one, and the axis
+    /// #357: a channel renamed after a merge is the same one when both have been undone and done again, and the axis
     /// below it stays there, above the channel merged in at its place; among discrete channels of one name too, and among
     /// the analog ones, whose places go with their heights.
     #[test]
-    fn a_rename_between_the_undo_and_the_redo_of_a_merge_moves_no_axis() {
+    fn a_rename_after_a_merge_undone_and_redone_moves_no_axis() {
         use crate::timeaxis::AxisZero;
         let state = |app: &App| {
             let d = app.active_doc().unwrap();
@@ -2294,11 +2295,11 @@ mod tests {
             app.paste_channels_for_merge();
             app.active_doc_mut().unwrap().main_cursor = 5;
             app.merge_records();
+            crate::chandlg::rename(app.active_doc_mut().unwrap(), renamed, "Renamed").unwrap();
             let merged = state(&app);
             while !app.active_doc().unwrap().undo.is_empty() {
                 app.undo();
             }
-            crate::chandlg::rename(app.active_doc_mut().unwrap(), renamed, "Renamed").unwrap();
             while !app.active_doc().unwrap().redo.is_empty() {
                 app.redo();
             }
@@ -2648,7 +2649,7 @@ mod tests {
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         // As many samples as do not fit; none of them read.
-        d.osc.time = vec![0.0; fvb_core::merge::merge_size(&d.osc, &[], 0.0, 0).max_samples() as usize + 1];
+        d.osc.time = vec![0.0; fvb_core::merge::merge_size(&d.osc, &[], 0.0, 0).max_samples() as usize + 1].into();
         assert!(!fvb_core::merge::merge_size(&d.osc, &[], 0.0, 0).fits());
         assert_eq!(d.merge_refusal(), None);
     }
@@ -2786,7 +2787,7 @@ ASCII
             ("a comment", |d| d.comments.push(crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 7 }, text: "t".into(), locked: false, hidden: false, id: Default::default() })),
             ("a frequency vector", |d| {
                 let n = d.osc.time.len();
-                d.osc.analog[0].own_freq = vec![49.9; n];
+                d.osc.analog[0].own_freq = vec![49.9; n].into();
                 d.osc.analog[0].own_freq_gen = fvb_core::comtrade::next_freq_gen();
             }),
             ("the rate", |d| d.osc.rate_r = 3350.0),

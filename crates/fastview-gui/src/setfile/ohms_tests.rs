@@ -152,8 +152,8 @@ fn a_fault_before_a_dead_line_is_in_the_file() {
             if !coarse && z.is_finite() {
                 assert!((now.unwrap() - z).abs() <= 1e-6 * z, "{tag}: {now:?} for {z} at {k}");
             } else if tag.contains("1991") {
-                // (For a sample without a value both parts are at the limit.)
-                let most = if z.is_finite() || complex == ComplexAs::One { 301.0 } else { 426.0 };
+                // (Both parts are at the limit.)
+                let most = if complex == ComplexAs::One { 301.0 } else { 426.0 };
                 assert!((299.0..=most).contains(&now.unwrap()) || !coarse, "{tag}: {now:?} for {z} at {k}");
             } else {
                 assert_eq!(now, None, "{tag}: {z} at {k}");

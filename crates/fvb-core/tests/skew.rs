@@ -176,7 +176,7 @@ fn a_file_keeps_its_skews() {
 fn pasted(from: &Oscillogram, i: usize) -> Pasted {
     let mut c = from.analog[i].clone();
     c.skew = from.counted_skew_us(i);
-    Pasted { channel: Ok(c), times: from.time.clone(), rate: from.rate_r, file_rate: 0.0 }
+    Pasted { channel: Ok(c), times: from.time.to_vec(), rate: from.rate_r, file_rate: 0.0 }
 }
 
 /// The largest error of the angles of the merged channels, by their waves.

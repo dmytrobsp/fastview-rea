@@ -25,8 +25,6 @@ struct Was {
 struct Ohms {
     levels: Vec<f64>,
     limit: f64,
-    /// It is one of the two parts.
-    part: bool,
     /// It has been pasted: its own scale may hold what is beyond the limit.
     foreign: bool,
     period: usize,
@@ -40,13 +38,13 @@ impl Ohms {
 
     /// What stands for the value `v` at sample `k` in a file that cannot mark a missing one.
     fn instead(&self, k: usize, v: f64) -> f64 {
-        if self.part { v * (self.limit / self.levels[k]).min(1.0) } else { v.clamp(-self.limit, self.limit) }
+        if self.levels.get(k).is_some_and(|z| *z > self.limit) { self.limit.copysign(v) } else { v.clamp(-self.limit, self.limit) }
     }
 
     /// The least and the largest value of each window of a period in which it is steady, with the window's first sample.
     fn steady(&self) -> impl Iterator<Item = (usize, f64, f64)> + '_ {
         let ends = |w: &[f64]| w.iter().fold((f64::INFINITY, 0.0f64), |(a, b), &v| if v.is_finite() { (a.min(v), b.max(v)) } else { (0.0, 0.0) });
-        self.levels.windows(self.period).enumerate().map(move |(k, w)| (k, ends(w))).filter(|(_, (a, b))| *a > 0.0 && *b <= 1.2 * a).map(|(k, (a, b))| (k, a, b))
+        self.levels.windows(self.period).enumerate().map(move |(k, w)| (k, ends(w))).filter(|(_, (a, b))| *a > 1e-12 && *b <= 1.2 * a).map(|(k, (a, b))| (k, a, b))
     }
 
     /// The smallest level that lasts a period.
@@ -79,9 +77,12 @@ fn holds(d: &Doc, c: &AnalogChannel, from: fvb_core::comtrade::DataFormat) -> bo
     use fvb_core::comtrade::DataFormat as F;
     let t = d.osc.file_type();
     let numbers = || c.samples.iter().enumerate().filter(|(k, _)| !c.is_missing(*k)).map(|(_, v)| c.number(*v));
-    let whole = |x: f64| (x - x.round()).abs() < 1e-7;
+    let near = |x: f64| if c.offset() == 0.0 { 1e-15 * x.abs() } else { 1e-9 + 1e-13 * (x.abs() + (c.offset() / c.step()).abs()) };
+    let whole = |x: f64| (x - x.round()).abs() <= near(x);
     let most = match t.data {
         F::Float32 => return true,
+        // (Another type's numbers have five digits there.)
+        F::Ascii if t.rev < 2013 && c.decimals && from != F::Ascii && numbers().any(|x| x.round().abs() > 99_999.0) => return false,
         F::Ascii if t.rev == 2013 || c.decimals => return !numbers().any(|x| t.rev > 1991 && x.round() == 99_999.0 && whole(x)),
         F::Ascii if from == F::Ascii => f64::INFINITY,
         F::Ascii => 99_999.0,
@@ -114,26 +115,30 @@ impl Shown {
                     // none again.)
                     values: match stood {
                         Some(l) => c.samples.iter().map(|v| if v.abs() >= l - c.step().abs() { f64::NAN } else { *v }).collect(),
-                        None if unmarked && !ohm => c.samples.clone(),
+                        None if unmarked && !ohm => c.samples.to_vec(),
                         None => whole(c),
                     },
                     scale: kept.then(|| (c.a, c.b, c.raw_unit.clone())),
                     ohms: (ohm && (d.chans[at].foreign || converted.is_some() && !kept)).then(|| {
-                        let values: Vec<f64> = whole(c);
+                        // (What stood for no value is none for the limit either.)
+                        let values: Vec<f64> = match stood {
+                            Some(l) => c.samples.iter().map(|v| if v.abs() >= l - c.step().abs() { f64::NAN } else { *v }).collect(),
+                            None => whole(c),
+                        };
                         let pair = d.other_part(at).filter(|_| converted.is_some()).map(|(j, _)| {
                             let z = values.iter().zip(whole(&d.osc.analog[j])).map(|(a, b): (&f64, f64)| num_complex::Complex64::new(*a, b));
                             z.map(|z| if z.is_finite() { z } else { num_complex::Complex64::new(f64::NAN, f64::NAN) }).collect::<Vec<_>>()
                         });
                         let z = pair.as_deref().or(c.known_phasors());
-                        let limit = fvb_core::comtrade::ohm_curve(&d.osc, &values, z, 1.0, d.period_of(at), None).1.filter(|l| l.cut);
+                        let limit = fvb_core::comtrade::ohm_curve(&d.osc, &values, z, 1.0, d.period_of(at), super::complex::limit_of(&d.set.tree, &d.file_keys(), at)).1.filter(|l| l.cut);
                         let levels = z.map_or_else(|| values.iter().map(|v| v.abs()).collect(), |z| z.iter().map(|z| z.norm()).collect());
-                        Ohms { levels, limit: limit.map_or(f64::INFINITY, |l| l.ohms), part: false, foreign: true, period: d.period_of(at) }
+                        Ohms { levels, limit: limit.map_or(f64::INFINITY, |l| l.ohms), foreign: true, period: d.period_of(at) }
                     }),
                 }
             })
             .collect();
         let complex_ones = d.complex_formulas();
-        let two = if complex == ComplexAs::Two { complex_ones.clone() } else { Vec::new() };
+        let two = if complex == ComplexAs::Two { d.angle_used(&complex_ones) } else { Vec::new() };
         for (j, c) in d.computed.iter().enumerate() {
             let ChanKey::Analog(at) = new.key(ChanKey::Computed(j)) else { continue };
             let k = units::normalize(c.unit.trim()).mult;
@@ -142,12 +147,12 @@ impl Shown {
             // (Where samples are missing that it would be worked out from it has no value; without a mark it has the one over those
             // held, but for an impedance.)
             let held = !marks && !super::new_record::is_ohm(&c.unit);
-            let (raw, z) = if held { (c.raw.clone(), c.raw_phasors.clone()) } else { (c.known_raw(), c.known_phasors()) };
+            let (raw, z) = if held { (c.raw.to_vec(), c.raw_phasors.as_ref().map(|z| z.to_vec())) } else { (c.known_raw(), c.known_phasors()) };
             let levels: Vec<f64> = match z.as_ref().filter(|_| complex_ones.contains(&j)) {
                 Some(z) => z.iter().map(|z| z.norm() * k).collect(),
                 None => raw.iter().map(|v| (v * k).abs()).collect(),
             };
-            let ohms = super::new_record::is_ohm(&c.unit).then(|| Ohms { levels, limit: limit.map_or(f64::INFINITY, |l| l.ohms), part, foreign: false, period: d.computed_period(j) });
+            let ohms = super::new_record::is_ohm(&c.unit).then(|| Ohms { levels, limit: limit.map_or(f64::INFINITY, |l| l.ohms), foreign: false, period: d.computed_period(j) });
             let one = |name: String, at, values: Vec<f64>| Was { name, computed: true, at, values: values.into_iter().map(|v| v * k).collect(), scale: None, ohms: ohms.clone() };
             if part {
                 let z = z.as_deref().unwrap();
@@ -181,7 +186,9 @@ impl Shown {
                     assert_eq!(&(c.a, c.b, c.raw_unit.clone()), scale, "{} in {what}", w.name);
                 }
                 let marks = d.osc.rev_year >= 1999;
-                if let Some(s) = w.ohms.as_ref().filter(|_| !float && !c.decimals && !d.osc.format.eq_ignore_ascii_case("BINARY32")).and_then(Ohms::smallest) {
+                // (A scale that has each value exactly is fine enough, whatever its step is.)
+                let exact = w.values.iter().filter(|v| v.is_finite()).all(|v| (c.number(*v) - c.number(*v).round()).abs() < 1e-9);
+                if let Some(s) = w.ohms.as_ref().filter(|_| !exact && !float && !c.decimals && !d.osc.format.eq_ignore_ascii_case("BINARY32")).and_then(Ohms::smallest) {
                     assert!(c.step() <= (0.11 * s).max(0.05) || !c.samples.iter().any(|x| *x != c.samples[0]), "{} in {what}: a step is {} for {s}", w.name, c.step());
                 }
                 let needed = w.ohms.as_ref().map(Ohms::needed).unwrap_or_default();
@@ -242,7 +249,10 @@ impl Shown {
     fn check_record(&self, d: &Doc, what: &str) {
         let (was, now) = (&self.record, &d.osc);
         assert_eq!(now.file_type(), was.file_type(), "{what}");
-        assert_eq!((&now.station, &now.device), (&was.station, &was.device), "{what}");
+        // (A field of the file has no blanks at its ends.)
+        // (KOI8-R has not every letter that another page showed; a channel's name is whole in the settings.)
+        let texts = |o: &fvb_core::Oscillogram| [&o.station, &o.device].map(|t| fvb_core::comtrade::field(t));
+        assert!(d.read_enc == fvb_core::comtrade::Encoding::Koi8r || texts(now) == texts(was), "{what}: {:?} for {:?}", texts(now), texts(was));
         assert_eq!(now.digital.len(), was.digital.len(), "{what}");
         for (a, b) in now.digital.iter().zip(&was.digital) {
             assert!((&a.id, a.normal) == (&b.id, b.normal) && a.samples == b.samples, "{what}: {}", b.id);
@@ -268,7 +278,8 @@ fn is_nearest(format: &str, c: &AnalogChannel, x: f64) -> bool {
         "ASCII" => 99_998.0,
         _ => return false,
     };
-    let (zero, x) = (c.number(0.0), c.number(x));
+    let zero = c.number(0.0);
     // (Without a marker for missing samples the lowest number is one more.)
-    zero.abs() > most && zero.signum() == x.signum() && (x.abs() - most).abs() < 1.5
+    // (By its value: a step may be less than what an offset leaves of a number.)
+    zero.abs() > most && (x - c.value(most.copysign(zero))).abs() <= 1.5 * c.step().abs() + 1e-14 * c.offset().abs()
 }

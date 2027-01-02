@@ -152,7 +152,7 @@ fn the_windows_numbers_are_the_pages() {
             let d = &mut app.docs[0];
             let twice: Vec<f64> = d.osc.analog[0].samples.iter().map(|v| 2.0 * v).collect();
             for (name, samples) in [("Twice", twice), ("Empty", vec![0.0; 1000])] {
-                let mut c = crate::app::Computed::new(name.into(), "2".into(), samples, egui::Color32::BLUE);
+                let mut c = crate::app::Computed::new(name.into(), "2".into(), samples.into(), egui::Color32::BLUE);
                 c.unit = "A".into();
                 d.computed.push(c);
             }
@@ -255,7 +255,7 @@ fn a_percentage_of_nothing_has_no_bar() {
     let wave = |level: f64, h: f64, size: f64| (0..1000).map(|k| level + size * (std::f64::consts::TAU * 0.05 * h * k as f64).sin()).collect::<Vec<f64>>();
     let all = [("Stands", wave(12.3, 1.0, 0.0)), ("Twice", wave(0.0, 2.0, 7.0)), ("Nothing", vec![0.0; 1000]), ("Ripple", wave(12.3, 1.0, 12.3e-6))];
     for (k, (name, samples)) in all.into_iter().enumerate() {
-        let mut c = crate::app::Computed::new(name.into(), "2".into(), samples, egui::Color32::from_rgb(200, 10, 20 + k as u8));
+        let mut c = crate::app::Computed::new(name.into(), "2".into(), samples.into(), egui::Color32::from_rgb(200, 10, 20 + k as u8));
         (c.unit, c.on_freq) = ("Ohm".into(), true);
         app.docs[0].computed.push(c);
     }
@@ -326,10 +326,10 @@ fn a_constant_under_the_correction_is_its_mean() {
             let mut app = spectrum_app(&phasor_chans(3, 0), 50);
             let d = &mut app.docs[0];
             let n = d.osc.sample_count();
-            d.osc.analog[0].samples = vec![12.3; n];
+            d.osc.analog[0].samples = vec![12.3; n].into();
             d.osc.analog[1].samples = (0..n).map(|k| 5.0 + 10.0 * std::f64::consts::SQRT_2 * (std::f64::consts::TAU * hz * k as f64 / 1000.0).sin()).collect();
             d.osc.analog[2].phase = "system".into();
-            d.osc.analog[2].samples = vec![hz; n];
+            d.osc.analog[2].samples = vec![hz; n].into();
             d.osc.freq_sel = 1;
             d.chans[2].on_freq = false;
             d.recompute(false);
@@ -422,7 +422,7 @@ fn a_click_chooses_a_chart() {
     assert_eq!(chosen(&mut r), "IC Л-1");
     let old = r.app.docs[0].osc.analog[2].id.clone();
     r.app.docs[0].osc.analog[2].id = "IC".into();
-    r.app.rename_channel(0, &old, "IC");
+    r.app.rename_channels(0, &[(old.clone(), "IC".into())]);
     assert_eq!(chosen(&mut r), "IC");
     r.app.docs[0].chans[2].on_freq = false;
     assert_eq!(chosen(&mut r), "IB Л-1");
@@ -472,7 +472,7 @@ fn the_chosen_one_of_two_with_a_name_stays_itself() {
         assert_eq!(chosen(&mut r), Some(this), "and shown again");
         for (i, new) in [(other, "V"), (this, "W"), (other, "W")] {
             let old = std::mem::replace(&mut r.app.docs[0].osc.analog[i].id, new.into());
-            r.app.rename_channel(0, &old, new);
+            r.app.rename_channels(0, &[(old.clone(), new.to_string())]);
             assert_eq!(chosen(&mut r), Some(this), "{i} renamed {new}");
         }
     }

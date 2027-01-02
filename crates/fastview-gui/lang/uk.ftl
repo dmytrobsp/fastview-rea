@@ -666,6 +666,12 @@ status-image-preparing = Готується зображення…
 
 status-load-first = Спочатку завантажте осцилограму.
 
+# After an undo or a redo: the channels that got other names, as «Ub» → «Ub_2», a comma between them.
+status-renamed = Перейменовано, бо таку назву вже має інший канал: { $names }
+
+# An undo or a redo of a rename that is not done: the name has a quote mark or an open bracket in it.
+status-name-kept = Назву каналу не змінено: формули, у яких він є, не можуть містити іншої.
+
 status-image-saved = Зображення збережено: { $path }
 
 status-image-error = Помилка збереження зображення: { $error }
@@ -1388,6 +1394,11 @@ btn-one-channel = Один канал
 btn-two-channels = Два канали
 btn-next = Далі…
 
+# While a long record is saved (saving-title) or a choice of the window is looked into (save-checking-title): the titles of the small window with the bar and btn-cancel. error-save-stopped: the save broke off by a fault of the program.
+saving-title = Збереження осцилограми
+save-checking-title = Перевірка перед збереженням
+error-save-stopped = Збереження перервалося через помилку програми
+
 # The tips of a choice that is off.
 save-tip-2013 = Є лише в стандарті 2013
 save-tip-times = Такий файл не може передати час відліків цієї осцилограми
@@ -1421,10 +1432,13 @@ save-note-beforehand = FLOAT32 вибрано тому, що у { $format } на
 save-note-rounded = Буде округлено каналів: { $count }. Похибка — до { $part } % розмаху каналу.
 save-note-digits = Буде округлено каналів: { $count }. FLOAT32 має 7 значущих цифр.
 save-note-counts = Канали у відліках АЦП ({ $names }) матимуть інші відліки: у файлі в них буде нова шкала.
-save-note-no-angle = Кут каналів { $names } не збережеться: струми й напруги, з яких їх обчислено, у цьому форматі округлюються надто сильно.
+save-note-no-angle = Кут каналів { $names } не збережеться: струми й напруги, з яких їх обчислено, у цьому форматі змінюються надто сильно (округлення або заміна пропущених даних).
+save-note-angle-merged = Кут каналів { $names } не збережеться: після об'єднання їхня крива вже не така, яку дає формула.
 save-note-missing = Стандарт 1991 не позначає пропущених даних: на їх місці буде попереднє значення.
 save-note-ratios = Стандарт 1991 не має коефіцієнтів трансформації: їх у файлі не буде.
 save-note-zone = Часовий пояс є лише в стандарті 2013: у файлі його не буде.
+# Channels whose names read alike in the code page shown. $names: some of them by commas, each as «the name shown → its name in the file».
+save-note-alike = У показаному кодуванні імена деяких каналів збігаються. У файлі такі канали матимуть інші імена: { $names }. У програмі вони показуватимуться як зараз.
 save-note-newer = Старіші програми можуть не відкрити такий файл.
 save-note-lost = Для { $names } формули вже немає: канали, з яких їх обчислено, видалено. З «Один канал» їхній кут буде втрачено.
 
@@ -1776,6 +1790,8 @@ ffield-unk = Uнк:
 # The formula dialog: messages and the entries of a channel list that are not channels.
 formula-msg-bad-name = Неправильне ім'я каналу.
 formula-msg-name-taken = Таке ім'я каналу вже існує.
+formula-msg-name-in-file = Таке ім'я має у файлі осцилограми інший її канал: перейменований, видалений або в іншому кодуванні.
+formula-msg-name-alike = Назва відрізняється від «{ $name }» лише великими й малими літерами, а формули їх не розрізняють.
 formula-no-params = Параметри відсутні
 formula-not-counted = Не враховувати
 formula-not-used = Не викор.
@@ -1840,6 +1856,8 @@ error-cfg-analog-count = У файлі .cfg не читається кількі
 error-bad-dat = Не вдалося прочитати дані файлу .dat
 # Save As: $error is the reason in a few words. The program adds the file to the line.
 error-new-record-unread = Файли нової осцилограми записано, але прочитати її не вдалося ({ $error }). У вкладці лишилася попередня осцилограма.
+# Save As onto a file that is open in another tab, which is refused; the file dialog opens again. $file is the file, $tab the title of the tab.
+error-save-onto-open-file = Файл { $file } відкрито в іншій вкладці («{ $tab }»). Виберіть іншу назву або спершу закрийте ту вкладку.
 # A failed save. The first line is $error, the system's reason, and the program adds the file to that line; then: the file $name could not be given its old contents back, which are in the file $kept beside it.
 error-old-file-kept =
     { $error }

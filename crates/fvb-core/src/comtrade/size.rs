@@ -58,7 +58,7 @@ fn piece_len(rec: &Oscillogram) -> usize {
 /// The size of the record of a `.cfg`'s text whose data file is `data_len` bytes long. The `.cfg`'s own sample count
 /// is not believed: the binary readers take every record the file holds, the ASCII ones every row.
 pub fn record_size(cfg_text: &str, data_len: u64, read: ReadAt) -> Option<RecordSize> {
-    let (rec, fmt) = parse_cfg(cfg_text).ok()?;
+    let (rec, fmt) = parse_cfg(cfg_text, Encoding::Auto).ok()?;
     size_of(&rec, fmt, data_len, read)
 }
 
@@ -107,7 +107,7 @@ pub fn cff_record_size(head: &[u8], file_len: u64, read: ReadAt) -> Option<Recor
     let nul = head.iter().position(|&b| b == 0).unwrap_or(head.len());
     let text = &head[..from.min(nul)];
     let text = cfg_utf8(text, true).unwrap_or_else(|| decode_text_enc(text, Encoding::Auto));
-    let (rec, mut fmt) = parse_cfg(&cff_section(&text, "CFG")?).ok()?;
+    let (rec, mut fmt) = parse_cfg(&cff_section(&text, "CFG")?, Encoding::Auto).ok()?;
     if fmt == DataFormat::Ascii && word.eq_ignore_ascii_case("BINARY") {
         fmt = DataFormat::Int32;
     }

@@ -64,9 +64,9 @@ pub(super) fn again(path: &Path) -> App {
 }
 
 /// Runs the system dialogs' answers until `done`, however long the threads that bring them take.
-fn answered(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+pub(super) fn answered(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
     let ctx = egui::Context::default();
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_sysdlg(&ctx);
         if done(app) {
             return;
@@ -227,7 +227,6 @@ fn a_renamed_channel_has_its_name_in_the_new_file() {
     show_all(&mut app, true);
     app.docs[0].set.modified = true;
     assert!(app.save_active(), "its settings have a section for each name");
-    app.snapshot_undo();
     app.docs[0].chans[2].invert = true;
     // Two names change places, and one is new.
     for (k, n) in [(ChanKey::Analog(0), "x"), (ChanKey::Analog(1), "Ua"), (ChanKey::Analog(0), "Ia"), (ChanKey::Digital(1), "Відключення")] {
@@ -242,6 +241,8 @@ fn a_renamed_channel_has_its_name_in_the_new_file() {
             crate::chandlg::rename(&mut app.docs[0], k, n).unwrap();
         }
     }
+    app.docs[0].undo.clear();
+    app.snapshot_undo();
     {
         let d = &mut app.docs[0];
         (d.chans[0].invert, d.chans[0].on_vector, d.chans[1].remove_dc) = (true, true, true);
@@ -655,14 +656,11 @@ fn an_unreadable_new_record_leaves_the_document() {
     // A save whose file cannot be read again: one without a sample is refused at an open.
     app.docs[0].osc.trigger_sample = 30;
     let whole = std::mem::take(&mut app.docs[0].osc.time);
-    assert!(app.save_doc_to(0, &dir.path().join("empty.cfg")).is_err());
+    let e = app.save_doc_to(0, &dir.path().join("empty.cfg")).unwrap_err();
     assert!(dir.path().join("empty.cfg").exists(), "written");
     app.docs[0].osc.time = whole;
     let d = &app.docs[0];
     assert_eq!((d.osc.trigger_sample, d.title().as_str(), d.computed.len(), d.set.modified), (30, "rec.cfg", 1, true));
-    let new = app.docs[0].new_record(super::ComplexAs::One);
-    let to = dir.path().join("none.cfg");
-    let e = app.open_new_record(0, &to, &new).unwrap_err();
     let text = crate::i18n::tr_args("error-new-record-unread", &[("error", "|".into())]);
     assert!(text.split('|').all(|part| e.contains(part)), "{e}");
     let d = &app.docs[0];

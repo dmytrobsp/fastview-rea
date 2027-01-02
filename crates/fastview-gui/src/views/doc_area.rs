@@ -76,8 +76,9 @@ impl App {
             for g in 0..n.saturating_sub(1) {
                 self.group_edge(ui, g);
             }
-            // A ✕ pressed in a strip: with every group drawn and the active record in its place again.
-            if let Some(i) = self.mdi.close.take().and_then(|s| self.doc_by_serial(s)) {
+            // A ✕ pressed in a strip: with every group drawn and the active record in its place again. Not while a question or a
+            // save is there, which has no dialog over the tabs yet in the pass it begins in.
+            if let Some(i) = self.mdi.close.take().and_then(|s| self.doc_by_serial(s)).filter(|_| self.setfile.prompt.is_none()) {
                 self.dispatch(crate::app::Command::CloseDoc(i));
             }
             // A lane menu belongs to the document whose view opened it (a menu is opened only in the active view):

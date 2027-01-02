@@ -48,6 +48,10 @@ pub struct AddFormulaDlg {
     /// Names OK refuses as taken: every channel of the record and every
     /// computed channel.
     pub taken: Vec<String>,
+    /// The names channels of the record have in its file and are not shown by: refused too ([`crate::setfile::MSG_NAME_IN_FILE`]).
+    pub in_file: Vec<String>,
+    /// The name the refused one is like, for the box ([`crate::setfile::MSG_NAME_ALIKE`]).
+    pub alike: String,
     pub sample_rate: f64,
     pub line_freq: f64,
     /// Where the tree items and OK were drawn (for the UI tests).
@@ -70,6 +74,8 @@ impl AddFormulaDlg {
             form_focus: false,
             channels,
             taken,
+            in_file: Vec::new(),
+            alike: String::new(),
             sample_rate,
             line_freq,
             item_rects: Vec::new(),
@@ -118,6 +124,15 @@ impl AddFormulaDlg {
             self.alerts.push((e.message(), MsgIcon::Error));
             return false;
         }
+        if let Some(n) = self.taken.iter().find(|n| crate::setfile::same_name(n, &self.member)) {
+            self.alike.clone_from(n);
+            self.alerts.push((crate::setfile::MSG_NAME_ALIKE, MsgIcon::Error));
+            return false;
+        }
+        if self.in_file.iter().any(|n| crate::setfile::same_name(n, &self.member)) {
+            self.alerts.push((crate::setfile::MSG_NAME_IN_FILE, MsgIcon::Error));
+            return false;
+        }
         let Some(f) = af::build(form, &self.values, &crate::i18n::tr) else { return false };
         self.formula = f;
         if !first_ok {
@@ -146,7 +161,8 @@ impl App {
         // while the first is only a row).
         let taken = channels.iter().cloned().chain(d.osc.digital.iter().map(|c| c.id.clone())).chain(rows.iter().map(|r| r.to_string())).collect();
         let name = af::default_name(&rows, &crate::i18n::tr("formula-default-name"));
-        self.slots.formula_dlg = Some(AddFormulaDlg::new(name, channels, taken, d.osc.int_rate_hz(), d.osc.line_freq));
+        let in_file = d.hidden_file_names();
+        self.slots.formula_dlg = Some(AddFormulaDlg { in_file, ..AddFormulaDlg::new(name, channels, taken, d.osc.int_rate_hz(), d.osc.line_freq) });
     }
 
     pub fn formula_dlg_window(&mut self, ctx: &egui::Context) {
@@ -236,7 +252,7 @@ impl App {
                 .resizable(false)
                 .order(egui::Order::Tooltip)
                 .show(ctx, |ui| {
-                    close = crate::dialogs::message_box(ui, icon, &crate::i18n::tr(msg), &["OK"]).is_some();
+                    close = crate::dialogs::message_box(ui, icon, &crate::setfile::refusal(msg, &st.alike), &["OK"]).is_some();
                 });
             if close || ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)) {
                 st.alerts.remove(0);
@@ -249,7 +265,7 @@ impl App {
                 if st.form_focus {
                     let (name, formula) = st.accept_from_form();
                     for (msg, icon) in st.alerts.drain(..) {
-                        self.dlg.push_alert_icon(crate::i18n::tr(msg), icon);
+                        self.dlg.push_alert_icon(crate::setfile::refusal(msg, &st.alike), icon);
                     }
                     self.fp_add_row(name, formula);
                     return;

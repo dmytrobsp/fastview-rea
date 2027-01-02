@@ -58,6 +58,8 @@ pub enum About {
     UnlikeFile,
     /// The window of a Save As ([`save_window`]).
     File,
+    /// A save under way ([`saving`]): nothing is asked.
+    Saving,
 }
 
 /// What a Save As makes of the document.
@@ -89,6 +91,11 @@ pub struct SetUi {
     then: Then,
     /// The window of a Save As, while it is open ([`About::File`]).
     pub window: Option<SaveWindow>,
+    /// The save under way on a thread ([`About::Saving`]).
+    pub saving: Option<Saving>,
+    /// The records to open that came meanwhile, in their order, and whether the question about a very large one is answered
+    /// ([`App::open_record`]).
+    pub held: Vec<(std::path::PathBuf, bool)>,
     /// Documents still to ask about while leaving the program.
     pub exit_queue: Option<Vec<usize>>,
     /// Every question answered: let the window close.
@@ -99,6 +106,8 @@ pub struct SetUi {
     /// The document (its `serial`) and its change counter ([`crate::app::Tracked`]) as the watch last saw them: while
     /// both are unchanged nothing was written to the document, so the watch has nothing to compare (#323).
     pub watched: Option<(u64, u64)>,
+    /// The status line's last message about a name: the next undo or redo takes it away.
+    pub told: String,
     /// How many times the watch cloned and printed the settings (the test's counter).
     pub prints: u64,
 }
@@ -140,11 +149,14 @@ pub fn ansi_fold(b: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// The value of our `Oscillogram/CodepageEnc` key (#325) for a code page 0 / 1 cannot name.
-fn enc_key(e: Encoding) -> Option<&'static str> {
-    match e {
+/// The value of our `Oscillogram/CodepageEnc` key (#325) for a code page that 0 / 1 cannot name in the settings of a record
+/// read in `read`: there 1 is 1251, but of a record read in UTF-8 or KOI8-R that encoding itself (#683).
+fn enc_key(page: Encoding, read: Encoding) -> Option<&'static str> {
+    match page {
+        _ if page == read => None,
         Encoding::Utf8 => Some("utf-8"),
         Encoding::Koi8r => Some("koi8-r"),
+        Encoding::Cp1251 if matches!(read, Encoding::Utf8 | Encoding::Koi8r) => Some("windows-1251"),
         _ => None,
     }
 }
@@ -154,6 +166,7 @@ fn enc_of_key(v: &str) -> Option<Encoding> {
     match v.trim().to_ascii_lowercase().as_str() {
         "utf-8" => Some(Encoding::Utf8),
         "koi8-r" => Some(Encoding::Koi8r),
+        "windows-1251" => Some(Encoding::Cp1251),
         _ => None,
     }
 }
@@ -370,7 +383,7 @@ fn save_kind(p: &std::path::Path) -> Option<&'static str> {
 }
 
 /// The box of a save to `path` that failed with `e`: "<reason> - <file>", then the further lines of `e`.
-pub(crate) fn failed_save_text(e: &str, path: &std::path::Path) -> String {
+fn failed_save_text(e: &str, path: &std::path::Path) -> String {
     let (reason, rest) = e.find('\n').map_or((e, ""), |i| e.split_at(i));
     format!("{reason} - {}{rest}", path.display())
 }
@@ -385,7 +398,8 @@ fn new_stem(dir: Option<&std::path::Path>, stem: &str) -> String {
         _ => stem,
     };
     let base = base.strip_suffix(END).unwrap_or(base);
-    let taken = |s: &str| ["cfg", "cff", "dat", "hdr", "inf", "set", "cfg.set", "cff.set"].iter().any(|e| dir.unwrap_or(std::path::Path::new("")).join(format!("{s}.{e}")).exists());
+    // (A folder that does not answer is not asked.)
+    let taken = |s: &str| dir.is_some_and(|dir| ["cfg", "cff", "dat", "hdr", "inf", "set", "cfg.set", "cff.set"].iter().any(|e| dir.join(format!("{s}.{e}")).exists()));
     let mut name = format!("{base}{END}");
     let mut n = 2;
     while taken(&name) {
@@ -409,9 +423,31 @@ fn set_file(record: &std::path::Path, t: &SetTree) -> (std::path::PathBuf, Vec<u
     (recset::SetFiles::of(record).to_write(), t.to_file_bytes())
 }
 
+/// Whether the record file `p` has its settings in `set`, which are those of a save to `target`. Another folder than that one's is
+/// not looked into: it may be on a share that is gone (#705).
+fn reads_settings(p: &std::path::Path, target: &std::path::Path, set: &std::path::Path) -> bool {
+    let here = p.file_name().is_some_and(|n| crate::app::same_file(p, &target.with_file_name(n)));
+    here && crate::app::same_file(&recset::SetFiles::of(p).to_read(), set)
+}
+
+/// Whether two `.hdr` files have one comment: but for a line end after the last line, which is no part of it (#689).
+fn same_comment(a: &[u8], b: &[u8]) -> bool {
+    let text = |t: &[u8]| t.strip_suffix(b"\n").map_or(t.len(), |t| t.strip_suffix(b"\r").unwrap_or(t).len());
+    a[..text(a)] == b[..text(b)]
+}
+
 /// Whether nothing of the record `p` is on the disk any more: neither file of a `.cfg` one.
 fn gone(p: &std::path::Path) -> bool {
     !p.exists() && (save_kind(p) != Some(".cfg") || !["dat", "DAT", "Dat"].iter().any(|e| p.with_extension(e).exists()))
+}
+
+/// The first of the record files `others` that is of the record that `target` is a file of: itself, or the `.cfg` or the `.dat`
+/// that go with it, there or not, by any spelling. (They are asked about together: one of them may be on a share that is gone.)
+pub(crate) fn one_record(target: &std::path::Path, others: &[std::path::PathBuf]) -> Option<usize> {
+    let all: Vec<_> = std::iter::once(target.to_path_buf()).chain(others.iter().cloned()).collect();
+    let mut places = crate::samefile::places_of_records(&all).into_iter();
+    let ours = places.next()?;
+    places.position(|p| p.iter().any(|a| ours.iter().any(|b| a.is(b))))
 }
 
 /// Whether the record file `p` is on the disk: a `.cfg` with its `.dat`, found as the reader finds them.
@@ -452,6 +488,11 @@ pub fn save_target(p: std::path::PathBuf, exts: &[&str], chosen: Option<usize>) 
 }
 
 impl Doc {
+    /// The file that the document's record is in, or was opened by.
+    pub(crate) fn record_file(&self) -> Option<&std::path::Path> {
+        self.rec_path.as_deref().or(self.path.as_deref())
+    }
+
     /// Set the channel panel's width (`None`: automatic) and write it into the document's settings as a whole number;
     /// the document is marked modified when the stored number changes.
     pub fn set_panel_w(&mut self, w: Option<f32>) {
@@ -553,20 +594,14 @@ impl Doc {
         self.set.keys = a;
     }
 
-    /// Remember the channels' file names (after the names were decoded).
+    /// Remember the channels' file names: the keys are the bytes as read, whatever page they show in, for that page may
+    /// have no letter for a byte (#667), nor show a 0xA0 at an end.
     pub fn init_set_keys(&mut self) {
         self.set.keys.clear();
+        self.ensure_name_raw();
         let n = self.osc.analog.len() + self.osc.digital.len();
         let raw = |i: usize| self.name_raw.get(2 + i).filter(|r| !r.alias && self.name_raw.len() == 2 + n);
-        // A name with a byte 0xA0 at an end has it in its key in any page, whether it shows or not.
-        let keys: Vec<String> = (0..n)
-            .map(|i| match raw(i).filter(|r| crate::recdlg::guessed(&r.bytes).len() < r.bytes.len()) {
-                Some(r) => comtrade::decode_bytes(&r.bytes, Encoding::Cp1251),
-                None => self.file_key(i),
-            })
-            .collect();
-        self.set.keys = keys;
-        self.ensure_name_raw();
+        self.set.keys = (0..n).map(|i| raw(i).map_or_else(|| self.file_key(i), |r| comtrade::decode_bytes(&r.bytes, Encoding::Cp1251))).collect();
     }
 
     /// The names as read, taken from the names shown now when none were
@@ -604,11 +639,28 @@ impl Doc {
         }
     }
 
+    /// Channel `k` of the record gets the name the settings give it: the alias they have, no alias when that is the name in
+    /// its file, which older settings say of a channel whose key had lost a letter (#667). Without one it has its file's
+    /// name, when they say so (`said`): a channel renamed since these settings were saved is called so in all of them.
+    fn take_alias(&mut self, k: ChanKey, alias: String, said: bool) {
+        let name = match alias.is_empty() {
+            false => alias,
+            true if said => self.original_name(k).unwrap_or_else(|| self.key_name(k)),
+            true => return,
+        };
+        match k {
+            ChanKey::Analog(i) => self.osc.analog[i].id = name,
+            ChanKey::Digital(i) => self.osc.digital[i].id = name,
+            ChanKey::Computed(_) | ChanKey::Axis(_) => return,
+        }
+        let on = self.original_name(k).is_some();
+        self.mark_alias(k, on);
+    }
+
     /// File channel `i`'s name as read, in the record's code page (as
     /// `Doc::set_codepage` decodes the names).
     fn file_name(&self, i: usize) -> String {
-        // The keys are the names' bytes as read, as 1251 text (taken at the
-        // open, `init_set_keys`, while the names showed as read).
+        // The keys are the names' bytes as read, as 1251 text (`init_set_keys`).
         let bytes = comtrade::encode_text(&self.file_key(i), Encoding::Cp1251);
         crate::recdlg::decode_name(&bytes, self.read_enc, self.codepage)
     }
@@ -623,8 +675,7 @@ impl Doc {
             ChanKey::Computed(j) => return self.computed.get(j).and_then(|c| c.key.clone()),
             ChanKey::Axis(_) => return None,
         };
-        // After a switch the name's bytes decoded now (the keys are lossy
-        // once an 866 reading best-fitted them: «¦» comes back as «?»).
+        // The name's bytes decoded now.
         let kept = (self.name_raw.len() == 2 + self.osc.analog.len() + self.osc.digital.len()).then(|| self.name_raw.get(2 + i)).flatten();
         let file = kept.map_or_else(|| self.file_name(i), |r| r.seen.clone());
         (file != *id).then_some(file)
@@ -658,24 +709,23 @@ impl Doc {
     /// [`Doc::hviz_names`], taken before): a key that still names the channel stays (so a duplicate name never moves
     /// it), else the channel is found by name; one that is gone — or a key that never resolved — is "never placed".
     /// `computed_only`: record channels do not change, only their keys are left alone.
-    /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
-    /// place, as for the comments ([`Doc::rebind_comments`]).
-    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool, renamed: &[(String, ChanKey)]) {
+    /// `moved` (where a channel was, where it is): what is known of the channels goes before their names.
+    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool, moved: &[(ChanKey, ChanKey)]) {
         for (j, n) in names.into_iter().enumerate() {
             let Some(k) = self.hviz[j].chan else { continue };
             if computed_only && !matches!(k, ChanKey::Computed(_)) {
                 continue;
             }
-            match self.rebound_renamed(k, &n, renamed) {
+            match self.rebound_moved(k, &n, moved) {
                 Some(k) => self.hviz[j].chan = Some(k),
                 None => self.hviz[j] = crate::app::HVizir::default(),
             }
         }
     }
 
-    /// [`Doc::rebound`], else the channel `renamed` gives the name `n` by its place.
-    fn rebound_renamed(&self, k: ChanKey, n: &Option<String>, renamed: &[(String, ChanKey)]) -> Option<ChanKey> {
-        self.rebound(k, n.clone()).or_else(|| renamed.iter().find(|(r, _)| Some(r) == n.as_ref()).map(|(_, k)| *k))
+    /// Where the channel at `k` is by `moved`, else by its name ([`Doc::rebound`]).
+    fn rebound_moved(&self, k: ChanKey, n: &Option<String>, moved: &[(ChanKey, ChanKey)]) -> Option<ChanKey> {
+        moved.iter().find(|m| m.0 == k).map(|m| m.1).or_else(|| self.rebound(k, n.clone()))
     }
 
     /// Where a channel key named `n` before the channel lists changed is now: the same key while it still names that
@@ -703,41 +753,18 @@ impl Doc {
             .collect()
     }
 
-    /// Every channel's key and displayed name, for [`Doc::renamed_since`] after the channel lists changed.
-    pub(crate) fn comment_keys(&self) -> Vec<(ChanKey, String)> {
-        let a = (0..self.osc.analog.len().min(self.chans.len())).map(ChanKey::Analog);
-        let c = (0..self.computed.len()).map(ChanKey::Computed);
-        a.chain(c).chain((0..self.osc.digital.len()).map(ChanKey::Digital)).map(|k| (k, self.key_name(k))).collect()
-    }
-
-    /// The channels the change since `before` ([`Doc::comment_keys`]) renamed in place, by place (the channel's key),
-    /// as the diagrams' choices are carried ([`App::carry_restored_names`]): for each kind of channel whose list kept
-    /// its length, the old name of each channel whose name is another now, with its key. A swap of two names is listed as
-    /// two renames, but [`Doc::rebind_hviz`] and [`Doc::rebind_comments`] read this list only for a name no channel has
-    /// any more, so what named a swapped channel follows the name.
-    pub(crate) fn renamed_since(&self, before: &[(ChanKey, String)]) -> Vec<(String, ChanKey)> {
-        let now = self.comment_keys();
-        let kind = |k: &ChanKey| std::mem::discriminant(k);
-        let count = |v: &[(ChanKey, String)], k: &ChanKey| v.iter().filter(|(x, _)| kind(x) == kind(k)).count();
-        before
-            .iter()
-            .filter(|(k, _)| count(before, k) == count(&now, k))
-            .filter_map(|(k, old)| now.iter().find(|(x, _)| x == k).filter(|(_, n)| n != old).map(|_| (old.clone(), *k)))
-            .collect()
-    }
-
     /// Puts each level / area comment back on its channel(s) after the channel lists changed (`names` from
     /// [`Doc::comment_names`], taken before), as [`Doc::rebind_hviz`] does; one whose channel is gone is dropped (a
     /// comment must name a channel) and returned as it was, for [`Doc::put_back_comments`] when the channel comes back
     /// (an undo / redo keeps them in the step it leaves, #414). A moment stays.
-    /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
-    /// place, so a comment follows its channel across a rename that the restore took back or did again.
+    /// `moved` (where a channel was, where it is) goes before the names, so a comment follows its channel whatever the
+    /// restore calls it.
     /// A comment `gone` says of is dropped (and returned) whatever its names find.
-    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>, renamed: &[(String, ChanKey)], gone: impl Fn(&Comment) -> bool) -> Vec<DroppedComment> {
+    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>, moved: &[(ChanKey, ChanKey)], gone: impl Fn(&Comment) -> bool) -> Vec<DroppedComment> {
         let comments = std::mem::take(&mut self.comments);
         let mut dropped = Vec::new();
         for (at, (c, names)) in comments.into_iter().zip(names).enumerate() {
-            match self.rebound_comment(&c, &names, renamed).filter(|_| !gone(&c)) {
+            match self.rebound_comment(&c, &names, moved).filter(|_| !gone(&c)) {
                 Some(kept) => self.comments.push(kept),
                 None => dropped.push(DroppedComment { at, comment: c, names }),
             }
@@ -748,10 +775,10 @@ impl Doc {
         dropped
     }
 
-    /// The comment `c` with its channel key(s) found again by `names` ([`Doc::rebound`]), else through `renamed`;
+    /// The comment `c` with its channel key(s) found again by `names` ([`Doc::rebound`]), or through `moved`;
     /// `None` when a channel is gone.
-    fn rebound_comment(&self, c: &Comment, [a, b]: &[Option<String>; 2], renamed: &[(String, ChanKey)]) -> Option<Comment> {
-        let find = |k: ChanKey, n: &Option<String>| self.rebound_renamed(k, n, renamed);
+    fn rebound_comment(&self, c: &Comment, [a, b]: &[Option<String>; 2], moved: &[(ChanKey, ChanKey)]) -> Option<Comment> {
+        let find = |k: ChanKey, n: &Option<String>| self.rebound_moved(k, n, moved);
         let mut c = c.clone();
         match &mut c.kind {
             CommentKind::Level { chan, .. } => *chan = find(*chan, a)?,
@@ -812,7 +839,15 @@ impl Doc {
             .collect();
         // A horizontal visor follows its channel by name too; one on a channel that went is "never placed".
         let hnames = self.hviz_names();
+        let seqs: Vec<u64> = self.computed.iter().map(|c| c.seq).collect();
         remove(self);
+        // The selection is on the same channels (#669).
+        let to = |k: ChanKey| match k {
+            ChanKey::Computed(j) => self.computed.iter().position(|c| Some(&c.seq) == seqs.get(j)).map(ChanKey::Computed),
+            k => Some(k),
+        };
+        let selected = (self.selection.iter().filter_map(|&k| to(k)).collect(), self.sel_anchor.and_then(to));
+        (self.selection, self.sel_anchor) = selected;
         if !force && (self.computed.len(), self.osc.digital.len()) == before {
             return None;
         }
@@ -1088,12 +1123,25 @@ impl Doc {
 /// older layout still gets a valid value); the key is dropped when there is no need of it.
 fn write_codepage(o: &mut SetNode, number: i32, page: Encoding, read: Encoding) {
     o.set_int("Codepage", number);
-    match enc_key(page).filter(|_| page != read) {
+    match enc_key(page, read) {
         Some(k) => o.set_str("CodepageEnc", k),
         None => {
             o.attrs.remove("CodepageEnc");
         }
     }
+}
+
+/// The key a channel with the key `key` had in the settings of older versions, where that had lost letters (#667): of a record
+/// taken for an 866 one at the open the bytes of the name as 866 shows it, which shows some letters by others; of one read in
+/// KOI8-R «?» for every sign, as older versions knew its letters only.
+fn lossy_key(key: &str, read: Encoding) -> String {
+    let bytes = comtrade::encode_text(key, Encoding::Cp1251);
+    let old = match read {
+        Encoding::Cp1251 | Encoding::Cp866 => crate::recdlg::name_bytes_of(&crate::recdlg::decode_name_whole(&bytes, read, Encoding::Cp866), read, Encoding::Cp866),
+        Encoding::Koi8r => bytes.into_iter().map(|b| if matches!(b, 0x80..=0xBF) && !matches!(b, 0xA3 | 0xB3) { b'?' } else { b }).collect(),
+        Encoding::Utf8 | Encoding::Auto => bytes,
+    };
+    comtrade::decode_bytes(&old, Encoding::Cp1251)
 }
 
 /// The sections of the settings that are no channel's.
@@ -1151,10 +1199,7 @@ fn rename_channels_in(t: &mut SetTree, keys: &[(String, String, bool)], names: &
             }
             page if crate::quick_ui::PAGE_KEYS.contains(&page) => {
                 for (child, node) in &mut section.children {
-                    rename(node, &["channelName"]);
-                    if child.starts_with("Leg_") {
-                        rename(node, &["IA", "IB", "IC"]);
-                    }
+                    rename(node, page_picks::pick_attrs(child));
                 }
             }
             _ => {}
@@ -1193,9 +1238,11 @@ pub(crate) struct SettingsPass {
 }
 
 impl Doc {
-    /// A channel's section is found under its key with or without the byte 0xA0 at an end (#652): a `.set` written
-    /// before «а» was kept cuts it, one written while the name showed without a blank has it not either. Such a section
-    /// moves to the channel's key, and what else names the channel there follows. Never another channel's section.
+    /// A channel's section is found under an older key too: with or without the byte 0xA0 at an end (#652: a `.set` written
+    /// before «а» was kept cuts it, one written while the name showed without a blank has it not either), or without some
+    /// of its letters (#667, [`lossy_key`]). Such a section moves
+    /// to the channel's key, and what else names the channel there follows. Never another channel's section, nor one that
+    /// two channels would fit.
     fn adopt_sections(&mut self) {
         let file: Vec<String> = (0..self.osc.analog.len() + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
         // Sections of channels that are no channels of the file: formulas' and copies'.
@@ -1203,22 +1250,32 @@ impl Doc {
         let copied = self.set.tree.section("View").and_then(|v| v.child(copies::COPIES));
         let taken: Vec<String> = file.iter().cloned().chain(calculated.into_iter().map(|c| c.0)).chain(copied.into_iter().flat_map(|c| c.children.values().map(|n| n.get_str("Name", "")))).collect();
         let bare = |k: &str| k.trim().to_string();
+        let lossy: Vec<String> = file.iter().map(|k| lossy_key(k, self.read_enc)).collect();
+        let fits = |i: usize, s: &str| bare(s) == bare(&file[i]) || bare(s) == bare(&lossy[i]);
+        let free: Vec<&String> = self.set.tree.sections.keys().filter(|s| !taken.contains(s) && !RESERVED.contains(&s.as_str()) && !crate::quick_ui::PAGE_KEYS.contains(&s.as_str())).collect();
         let mut keys: Vec<(String, String, bool)> = Vec::new();
         let mut names: Vec<(String, String)> = Vec::new();
         for (i, key) in file.iter().enumerate() {
-            if self.set.tree.section(key).is_some() || file.iter().filter(|k| bare(k) == bare(key)).count() > 1 {
+            if self.set.tree.section(key).is_some() {
                 continue;
             }
-            let mut found = self.set.tree.sections.keys().filter(|s| bare(s) == bare(key) && !taken.contains(s) && !RESERVED.contains(&s.as_str()) && !crate::quick_ui::PAGE_KEYS.contains(&s.as_str()));
-            let (Some(old), None) = (found.next().cloned(), found.next()) else { continue };
-            // (The name the settings call it by, and the one it shows now.)
+            let mut found = free.iter().filter(|s| fits(i, s));
+            let (Some(&old), None) = (found.next(), found.next()) else { continue };
+            if (0..file.len()).any(|j| j != i && fits(j, old)) {
+                continue;
+            }
+            // The name the settings call it by, and the one it shows now. (Of a name in 866 they have the letters the key has
+            // not; of one in KOI8-R they lack them too.)
             if let Some(raw) = self.name_raw.get(2 + i) {
-                let was = crate::recdlg::decode_name(&comtrade::encode_text(&old, Encoding::Cp1251), self.read_enc, self.codepage);
+                let cut = bare(&file[i]);
+                let koi8 = self.read_enc == Encoding::Koi8r;
+                let called = if bare(old) == cut || koi8 { old } else if *old == lossy[i] { key } else { &cut };
+                let was = crate::recdlg::decode_name(&comtrade::encode_text(called, Encoding::Cp1251), self.read_enc, self.codepage);
                 if was != raw.seen {
                     names.push((was, raw.seen.clone()));
                 }
             }
-            keys.push((old, key.clone(), false));
+            keys.push((old.clone(), key.clone(), false));
         }
         if keys.is_empty() {
             return;
@@ -1252,7 +1309,6 @@ impl Doc {
         let mut swept = Vec::new();
         if d.computed.iter().any(is_formula) {
             swept = d.removing_channels_inner(|d| d.computed.retain(|c| !is_formula(c)), false).unwrap_or_default();
-            d.selection.retain(|k| !matches!(k, ChanKey::Computed(_)));
             d.channels_changed();
         }
         // The manager's lists are emptied with them: kept rows and their order go too.
@@ -1283,6 +1339,7 @@ impl Doc {
             }
         }
         d.adopt_sections();
+        d.part_shared_sections();
         let comment_recs = d.set.tree.section("Comments").filter(|_| !from_command).map(recset::read_comments);
         // The copies are channels of the record like the others.
         // (These are counted among the elements the first sweep left.)
@@ -1319,14 +1376,11 @@ impl Doc {
                 let r = recset::read_channel(&sec, &cur);
                 d.set_analog_flags(i, r.show_flags);
                 let a = &mut d.osc.analog[i];
-                a.own_freq = recset::read_net_freq(&sec, a.samples.len(), &a.own_freq);
+                a.own_freq = recset::read_net_freq(&sec, a.samples.len(), &a.own_freq).into();
                 a.own_freq_gen = fvb_core::comtrade::next_freq_gen();
                 a.primary = r.primary_mul;
                 a.secondary = r.secondary_mul;
-                if !r.alias.is_empty() {
-                    a.id = r.alias;
-                    d.mark_alias(ChanKey::Analog(i), true);
-                }
+                d.take_alias(ChanKey::Analog(i), r.alias, sec.attrs.contains_key("AliasName"));
                 if let Some(c) = r.custom_color {
                     (d.chans[i].color, d.chans[i].custom_color) = (from_colorref(c), true);
                 }
@@ -1345,10 +1399,7 @@ impl Doc {
                 d.digital_visible[k] = r.show_flags & flag::VISIBLE != 0;
                 let (_, name_color, name_style, order) = read_view_extras(&sec);
                 *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color, name_style, order, ..d.dig(k) };
-                if !r.alias.is_empty() {
-                    d.osc.digital[k].id = r.alias;
-                    d.mark_alias(ChanKey::Digital(k), true);
-                }
+                d.take_alias(ChanKey::Digital(k), r.alias, sec.attrs.contains_key("AliasName"));
             }
         }
         // The formula channels, then the new channels' own sections.
@@ -1400,7 +1451,8 @@ impl Doc {
             // before it kept as channels and the failing one left in the list (#174 / #247: «good, good,
             // failing» shows both good channels, the box once, and all three rows in the list). A row whose name
             // the record already uses enters the list under the name the batch gives it («<name>_2»).
-            let names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), &calc);
+            let names = d.batch_names(&calc);
+            d.note_names(calc.iter().zip(&names).map(|(c, n)| (c.0.as_str(), n.as_str())));
             for (n, (_, f)) in names.into_iter().zip(&calc) {
                 d.loose_defs.push((n, f.clone()));
             }
@@ -1452,15 +1504,14 @@ impl Doc {
             }
             d.reflag_computed(j);
         }
-        // The copies among them give no places for the colours.
-        if d.computed.iter().any(|c| c.is_copy()) {
-            d.recolor();
-        }
+        // The automatic colours are those of the names as shown (#609), and the copies give no places for them.
+        d.recolor();
         alerts.extend(d.read_view_state_late(&late, used));
         if let Some(recs) = comment_recs {
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
         }
         d.settle_formula_limits(&[]);
+        d.deselect_hidden();
         d.set.print = d.settings_print();
         alerts
     }
@@ -1562,16 +1613,23 @@ impl App {
         complex::keep_groups(&mut tree, &d.set.tree);
         let mut before = d.settings_snapshot();
         before.record.own = d.formula_seqs();
-        let names = d.names_without_copies();
+        let (names, on) = (d.names_without_copies(), d.comment_names());
+        // The quick analysis's picks that the file does not say itself stay on their channels.
+        let mut own = SetTree::default();
+        own.load_path(path);
+        let picks = d.page_picks(Some(&own));
         d.set.tree = tree;
         before.record.dropped = self.apply_record_settings(di, true);
+        // (Those dropped with the copies were read in the page of the load already.)
+        before.record.dropped.iter_mut().for_each(|c| c.called_as_in(&on));
         // The renames carried as an undo / redo of the load carries them: file channels only, the pairs the file's own.
         let d = &self.docs[di];
         before.record.other = d.formula_seqs();
         let (after, pairs) = (d.names_without_copies(), (d.dif_pairs.clone(), d.rx_pairs.clone()));
-        self.carry_restored_names(di, (names, Vec::new()), (after, Vec::new()));
+        self.carry_restored_names(di, names, after, &[]);
         let d = &mut self.docs[di];
         (d.dif_pairs, d.rx_pairs) = pairs;
+        d.follow_page_picks(picks);
         d.undo.push(crate::app::UndoStep::Settings(Box::new(before)));
         d.redo.clear();
         d.set.modified = true;
@@ -1583,83 +1641,6 @@ impl App {
         if self.active == Some(di) {
             self.refresh_blocks();
         }
-    }
-
-    /// Save document `di` as a new record in `target` (Save As, #574): its pasted channels go in as «Об'єднати» puts them,
-    /// its computed channels become channels of the record, its channels have the names they are shown by ([`new_record`]).
-    /// With its `.set`, `.hdr` and the record all is written or nothing; the record itself is not when the target is the
-    /// file it was opened from and holds it as it is. The target is the document's file from then on: read again when
-    /// channels were made or put in, so that the tab holds what the file does. When anything fails the document is as it was.
-    /// `complex`: what becomes of the computed channels with a complex value of their own.
-    pub fn save_doc_with(&mut self, di: usize, target: &std::path::Path, how: SaveHow) -> Result<(), String> {
-        self.keep_open_edits(di);
-        if di >= self.docs.len() {
-            return Err(crate::i18n::tr("status-no-record-save"));
-        }
-        if self.docs[di].pending.is_empty() {
-            return self.save_new_record(di, target, how, false);
-        }
-        let before = self.docs[di].put_pasted_in()?;
-        let done = self.save_new_record(di, target, how, true);
-        if done.is_err() {
-            self.docs[di].put_back(before);
-        } else if self.active == Some(di) {
-            self.merge = None;
-        }
-        done
-    }
-
-    /// [`App::save_doc_with`] of a document without pasted channels; `put_in`: they have just been put into it.
-    fn save_new_record(&mut self, di: usize, target: &std::path::Path, how: SaveHow, put_in: bool) -> Result<(), String> {
-        let old = self.docs[di].set_file_type(how.file, self.encoding);
-        let done = self.write_new_record(di, target, how.complex, put_in, old.as_ref().map(|o| o.file));
-        if let (Err(_), Some(old)) = (&done, old) {
-            self.docs[di].put_file_type(old);
-        }
-        done
-    }
-
-    /// `converted`: the document's record has the header of another file type now; the one it had.
-    fn write_new_record(&mut self, di: usize, target: &std::path::Path, complex: ComplexAs, put_in: bool, converted: Option<comtrade::FileType>) -> Result<(), String> {
-        let d = &self.docs[di];
-        let mut new = d.new_record(complex);
-        #[cfg(test)]
-        let shown = as_shown::Shown::of(d, &new, complex, converted);
-        let same = converted.is_none() && new.as_before() && d.copies().is_empty() && d.record_in_place(target);
-        let record = (!same).then(|| new.record(d, converted));
-        let t = new.file_tree(&if same { Vec::new() } else { self.idle_charts(di) });
-        self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage)), d.new_comment(), true)?;
-        if new.has_made() || put_in || converted.is_some() {
-            self.open_new_record(di, target, &new)?;
-            // The diagrams read the record in the tab anew.
-            self.setfile.sync = self.setfile.sync.take().filter(|s| s.0 != di);
-            self.docs[di].saved();
-        } else {
-            let d = &mut self.docs[di];
-            d.copies_are_channels();
-            d.is_file_now(target);
-            d.names_are_the_files(&new);
-            // The channels as the file has them.
-            let anew: Vec<_> = record.into_iter().flat_map(|(r, anew)| anew.into_iter().map(|i| (i, r.analog[i].clone())).collect::<Vec<_>>()).collect();
-            let changed = !anew.is_empty() || !new.orphans.is_empty();
-            for (i, c) in anew {
-                d.has_from_file(i, c);
-            }
-            for &i in &new.orphans {
-                d.osc.analog[i].angle = comtrade::Angle::Unknown;
-            }
-            if changed {
-                d.recompute_signals();
-            }
-            d.set.tree = new.tree;
-            d.saved();
-        }
-        self.setfile.watched = None;
-        #[cfg(test)]
-        if !same {
-            shown.check(&self.docs[di], target);
-        }
-        Ok(())
     }
 
     /// [`App::save_doc_with`] in the record's own revision and data-file type.
@@ -1683,41 +1664,12 @@ impl App {
         d.store_settings(&mut t, false);
         let rec = d.record_as_in_file();
         let comment = d.hdr.clone().filter(|_| !target.with_extension("hdr").exists());
-        self.write_record(di, target, &t, Some((&rec, d.codepage)), comment, false)?;
+        d.write_record(target, &t, Some((&rec, d.read_enc)), comment, false).map_err(|e| if let Failed::Because(why) = e { why } else { String::new() })?;
         let d = &mut self.docs[di];
         d.set.tree = t;
         d.is_file_now(target);
         d.saved();
         Ok(())
-    }
-
-    /// Writes `record` (when it is given, with the code page of its names) to `target` with the settings `t` and the
-    /// record's `comment`, all of them or none. `own`: the record says its comment itself, an empty one too, so that it
-    /// takes none from a `.hdr` of another record (#595, #541): a `.cff` has a comment section in any case, and a `.cfg`
-    /// without a comment empties a `.hdr` that is there (the question before the save names it).
-    fn write_record(&self, di: usize, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding)>, comment: Option<String>, own: bool) -> Result<(), String> {
-        let d = &self.docs[di];
-        let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
-        let mut files = Vec::new();
-        let hdr = target.with_extension("hdr");
-        if kind == ".cfg" {
-            match comment.clone().and_then(|t| d.comment_bytes(t)) {
-                Some(b) if !std::fs::read(&hdr).is_ok_and(|f| f == b) => files.push((hdr, b)),
-                None if own && record.is_some() && crate::recdlg::comment_file(target).is_some_and(|f| !f.is_empty()) => files.push((hdr, Vec::new())),
-                _ => {}
-            }
-        }
-        files.push(set_file(target, t));
-        if let Some((rec, names)) = record {
-            if kind == ".cff" {
-                files.push((target.to_path_buf(), d.cff_file(rec, comment, names)?));
-            } else {
-                let (cfg, dat) = comtrade::write(rec, names);
-                files.extend([(target.with_extension("dat"), dat), (target.to_path_buf(), cfg)]);
-            }
-        }
-        // All or none: a record there stays whole when they cannot be written.
-        crate::recfiles::write_all(&files).map_err(|e| e.to_string())
     }
 
     /// `Command::Save`: the document's parameters into the `.set` beside its file, nothing else (#574): not the `.hdr`,
@@ -1837,6 +1789,11 @@ impl App {
     /// whether the record was saved. A record that will not be the one in its file ([`Doc::is_new_record`]) is proposed under a
     /// new name ([`new_stem`]), and so is one of another file type.
     pub(crate) fn ask_file(&mut self, ai: usize, how: SaveHow, cff: bool, then: AfterSave) {
+        self.ask_file_again(ai, how, cff, None, then);
+    }
+
+    /// [`App::ask_file`]; `typed`: what has been given in the dialog and was not taken, which it opens with again.
+    fn ask_file_again(&mut self, ai: usize, how: SaveHow, cff: bool, typed: Option<std::path::PathBuf>, then: AfterSave) {
         let Some(d) = self.docs.get(ai) else { return };
         let serial = d.serial;
         let [two, one] = save_filters();
@@ -1849,11 +1806,21 @@ impl App {
         let lower = |s: String| if cfg!(windows) { s.to_lowercase() } else { s };
         let mut stem = lower(d.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| d.name.clone(), |s| s.to_string_lossy().into_owned()));
         let mut name = stem.clone();
+        // The folder may be on a share that is gone: then it is not asked any more, nor proposed (#705).
+        let folder = d.path.as_ref().and_then(|p| p.parent()).filter(|p| !p.as_os_str().is_empty());
+        let free = folder.and_then(|f| {
+            let stem = stem.clone();
+            crate::samefile::soon(&f.join("x"), move |p| new_stem(p.parent(), &stem))
+        });
         if d.is_new_record() || how.file != d.osc.file_type() || d.path.as_ref().and_then(|p| save_kind(p)).is_some_and(|k| k[1..] != *filters[0].1) {
-            stem = new_stem(d.path.as_ref().and_then(|p| p.parent()), &stem);
+            stem = free.clone().unwrap_or_else(|| new_stem(None, &stem));
             name = format!("{stem}.{}", filters[0].1);
         }
-        let dir = d.path.as_ref().and_then(|p| p.parent()).filter(|p| !p.as_os_str().is_empty()).map(|p| lower(p.to_string_lossy().into_owned()));
+        let mut dir = folder.filter(|_| free.is_some()).map(|p| lower(p.to_string_lossy().into_owned()));
+        if let Some((folder, file)) = typed.as_deref().and_then(|p| Some((p.parent()?, p.file_name()?))) {
+            (dir, name) = (Some(folder.to_string_lossy().into_owned()), file.to_string_lossy().into_owned());
+            stem = std::path::Path::new(&name).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        }
         let job = crate::sysdlg::Job::SaveTyped { filters: filters.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), filter: 0, dir, name, title: crate::i18n::tr("dialog-save-record"), owner: crate::sysdlg::owner() };
         self.pick(job, move |app, ctx, picked| {
             let Some((path, _)) = picked else { return then(app, ctx, false) };
@@ -1873,6 +1840,15 @@ impl App {
                 }
                 _ => path,
             };
+            if let Some(tab) = app.open_in_another_tab(serial, &path) {
+                let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let text = crate::i18n::tr_args("error-save-onto-open-file", &[("file", file.into()), ("tab", tab.into())]);
+                // Back to the dialog, for another name.
+                return app.pick(crate::sysdlg::Job::Notice { text, owner: crate::sysdlg::owner() }, move |app, ctx, _| match app.doc_by_serial(serial) {
+                    Some(ai) => app.ask_file_again(ai, how, cff, Some(asked), then),
+                    None => then(app, ctx, false),
+                });
+            }
             // (No goes back to the dialog.)
             let replaced = app.doc_by_serial(serial).map(|ai| app.docs[ai].replaced_unasked(&asked, &path, how)).unwrap_or_default();
             if replaced.is_empty() {
@@ -1883,20 +1859,28 @@ impl App {
             let owner = crate::sysdlg::owner();
             app.pick(crate::sysdlg::Job::Task(Box::new(move || crate::sysdlg::confirm(&text, owner))), move |app, ctx, yes| {
                 match app.doc_by_serial(serial) {
-                    Some(ai) if yes.is_none() => app.ask_file(ai, how, cff, then),
+                    Some(ai) if yes.is_none() => app.ask_file_again(ai, how, cff, Some(asked), then),
                     _ => app.save_picked(ctx, serial, &path, how, then),
                 }
             });
         });
     }
 
+    /// The title of another tab than the one of the document with `serial` whose record a save to `target` would write over
+    /// (#573): one open from that file, or from the `.cfg` or `.dat` that go with it, or being opened from it.
+    fn open_in_another_tab(&self, serial: u64, target: &std::path::Path) -> Option<String> {
+        let docs = self.docs.iter().filter(|d| d.serial != serial).filter_map(|d| Some((d.record_file()?.to_path_buf(), d.title())));
+        let name = |p: &std::path::Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let (paths, mut titles): (Vec<_>, Vec<_>) = docs.chain(self.loading.iter().map(|l| (l.path.clone(), name(&l.path)))).unzip();
+        one_record(target, &paths).map(|i| titles.swap_remove(i))
+    }
+
     /// The save of the document with `serial` to the file picked for it; `then` gets whether it was saved.
     fn save_picked(&mut self, ctx: &egui::Context, serial: u64, path: &std::path::Path, how: SaveHow, then: AfterSave) {
-        let Some(ai) = self.doc_by_serial(serial) else { return then(self, ctx, false) };
-        self.docs[ai].drop_bar_position();
-        let done = self.save_doc_with(ai, path, how);
-        let ok = self.reported(done, path);
-        then(self, ctx, ok);
+        match self.doc_by_serial(serial) {
+            Some(ai) => self.start_saving(ctx, ai, path, how, then),
+            None => then(self, ctx, false),
+        }
     }
 
     fn reported(&mut self, done: Result<(), String>, path: &std::path::Path) -> bool {
@@ -2013,6 +1997,7 @@ impl App {
             self.setfile.sync = None;
             return;
         };
+        self.tell_new_names(ai);
         match self.setfile.sync.clone() {
             Some((di, old)) if di == ai => {
                 if let Some(now) = self.store_view_options(ai, &old) {
@@ -2082,6 +2067,11 @@ impl App {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
+        // A save under way is not cut off: the program closes when it is over.
+        if self.close_after_saving() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            return;
+        }
         if let Some(ai) = self.active {
             self.keep_open_edits(ai);
         }
@@ -2142,8 +2132,10 @@ impl App {
             (self.setfile.then, self.setfile.window) = (Then(None), None);
             return;
         };
-        if p.about == About::File {
-            return self.save_window_ui(ctx);
+        match p.about {
+            About::File => return self.save_window_ui(ctx),
+            About::Saving => return self.saving_window(ctx),
+            About::UnlikeFile | About::Changes => {}
         }
         let title = d.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| d.name.clone(), |s| s.to_string_lossy().into_owned());
         let mut answer: Option<Option<bool>> = None;
@@ -2158,7 +2150,7 @@ impl App {
                 let (icon, text, buttons) = match p.about {
                     About::UnlikeFile if d.rec_diff.deleted => (crate::dialogs::MsgIcon::Exclamation, "prompt-deleted-channels", ["menu-save-as", "btn-parameters-only", "btn-cancel"]),
                     About::UnlikeFile => (crate::dialogs::MsgIcon::Exclamation, "prompt-unlike-file", ["menu-save-as", "btn-parameters-only", "btn-cancel"]),
-                    About::File => return,
+                    About::File | About::Saving => return,
                     About::Changes => (crate::dialogs::MsgIcon::Question, "prompt-save-changes", ["btn-yes", "btn-no", "btn-cancel"]),
                 };
                 let buttons = buttons.map(crate::i18n::tr);
@@ -2176,7 +2168,7 @@ impl App {
         if let Some(a) = answer {
             match p.about {
                 About::UnlikeFile => self.answer_unlike_file(ctx, a),
-                About::File => {}
+                About::File | About::Saving => {}
                 About::Changes => self.answer_save_prompt(ctx, a),
             }
         }
@@ -2210,28 +2202,77 @@ pub struct SettingsSnapshot {
 }
 
 impl Doc {
+    /// Writes `record` (when it is given, with the code page of its names) to `target` with the settings `t` and the
+    /// record's `comment`, all of them or none. `own`: the record says its comment itself, an empty one too, so that it
+    /// takes none from a `.hdr` of another record (#595, #541): a `.cff` has a comment section in any case, and a `.cfg`
+    /// without a comment empties a `.hdr` that is there (the question before the save names it).
+    fn write_record(&self, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding)>, comment: Option<String>, own: bool) -> Result<(), Failed> {
+        use crate::recfiles::Content;
+        let d = self;
+        let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
+        let mut files = Vec::new();
+        let hdr = target.with_extension("hdr");
+        if kind == ".cfg" {
+            match comment.clone().and_then(|t| d.comment_bytes(t)) {
+                Some(b) if !std::fs::read(&hdr).is_ok_and(|f| f == b) => files.push((hdr, Content::Bytes(b))),
+                None if own && record.is_some() && crate::recdlg::comment_file(target).is_some_and(|f| !f.is_empty()) => files.push((hdr, Content::Bytes(Vec::new()))),
+                _ => {}
+            }
+        }
+        let (set, settings) = set_file(target, t);
+        files.push((set, Content::Bytes(settings)));
+        // The samples go out piece by piece: of a long record they take long and much room (#596).
+        let n = record.map_or(0, |(rec, _)| rec.sample_count()).max(1) as f64;
+        let rows = move |k: usize| {
+            d.reached(k as f64 / n);
+            #[cfg(test)]
+            if let Some(c) = &d.saving {
+                c.at(saving::Point::Writing);
+            }
+            if d.stopped() { Err(std::io::Error::other("cancelled")) } else { Ok(()) }
+        };
+        if let Some((rec, names)) = record {
+            if kind == ".cff" {
+                let sections = d.sections_with(comment);
+                if rec.rev_year < 2013 {
+                    return Err(cff_refusal(comtrade::CffRevisionError).into());
+                }
+                files.push((target.to_path_buf(), Content::Written(Box::new(move |out| comtrade::write_cff_to(rec, &sections, names, out, &mut { rows })))));
+            } else {
+                files.push((target.with_extension("dat"), Content::Written(Box::new(move |out| comtrade::write_dat(rec, out, &mut { rows })))));
+                files.push((target.to_path_buf(), Content::Bytes(comtrade::write_cfg(rec, names))));
+            }
+        }
+        // All or none: a record there stays whole when they cannot be written.
+        let placed = || if d.may_place() { Ok(()) } else { Err(std::io::Error::other("cancelled")) };
+        crate::recfiles::write_each(files, placed).map_err(|e| if d.stopped() { Failed::Cancelled } else { Failed::Because(e.to_string()) })
+    }
+}
+
+impl Doc {
     /// The bytes of a `.cff` of `rec` with the sections that came with the document's record and its `comment`.
     fn cff_file(&self, rec: &fvb_core::Oscillogram, comment: Option<String>, names: Encoding) -> Result<Vec<u8>, String> {
+        comtrade::write_cff(rec, &self.sections_with(comment), names).map_err(cff_refusal)
+    }
+
+    /// The sections that came with the document's record, with its `comment`.
+    fn sections_with(&self, comment: Option<String>) -> comtrade::CffSections {
         let mut sections = self.cff_sections();
         if let Some(t) = comment {
             sections.hdr = Some(crate::recdlg::section_of_comment(t.trim_start_matches('\u{FEFF}')));
         }
         sections.hdr.get_or_insert_default();
-        comtrade::write_cff(rec, &sections, names).map_err(cff_refusal)
+        sections
     }
 
-    /// The record as its file has it: the channels under their names there, without the copies, which are in the settings.
+    /// The record as its file has it: the channels under their names there, without the copies, which are in the settings. The
+    /// names are their bytes read in [`Doc::read_enc`], to be written in it: the page shown may have no letter for one (#667).
     fn record_as_in_file(&self) -> fvb_core::Oscillogram {
         let mut rec = self.osc.clone();
-        for i in 0..rec.analog.len() {
-            if let Some(n) = self.original_name(ChanKey::Analog(i)) {
-                rec.analog[i].id = n;
-            }
-        }
-        for k in 0..rec.digital.len() {
-            if let Some(n) = self.original_name(ChanKey::Digital(k)) {
-                rec.digital[k].id = n;
-            }
+        let names = [&mut rec.station, &mut rec.device].into_iter().chain(rec.analog.iter_mut().map(|c| &mut c.id)).chain(rec.digital.iter_mut().map(|c| &mut c.id));
+        for (i, name) in names.enumerate() {
+            let bytes = self.name_raw.get(i).filter(|r| r.alias || r.seen == *name).map_or_else(|| comtrade::encode_text(name, self.codepage), |r| r.bytes.clone());
+            *name = comtrade::decode_bytes(&bytes, self.read_enc);
         }
         for &k in self.copies().iter().rev() {
             match k {
@@ -2371,12 +2412,12 @@ impl Doc {
                 out.push(dat);
             }
             // Without a comment the save empties it.
-            if hdr.exists() && !std::fs::read(&hdr).is_ok_and(|f| f.is_empty() || f == self.new_comment_bytes().unwrap_or_default()) {
+            if hdr.exists() && !std::fs::read(&hdr).is_ok_and(|f| f.is_empty() || same_comment(&f, &self.new_comment_bytes().unwrap_or_default())) {
                 out.push(hdr);
             }
         }
         let set = recset::SetFiles::of(target).to_write();
-        let own = [&self.path, &self.rec_path].into_iter().flatten().any(|p| crate::app::same_file(&recset::SetFiles::of(p).to_read(), &set));
+        let own = [&self.path, &self.rec_path].into_iter().flatten().any(|p| reads_settings(p, target, &set));
         if set.exists() && (!own || self.is_new_record()) {
             out.push(set);
         }
@@ -2403,12 +2444,12 @@ impl Doc {
         let hdr = target.with_extension("hdr");
         let there = std::fs::read(&hdr).ok()?;
         // (An empty one says nothing.)
-        if there.is_empty() || there == self.new_comment_bytes().unwrap_or_default() {
+        if there.is_empty() || same_comment(&there, &self.new_comment_bytes().unwrap_or_default()) {
             return None;
         }
         // (Its text as an open reads it, whatever its line ends.)
         let text = self.comment_bytes(fvb_core::settree::one_cr(&comtrade::decode_bytes(&there, self.hdr_cp)));
-        let own = text.is_some() && text == self.hdr_saved;
+        let own = text.as_deref().zip(self.hdr_saved.as_deref()).is_some_and(|(a, b)| same_comment(a, b));
         (!own && self.rewrites(target, how)).then_some(hdr)
     }
 
@@ -2422,7 +2463,7 @@ impl Doc {
     /// there keeps them, [`recset::SetFiles`]).
     fn originals_set(&self, target: &std::path::Path) -> Option<std::path::PathBuf> {
         let set = recset::SetFiles::of(target).to_write();
-        let beside = |p: &std::path::PathBuf| !crate::app::same_file(p, target) && crate::app::same_file(&recset::SetFiles::of(p).to_read(), &set);
+        let beside = |p: &std::path::PathBuf| !crate::app::same_file(p, target) && reads_settings(p, target, &set);
         (set.exists() && self.is_new_record() && self.rec_path.as_ref().is_some_and(beside)).then_some(set)
     }
 
@@ -2454,8 +2495,9 @@ impl App {
         let left = App::restore_with(d, s.record, Some(redo), s.lanes);
         let after = d.names_without_copies();
         // What names a file channel on the diagrams follows its name, as after a record step (a formula channel of the
-        // other side is another channel); the pairs are the side's own.
-        self.carry_restored_names(di, (names, Vec::new()), (after, Vec::new()));
+        // other side is another channel), and so does a computed channel that gave way to one (#675); the pairs are the side's own.
+        self.carry_restored_names(di, names, after, &left.moved.gave_way);
+        self.tell_renamed(&left.moved.names());
         let d = &mut self.docs[di];
         d.set.tree = s.tree;
         (d.panel_w, d.y_analog, d.time_unit, d.show_grid, d.xscale) = (s.panel_w, s.y_analog, s.time_unit, s.show_grid, s.xscale);
@@ -2492,6 +2534,13 @@ impl DroppedComment {
         matches!(self.comment.kind, CommentKind::Kept(_)).then_some(self.comment.id)
     }
 
+    /// It has the names it has in `all`, the ones of every element of the list it was in ([`Doc::comment_names`]).
+    fn called_as_in(&mut self, all: &[[Option<String>; 2]]) {
+        if let Some(names) = all.get(self.at) {
+            self.names.clone_from(names);
+        }
+    }
+
     /// Its channels are called as in `renamed` now, by their places when it was dropped.
     pub(crate) fn renamed(&mut self, renamed: &[(ChanKey, String)]) {
         follow_names(&self.comment.kind, &mut self.names, renamed);
@@ -2513,17 +2562,24 @@ pub(crate) fn follow_names(kind: &CommentKind, names: &mut [Option<String>; 2], 
 }
 
 mod archive;
+mod channel_names;
 mod complex;
 mod copies;
 mod delete;
 mod new_record;
 pub(crate) use new_record::lost_in;
 mod own_set;
+mod page_picks;
 mod save_window;
+mod saving;
 mod view_state;
 
+pub(crate) use channel_names::{refusal, same_name, Given, MSG_NAME_ALIKE, MSG_NAME_IN_FILE};
+pub use channel_names::NameStep;
 pub use complex::ComplexAs;
 pub use save_window::SaveWindow;
+pub use saving::{Control, Saving};
+use saving::Failed;
 pub(crate) use delete::{formula_refs, found, RecordComment};
 pub use delete::{DeleteBox, DeleteStep};
 pub use own_set::{GoneChannel, OwnGrid, RecDiff};
@@ -2543,9 +2599,15 @@ mod delete_tests;
 #[cfg(test)]
 mod formats_tests;
 #[cfg(test)]
+mod long_tests;
+#[cfg(test)]
 mod merged_tests;
 #[cfg(test)]
 mod complex_tests;
+#[cfg(test)]
+mod names_model_tests;
+#[cfg(test)]
+mod names_tests;
 #[cfg(test)]
 mod gap_tests;
 #[cfg(test)]
@@ -2565,13 +2627,21 @@ mod order_tests;
 #[cfg(test)]
 mod own_set_tests;
 #[cfg(test)]
+mod pages_tests;
+#[cfg(test)]
 mod pasted_tests;
+#[cfg(test)]
+mod save_chain_tests;
 #[cfg(test)]
 mod same_name_tests;
 #[cfg(test)]
 mod times_1991_tests;
 #[cfg(test)]
+mod undo_names_tests;
+#[cfg(test)]
 mod values_tests;
+#[cfg(test)]
+mod vectors_tests;
 #[cfg(test)]
 mod view_state_tests;
 
@@ -2824,7 +2894,7 @@ mod tests {
         let d = &mut app.docs[0];
         let n = d.osc.sample_count();
         for name in ["X", "Y"] {
-            d.computed.push(Computed::new(name.into(), "Ua".into(), vec![0.0; n], egui::Color32::RED));
+            d.computed.push(Computed::new(name.into(), "Ua".into(), vec![0.0; n].into(), egui::Color32::RED));
         }
         d.channels_changed();
         let c = |kind| Comment { kind, text: String::new(), locked: false, hidden: false, id: Default::default() };
@@ -2928,7 +2998,7 @@ mod tests {
         assert!(nd > 0, "the demo record has digital channels");
         let first = d.file_key(na);
         let samples = vec![false; d.osc.sample_count()];
-        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: "Inserted".into(), phase: String::new(), normal: 0, samples, own_rate: 0.0 });
+        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: "Inserted".into(), phase: String::new(), normal: 0, samples: samples.into(), own_rate: 0.0 });
         d.digital_visible.resize(nd + 1, true);
         d.move_appended(na, na, 0, nd);
         assert_eq!(d.file_key(na), "Inserted");
@@ -3147,7 +3217,7 @@ mod tests {
 
     fn open(app: &mut App, path: &Path) -> usize {
         app.load_comtrade_path(path);
-        for _ in 0..1000 {
+        for _ in crate::testkit::patience() {
             app.poll_loading();
             if app.loading.is_empty() {
                 break;
@@ -3985,7 +4055,7 @@ mod tests {
             let d = &mut app.docs[di];
             d.dig_mut(0).invert = true;
             let n = d.osc.analog[0].samples.len();
-            d.osc.analog[0].own_freq = vec![50.5; n];
+            d.osc.analog[0].own_freq = vec![50.5; n].into();
             d.computed[0].invert = true;
             d.computed[0].mode = crate::app::ValueMode::Rms;
             d.reflag_computed(0);

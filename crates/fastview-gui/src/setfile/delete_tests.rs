@@ -39,11 +39,14 @@ pub(super) fn record(dir: &Path, stem: &str) -> PathBuf {
 pub(super) fn open(app: &mut App, path: &Path) {
     let n = app.docs.len() + 1;
     app.load_comtrade_path(path);
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_loading();
         if app.docs.len() == n {
             app.track_settings();
             return;
+        }
+        if app.loading.is_empty() {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -302,7 +305,7 @@ fn what_is_computed_from_a_channel() {
 #[test]
 fn kept_channels_have_their_values() {
     let (mut app, _dir) = with_formulas();
-    let was: Vec<(String, Vec<f64>, Option<Vec<num_complex::Complex64>>)> = app.docs[0].computed.iter().map(|c| (c.name.clone(), c.samples.clone(), c.phasors.clone())).collect();
+    let was: Vec<_> = app.docs[0].computed.iter().map(|c| (c.name.clone(), c.samples.clone(), c.phasors.clone())).collect();
     let before = all_of(&app);
     delete(&mut app, &["Ua"], false);
     let check = |d: &Doc| {
@@ -406,7 +409,7 @@ fn kept_channels_go_through_a_merge() {
     assert_eq!(names(d), pasted);
     assert_eq!(d.computed.len(), 4);
     for (c, was) in d.computed.iter().zip(&was) {
-        assert_eq!((c.samples.len(), c.phasors.as_ref().map_or(n, Vec::len)), (n, n), "{}", c.name);
+        assert_eq!((c.samples.len(), c.phasors.as_ref().map_or(n, |p| p.len())), (n, n), "{}", c.name);
         assert_eq!((c.samples[137], c.phasors.as_ref().map(|z| z[137])), *was, "{}", c.name);
     }
     assert!(d.computed[0].samples[450].abs() < 1e-12, "no signal after the record's end");
@@ -831,27 +834,33 @@ fn a_channel_comes_back_in_the_values_shown_now() {
     assert!(app.docs[0].chans.iter().all(|c| !c.primary));
 }
 
-/// What named a deleted channel together with another one names that one by the name it has when they come back.
+/// What named a deleted channel together with others names them as they were called then, and after the redo as they are.
 #[test]
-fn a_channel_renamed_since_is_named_by_its_new_name() {
+fn a_rename_after_a_deletion_and_both_undone() {
     let (mut app, _dir) = furnished();
+    let was = all_of(&app);
     delete(&mut app, &["Ub"], true);
+    let deleted = all_of(&app);
     for (old, new) in [("Uc", "Third"), ("Ia", "Current")] {
         let k = at(&app.docs[0], old);
-        crate::chandlg::rename_noted(&mut app.docs[0], k, new).unwrap();
-        app.rename_channel(0, old, new);
+        app.rename_channel(0, k, new).unwrap();
     }
-    app.undo();
-    let d = &app.docs[0];
-    let pairs = |v: &[ChanPair]| v.iter().map(|p| format!("{} {}", p.a, p.b)).collect::<Vec<_>>();
-    assert_eq!((pairs(&d.rx_pairs), pairs(&d.dif_pairs)), (["Ua Third", "Ub Third", "Third Current"].map(String::from).to_vec(), ["Current Ub", "Current Y"].map(String::from).to_vec()));
-    assert_eq!(pairs(&app.insts[PaneId { n: 1, ..PaneId::CIRCLE }].chans[&d.serial].rx_pairs), ["Ub Current", "Ua Current"]);
-    let area = CommentKind::Area { chan_from: Analog(1), chan_to: Analog(2), from: 3, to: 9 };
-    assert!(d.comments.iter().any(|c| c.kind == area), "{:?}", d.comments);
+    let renamed = all_of(&app);
+    for _ in 0..2 {
+        app.undo();
+        app.undo();
+        same(&all_of(&app), &deleted);
+        app.undo();
+        same(&all_of(&app), &was);
+        app.redo();
+        app.redo();
+        app.redo();
+        same(&all_of(&app), &renamed);
+    }
 }
 
 /// The record with Cyrillic names, read in 1251.
-fn cyrillic() -> (App, tempfile::TempDir) {
+pub(super) fn cyrillic() -> (App, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let path = record(dir.path(), "own");
     let mut cfg = std::fs::read_to_string(&path).unwrap();
@@ -987,7 +996,7 @@ fn equal_names() {
     assert_eq!((over(d, Analog(1)), over(d, Analog(2))), (1, 0));
     // A discrete channel comes after the computed ones.
     d.osc.digital[0].id = "X".into();
-    d.computed.push(crate::app::Computed::new("Z".into(), "X".into(), vec![0.0; 400], Color32::RED));
+    d.computed.push(crate::app::Computed::new("Z".into(), "X".into(), vec![0.0; 400].into(), Color32::RED));
     assert_eq!((over(d, Digital(0)), over(d, Computed(0))), (0, 1));
 }
 

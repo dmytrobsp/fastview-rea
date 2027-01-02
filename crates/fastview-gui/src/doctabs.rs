@@ -412,8 +412,9 @@ impl App {
             return;
         }
         let drag = self.drags.under_way() || ctx.input(|i| i.pointer.any_down());
-        // A menu of the main window counts for the outside windows too.
-        let go = free && !self.menu_up(ctx) && !self.mdi.menu_open && !drag && self.docs.len() > 1;
+        // A menu of the main window counts for the outside windows too; a question or a save that has begun in this pass is no
+        // dialog yet.
+        let go = free && self.setfile.prompt.is_none() && !self.menu_up(ctx) && !self.mdi.menu_open && !drag && self.docs.len() > 1;
         ctx.memory_mut(|m| {
             // The move of the focus that egui made of the key as the pass began goes to a control that is not there.
             let focus = m.focused();

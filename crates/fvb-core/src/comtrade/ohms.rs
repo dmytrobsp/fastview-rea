@@ -30,6 +30,10 @@ const FLOOR: f64 = 100.0;
 /// A step under this part of the smallest level is no reason to give anything up.
 const EXACT: f64 = 0.01;
 
+/// Less than this is no impedance but what the rounding leaves of none: the time that a merge has added, where the formula is over
+/// zeros. A level of it would take every other one out of the file.
+const NOTHING: f64 = 1e-12;
+
 /// The step of a channel with values up to ±`range` in a file that has `most` numbers on a side.
 fn step(range: f64, most: f64) -> f64 {
     range / (ROOM * most - 1.0)
@@ -107,8 +111,8 @@ fn unsaid(osc: &Oscillogram, none: impl Iterator<Item = bool>) -> Vec<usize> {
 
 /// The curve `values` of an impedance as a file of `osc`'s type and revision has it, and the limit ([`ohm_limit`]) if
 /// something is cut. The values are `k` times larger in ohms; `z` is its complex value, if it has one of its own. Beyond the
-/// limit there is no data: no number, or the limit where the revision has no missing samples. There the limit stands for a
-/// sample without a value too.
+/// limit there is no data: no number, or the limit where the revision has no missing samples, whatever part of the magnitude the
+/// value is. There the limit stands for a sample without a value too.
 ///
 /// `was`: the limit it has from a file before, where it has no values already.
 pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: f64, period: usize, was: Option<f64>) -> (Vec<f64>, Option<OhmLimit>) {
@@ -127,8 +131,12 @@ pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: 
         // (A value at the limit it has from before may be a step or a bit over it.)
         let over = if was.is_some() { l * (1.0 + 1e-6) } else { l };
         for (i, v) in out.iter_mut().enumerate().filter(|(_, v)| v.is_finite()) {
-            if marks && ((*v * k).abs() > over || levels.get(i).is_some_and(|z| *z > over)) {
+            let beyond = levels.get(i).is_some_and(|z| *z > over);
+            if marks && ((*v * k).abs() > over || beyond) {
                 *v = f64::NAN;
+            } else if beyond {
+                // (Of a pair the other part may be all of it.)
+                *v = (l / k).copysign(*v);
             } else if !marks {
                 *v = v.clamp(-l / k, l / k);
             }
@@ -139,7 +147,8 @@ pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: 
 }
 
 /// [`ohm_curve`] of an impedance written as its two parts: at a sample beyond the limit neither has data, or without missing
-/// samples the two are those of the limit at its angle; for a sample without a value both are at the limit.
+/// samples both are at the limit, with their signs: at its angle one of them could pass for a load (#634). For a sample
+/// without a value both are at the limit too.
 pub fn ohm_parts(osc: &Oscillogram, z: &[Complex64], k: f64, period: usize) -> (Vec<Complex64>, Option<OhmLimit>) {
     let mut out = z.to_vec();
     let levels: Vec<f64> = z.iter().map(|z| (z * k).norm()).collect();
@@ -153,8 +162,8 @@ pub fn ohm_parts(osc: &Oscillogram, z: &[Complex64], k: f64, period: usize) -> (
         limit = Some(l);
     }
     if let Some(OhmLimit { ohms: l, .. }) = limit {
-        for (z, level) in out.iter_mut().zip(&levels).filter(|(_, level)| **level > l && level.is_finite()) {
-            *z = if marks { Complex64::new(f64::NAN, f64::NAN) } else { *z * (l / level) };
+        for (z, _) in out.iter_mut().zip(&levels).filter(|(_, level)| **level > l && level.is_finite()) {
+            *z = if marks { Complex64::new(f64::NAN, f64::NAN) } else { Complex64::new((l / k).copysign(z.re), (l / k).copysign(z.im)) };
         }
         none.into_iter().for_each(|i| out[i] = Complex64::new(l / k, l / k));
     }
@@ -174,7 +183,7 @@ fn steady(v: &[f64], period: usize) -> Option<(f64, Vec<f64>)> {
     let (mut least, mut most): (VecDeque<usize>, VecDeque<usize>) = Default::default();
     let (mut from, mut windows) = (0, 0);
     for (k, &x) in v.iter().enumerate() {
-        if !(x.is_finite() && x > 0.0) {
+        if !(x.is_finite() && x > NOTHING) {
             (least, most) = Default::default();
             (from, windows) = (k + 1, 0);
             continue;
@@ -213,7 +222,7 @@ fn steady(v: &[f64], period: usize) -> Option<(f64, Vec<f64>)> {
 }
 
 fn percentiles(v: &[f64]) -> Option<(f64, Vec<f64>)> {
-    let mut v: Vec<f64> = v.iter().copied().filter(|x| x.is_finite() && *x > 0.0).collect();
+    let mut v: Vec<f64> = v.iter().copied().filter(|x| x.is_finite() && *x > NOTHING).collect();
     v.sort_unstable_by(f64::total_cmp);
     Some((*v.get(v.len() / 20)?, vec![v[v.len() / 2]]))
 }
@@ -258,6 +267,8 @@ mod tests {
             // A steady charging current, or a count of noise that stays in the window for its period.
             (vec![(20.0, 200), (1.0, 60), (50_000.0, 300)], 300.0, 300.0),
             (vec![(20.0, 200), (1.0, 60), (8e5, 22)], 300.0, 300.0),
+            // Nothing but rounding, in the time that a merge has added.
+            (vec![(1e-15, 200), (20.0, 200), (1.0, 60)], 300.0, 300.0),
             // As much as can be had of both.
             (vec![(2000.0, 200), (1.0, 60)], 2400.0, 5400.0),
             // A load of three periods is steady for two of them; a fault of nearly nothing gives up nothing under 100 Ohm.

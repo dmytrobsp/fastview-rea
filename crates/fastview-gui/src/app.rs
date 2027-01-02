@@ -3,6 +3,7 @@
 
 use crate::i18n::{tr, tr_args};
 use eframe::egui;
+use fvb_core::Series;
 use fvb_core::analysis::Analysis;
 use fvb_core::comtrade::{Encoding, Oscillogram};
 use fvb_core::gaps::{period_mean, Gaps, Windows};
@@ -17,7 +18,7 @@ pub(crate) use crate::oscgeom::TimeUnit;
 mod computed;
 mod groups;
 mod history;
-pub(crate) use history::free_name;
+pub(crate) use history::{free_name, Ident};
 pub use computed::ComputedChans;
 pub use groups::PressedRow;
 use groups::{Chrome, DialogSlots, DockUi, FrameGeo, MdiUi, ViewDrags};
@@ -437,12 +438,12 @@ pub struct Computed {
     /// the channel's section in the `.set` keep it. `None`: the shown name is the definition's.
     pub key: Option<String>,
     pub formula: String,
-    pub samples: Vec<f64>,
+    pub samples: Series<f64>,
     pub color: egui::Color32,
     pub unit: String,
     /// The stored complex series (its phasor), when the formula's complex
     /// value was valid at every sample.
-    pub phasors: Option<Vec<Complex64>>,
+    pub phasors: Option<Series<Complex64>>,
     /// Shown on the vector / circle diagrams (flags 0x4 / 0x8).
     pub on_vector: bool,
     pub on_circle: bool,
@@ -464,8 +465,8 @@ pub struct Computed {
     /// are them as the sample accessor reads them (and the bit-13 phasor
     /// cache): minus the whole-period mean with remove-DC (0x400),
     /// negated with invert (0x800, the phasor too).
-    pub raw: Vec<f64>,
-    pub raw_phasors: Option<Vec<Complex64>>,
+    pub raw: Series<f64>,
+    pub raw_phasors: Option<Series<Complex64>>,
     pub invert: bool,
     pub remove_dc: bool,
     /// «Відображати у відліках АЦП» (bit 12) on a pasted analog lane: the ADC toggle
@@ -475,7 +476,7 @@ pub struct Computed {
     /// The display mode (bits 7–9): the lane, its value and Max / Min read
     /// `display`, the RMS / first-harmonic series of `samples`.
     pub mode: ValueMode,
-    pub display: Vec<f64>,
+    pub display: Series<f64>,
     /// A pending lane's own samples as the accessor reads them (NaN as 0,
     /// minus its DC over its own period, negated; a digital one 1 / 0,
     /// inverted with the flag); `display` is then its cache per mode.
@@ -548,7 +549,7 @@ impl Computed {
         }
     }
 
-    pub fn new(name: String, formula: String, samples: Vec<f64>, color: egui::Color32) -> Computed {
+    pub fn new(name: String, formula: String, samples: Series<f64>, color: egui::Color32) -> Computed {
         let samples_raw = samples.clone();
         let seq = NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Computed {
@@ -572,7 +573,7 @@ impl Computed {
             remove_dc: false,
             adc_counts: false,
             mode: ValueMode::Instant,
-            display: Vec::new(),
+            display: Default::default(),
             pending_own: Vec::new(),
             name_raw: None,
             pending_phasors: Vec::new(),
@@ -630,20 +631,23 @@ impl Computed {
 
     /// New values, one at every sample; the flags apply at the next
     /// [`Doc::reflag_computed`].
-    pub fn set_values(&mut self, samples: Vec<f64>, phasors: Option<Vec<Complex64>>) {
+    pub fn set_values(&mut self, samples: Series<f64>, phasors: Option<Series<Complex64>>) {
         self.raw = samples.clone();
         self.raw_k = None;
         self.raw_phasors = phasors.clone();
         self.samples = samples;
         self.phasors = phasors;
-        self.display.clear();
+        self.display = Default::default();
         self.gaps = ComputedGaps::default();
     }
 
     /// Evaluated values as the sample accessor and the phasor cache return them with the channel's flags: minus the mean
     /// of the whole periods of `n` samples with remove-DC ([`period_mean`]: it has no value at `gaps`), negated with invert
     /// (the phasors by invert only).
-    pub fn flagged(&self, raw: &[f64], phasors: Option<&[Complex64]>, n: usize, gaps: &Gaps) -> (Vec<f64>, Option<Vec<Complex64>>) {
+    pub fn flagged(&self, raw: &Series<f64>, phasors: Option<&Series<Complex64>>, n: usize, gaps: &Gaps) -> (Series<f64>, Option<Series<Complex64>>) {
+        if !self.invert && !self.remove_dc {
+            return (raw.clone(), phasors.cloned());
+        }
         let sign = if self.invert { -1.0 } else { 1.0 };
         let dc = if self.remove_dc { period_mean(raw, n, gaps) } else { 0.0 };
         (raw.iter().map(|x| sign * (x - dc)).collect(), phasors.map(|p| p.iter().map(|z| z * sign).collect()))
@@ -748,19 +752,7 @@ pub fn find_block(lib: &Library, name: &str) -> Option<usize> {
     })
 }
 
-/// Whether two paths name the same file (both made absolute where they
-/// exist; case ignored where the file system ignores it).
-pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
-    let full = |p: &std::path::Path| {
-        let s = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().into_owned();
-        if cfg!(windows) {
-            s.to_lowercase()
-        } else {
-            s
-        }
-    };
-    full(a) == full(b)
-}
+pub use crate::samefile::same_file;
 
 /// A scale worked out for a pane too narrow to show a record ([`Doc::open_fit`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -859,9 +851,14 @@ fn missing_samples(osc: &Oscillogram) -> Vec<Gaps> {
 /// code in ADC mode, minus its DC with «Видалити постійну складову», negated with
 /// «Інвертувати». The ratio is in none of it: [`shown_series`] applies it to the values, and the codes have none, so that
 /// their own mean is what stands them round zero (#580).
-pub fn flag_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, (dc, dc_code): (f64, f64)) -> Vec<f64> {
-    let (base, dc) = if v.adc_counts { (adc_codes(c), dc_code) } else { (c.samples.clone(), dc) };
-    base.into_iter()
+pub fn flag_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, (dc, dc_code): (f64, f64)) -> fvb_core::Series<f64> {
+    // (Shown as it is stored, it takes no memory of its own.)
+    let (base, dc) = if v.adc_counts { (adc_codes(c).into(), dc_code) } else { (c.samples.clone(), dc) };
+    if !v.remove_dc && !v.invert {
+        return base;
+    }
+    base.iter()
+        .copied()
         .map(|x| {
             let x = if v.remove_dc { x - dc } else { x };
             if v.invert {
@@ -901,7 +898,7 @@ pub fn shown_factor(ch: &fvb_core::comtrade::AnalogChannel, v: &ChanView) -> f64
 /// samples), then negated with «Інвертувати» — `x·k − dc·k`, not `(x − dc)·k`, which
 /// differs in the last bits. `None` where the flagged series is the accessor's already (k = 1, or
 /// ADC codes, which the accessor does not scale).
-pub fn shown_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, dc: f64, k: f64) -> Option<Vec<f64>> {
+pub fn shown_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, dc: f64, k: f64) -> Option<Series<f64>> {
     if k == 1.0 || v.adc_counts {
         return None;
     }
@@ -989,7 +986,8 @@ impl<T> std::ops::DerefMut for Tracked<T> {
     }
 }
 
-/// One open oscillogram document.
+/// One open oscillogram document. (A copy shares the samples, [`Series`].)
+#[derive(Clone)]
 pub struct Doc {
     pub osc: Oscillogram,
     pub analysis: Analysis,
@@ -1038,6 +1036,9 @@ pub struct Doc {
     pub dif_pairs: Vec<crate::diagram::ChanPair>,
     /// (R, X) channel pairs of the circle diagram (its pair dialog).
     pub rx_pairs: Vec<crate::diagram::ChanPair>,
+    /// The channels that other diagrams than the record's own show as vectors, by name: for a Save As, which notes them
+    /// ([`App::note_vectors`]).
+    pub vectors_elsewhere: Vec<String>,
     /// The added time axes (`crate::timeaxis`), and the id the next one gets.
     pub axes: Vec<crate::timeaxis::TimeAxis>,
     pub next_axis: u32,
@@ -1069,6 +1070,8 @@ pub struct Doc {
     /// name no longer resolves is dissolved after a formula evaluation.
     /// Membership itself is the channels' `group`.
     pub group_names: std::collections::BTreeMap<u32, Vec<Vec<u8>>>,
+    /// Computed channels that got another name than the one asked for, to be told ([`Doc::note_names`]).
+    pub new_names: Vec<(String, String)>,
     /// Comment placement tool: 0 off, 1 time mark,
     /// 2 level line, 3 area (one-shot).
     pub comment_mode: u8,
@@ -1102,7 +1105,7 @@ pub struct Doc {
     /// «Різниця між візирами» band (on for a new document).
     pub diff_band: bool,
     /// Per-channel one-cycle RMS of the flagged values.
-    pub rms: Vec<Vec<f64>>,
+    pub rms: Vec<Series<f64>>,
     /// The samples that each analog channel lacks, and where its one-cycle values ([`Doc::rms`], the fundamental) have no
     /// value for it. Every series has a number there all the same; what shows one asks here ([`Doc::shown_gaps`]).
     pub gaps: Vec<Gaps>,
@@ -1112,7 +1115,7 @@ pub struct Doc {
     /// scaled samples, they do not scale their result; a NaN sample stays NaN here where the accessor
     /// returns 0 — no loader produces NaN today). `None`: the flagged series itself. Rebuilt with
     /// the series by [`Doc::recompute`]; read through [`Doc::shown_samples`].
-    pub shown: Vec<Option<Vec<f64>>>,
+    pub shown: Vec<Option<Series<f64>>>,
     /// The record as the channel math sees it: each analog channel's samples
     /// with its ADC / remove-DC / invert flags applied.
     pub flagged: Oscillogram,
@@ -1182,6 +1185,9 @@ pub struct Doc {
     /// frequency, vector, circle, differential; kept per document,
     /// also on Cancel, not persisted.
     pub print_ticks: [bool; 5],
+    /// A copy of the document for a save ([`Doc::copy_for_save`]): only what the formulas read is worked out for it, and a
+    /// cancel of the save stops that.
+    pub saving: Option<std::sync::Arc<crate::setfile::Control>>,
     /// Boxes the open raised on the loader's thread (a failing batch of the `.set`'s formulas), shown by the UI
     /// thread when it adds the document.
     pub open_alerts: Vec<String>,
@@ -1231,13 +1237,13 @@ impl Doc {
         let window_gaps = (0..gaps.len()).map(|i| if build { windows(i).all(osc.analog[i].samples.len()) } else { Gaps::default() }).collect();
         let (shown, analysis, rms) = if build {
             // The channels read through the accessor: the shown factor per sample.
-            let shown: Vec<Option<Vec<f64>>> = (0..osc.analog.len()).map(|i| shown_series(&osc.analog[i], &chans[i], period_mean(&osc.analog[i].samples, np(i), &gaps[i]), shown_factor(&osc.analog[i], &chans[i]))).collect();
-            let series: Vec<&[f64]> = (0..osc.analog.len()).map(|i| shown[i].as_deref().unwrap_or(&osc.analog[i].samples)).collect();
+            let shown: Vec<Option<Series<f64>>> = (0..osc.analog.len()).map(|i| shown_series(&osc.analog[i], &chans[i], period_mean(&osc.analog[i].samples, np(i), &gaps[i]), shown_factor(&osc.analog[i], &chans[i]))).collect();
+            let series: Vec<&[f64]> = (0..osc.analog.len()).map(|i| shown[i].as_ref().unwrap_or(&osc.analog[i].samples).as_slice()).collect();
             let analysis = Analysis::compute_over(&osc, &series, corr);
-            let rms = series.iter().enumerate().map(|(i, x)| fvb_core::freqcorr::sliding_rms(corr.map(|c| c.at_rate(osc.analog[i].own_rate)), i, x, np(i))).collect();
+            let rms = series.iter().enumerate().map(|(i, x)| fvb_core::freqcorr::sliding_rms(corr.map(|c| c.at_rate(osc.analog[i].own_rate)), i, x, np(i)).into()).collect();
             (shown, analysis, rms)
         } else {
-            (vec![None; osc.analog.len()], Analysis::compute_over(&osc, &[], corr), vec![Vec::new(); osc.analog.len()])
+            (vec![None; osc.analog.len()], Analysis::compute_over(&osc, &[], corr), vec![Series::default(); osc.analog.len()])
         };
         let dc_mean = osc.analog.iter().enumerate().map(|(i, c)| (period_mean(&c.samples, np(i), &gaps[i]), period_mean(&adc_codes(c), np(i), &gaps[i]))).collect();
         let flagged = osc.clone();
@@ -1265,6 +1271,7 @@ impl Doc {
             cff: Default::default(),
             dif_pairs: Vec::new(),
             rx_pairs: Vec::new(),
+            vectors_elsewhere: Vec::new(),
             axes: Vec::new(),
             next_axis: 1,
             visor_last: Default::default(),
@@ -1300,6 +1307,7 @@ impl Doc {
             dc_mean,
             digital_visible,
             hide_memo: Default::default(),
+            new_names: Vec::new(),
             dig_flags: Vec::new(),
             codepage: Encoding::Cp1251,
             cp_raw: None,
@@ -1319,6 +1327,7 @@ impl Doc {
             undo: Vec::new(),
             redo: Vec::new(),
             print_ticks: [true, false, false, false, false],
+            saving: None,
             open_alerts: Vec::new(),
             bad_name_noted: false,
             #[cfg(test)]
@@ -1354,6 +1363,12 @@ impl Doc {
             self.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
         }
         self.flag_channels();
+        if self.saving.is_some() {
+            // (The formulas' failure leaves them as they are, as below.)
+            let create = std::mem::take(&mut self.batch_makes_rows);
+            let _ = self.evaluate_formula_list_before(show_primary, &[], create, false);
+            return;
+        }
         // A quarter of the first half for the shown values, the rest channel by channel with the phasors (#621: a long
         // record stood at one percentage until all of them were in).
         let channels = self.osc.analog.len() as u64;
@@ -1384,7 +1399,7 @@ impl Doc {
             if prog.is_some_and(|p| p.cancelled()) {
                 return;
             }
-            self.rms[i] = fvb_core::freqcorr::sliding_rms(self.corr_of(i), i, self.shown_samples(i), self.period_of(i));
+            self.rms[i] = fvb_core::freqcorr::sliding_rms(self.corr_of(i), i, self.shown_samples(i), self.period_of(i)).into();
             self.window_gaps[i] = self.windows_of(ChanKey::Analog(i), 1).all(self.osc.analog[i].samples.len());
             if let Some(p) = prog {
                 // This channel's share of the second half; the last takes what is left.
@@ -1421,19 +1436,30 @@ impl Doc {
                 m.1 *= display_k(c, v.primary);
             }
         }
-        self.rms.resize(self.osc.analog.len(), Vec::new());
+        self.rms.resize(self.osc.analog.len(), Default::default());
         self.shown.resize(self.osc.analog.len(), None);
         for i in 0..self.osc.analog.len() {
-            self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i]);
-            // Known phasors go with the values.
-            let by = if self.chans[i].invert { -1.0 } else { 1.0 } * shown_factor(&self.osc.analog[i], &self.chans[i]);
-            if let Some(p) = self.osc.analog[i].known_phasors().filter(|_| by != 1.0) {
-                self.flagged.analog[i].angle = fvb_core::comtrade::Angle::Series(std::sync::Arc::new(p.iter().map(|z| z * by).collect()));
-            }
-            // Every readout sums the samples as the accessor returns them: times the shown factor.
-            self.shown[i] = shown_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i].0, shown_factor(&self.osc.analog[i], &self.chans[i]));
+            self.flag_channel(i);
         }
         self.flag_digital(false);
+    }
+
+    fn flag_channel(&mut self, i: usize) {
+        self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i]);
+        // Known phasors go with the values.
+        let by = if self.chans[i].invert { -1.0 } else { 1.0 } * shown_factor(&self.osc.analog[i], &self.chans[i]);
+        if let Some(p) = self.osc.analog[i].known_phasors().filter(|_| by != 1.0) {
+            self.flagged.analog[i].angle = fvb_core::comtrade::Angle::Series(std::sync::Arc::new(p.iter().map(|z| z * by).collect()));
+        }
+        // Every readout sums the samples as the accessor returns them: times the shown factor.
+        self.shown[i] = shown_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i].0, shown_factor(&self.osc.analog[i], &self.chans[i]));
+    }
+
+    /// Channel `i` has the DC part `mean` (of its values, or of its counts when it is shown in these), not the one of its
+    /// samples now.
+    pub(crate) fn flag_with_mean(&mut self, i: usize, mean: f64) {
+        self.dc_mean[i] = (mean, mean);
+        self.flag_channel(i);
     }
 
     /// Keeps the first `n` samples of the record and of what [`Doc::flag_channels`] made of it, for the formulas to be worked out
@@ -1694,8 +1720,13 @@ impl Doc {
         }
         let (len0, loose0) = (self.computed.len(), self.loose_defs.clone());
         let mut created: Vec<String> = Vec::new();
+        let hidden = if create_loose && !self.loose_defs.is_empty() { self.hidden_file_names() } else { Vec::new() };
         let mut walk = || -> Result<(), fvb_core::expr::FormulaError> {
             for (si, def) in seq.iter().enumerate() {
+                self.reached(0.3 + 0.7 * si as f64 / seq.len() as f64);
+                if self.stopped() {
+                    break;
+                }
                 let tail: Vec<String> = names[si + 1..].iter().cloned().chain(new_names.iter().cloned()).collect();
                 match def {
                     Def::Chan(j) => {
@@ -1712,15 +1743,16 @@ impl Doc {
                     Def::Loose(i) if create_loose => {
                         let (name, formula) = self.loose_defs[*i].clone();
                         let mut out = self.eval_formulas_before(&done, &[(name, formula)], &tail, show_primary)?;
-                        let Some(c) = out.pop() else { continue };
+                        let Some(mut c) = out.pop() else { continue };
+                        c.name = self.beside_file_names(c.name, &hidden);
                         let place = self.kind0_order().len();
                         let color = channel_color(&c.name, "", place);
-                        let mut cc = Computed::new(c.name.clone(), c.formula.clone(), Vec::new(), color);
+                        let mut cc = Computed::new(c.name.clone(), c.formula.clone(), Default::default(), color);
                         cc.unit.clone_from(&c.unit);
-                        created.push(c.name.clone());
                         cc.take_values(c);
                         cc.order = self.new_lane_number();
                         self.computed.push(cc);
+                        created.push(self.loose_defs[*i].0.clone());
                         let j = self.computed.len() - 1;
                         self.reflag_computed(j);
                         done.push(self.computed[j].as_core());
@@ -1740,16 +1772,24 @@ impl Doc {
                 // No roll-back: the channels made stay, registered as a new channel is
                 // (frequency candidates, colours); their rows are no longer definitions without a channel.
                 self.loose_defs.retain(|(n, _)| !created.contains(n));
+                self.rows_named(&created, len0);
                 self.channels_changed();
             }
             return Err(e);
         }
         if !created.is_empty() {
             self.loose_defs.retain(|(n, _)| !created.contains(n));
+            self.rows_named(&created, len0);
             self.channels_changed();
         }
         self.prune_groups();
         Ok(())
+    }
+
+    /// The rows `rows` of the formula editor are the computed channels from `at` on now.
+    fn rows_named(&mut self, rows: &[String], at: usize) {
+        let names: Vec<String> = self.computed[at..].iter().map(|c| c.name.clone()).collect();
+        self.note_names(rows.iter().zip(&names).map(|(a, b)| (a.as_str(), b.as_str())));
     }
 
     /// A formula channel showing an AliasName is also there to the later definitions under its definition's name, so
@@ -1823,7 +1863,7 @@ impl Doc {
                     c.pending_phasors = fvb_core::freqcorr::sliding_phasors(own_corr, fvb_core::freqcorr::OTHER, &c.pending_own, pn);
                     fvb_core::freqcorr::turn_back(own_corr, fvb_core::freqcorr::OTHER, &mut c.pending_phasors, p.pasted.skew(), self.osc.window_freq(p.pasted.rate));
                     c.display = match c.mode {
-                        ValueMode::Instant => Vec::new(),
+                        ValueMode::Instant => Default::default(),
                         ValueMode::Rms => (0..x.len()).map(|k| fvb_core::freqcorr::rms_at(own_corr, fvb_core::freqcorr::OTHER, &c.pending_own, k, pn, 1)).collect(),
                         ValueMode::FirstHarmonic => (0..x.len()).map(|k| fvb_core::freqcorr::fundamental_at(own_corr, fvb_core::freqcorr::OTHER, &c.pending_own, k, pn) * gain).collect(),
                     };
@@ -1831,16 +1871,16 @@ impl Doc {
                 Err(dch) => {
                     c.pending_own = dch.samples.iter().map(|&b| if b != c.invert { 1.0 } else { 0.0 }).collect();
                     c.pending_phasors = Vec::new();
-                    c.display = Vec::new();
+                    c.display = Default::default();
                 }
             }
             return;
         }
         let (n, corr) = if c.own_rate != 0.0 { (self.osc.period_of(c.own_rate).max(2), corr.map(|q| q.at_rate(c.own_rate))) } else { (n, corr) };
-        (c.samples, c.phasors) = c.flagged(&c.raw, c.raw_phasors.as_deref(), n, &c.gaps.values);
+        (c.samples, c.phasors) = c.flagged(&c.raw, c.raw_phasors.as_ref(), n, &c.gaps.values);
         c.gaps.window = fvb_core::freqcorr::windows(corr, fvb_core::freqcorr::OTHER, &c.gaps.values, n, 1).all(c.samples.len());
         c.display = match c.mode {
-            ValueMode::Instant => Vec::new(),
+            ValueMode::Instant => Default::default(),
             ValueMode::Rms => (0..c.samples.len()).map(|k| fvb_core::freqcorr::rms_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k, n, 1)).collect(),
             ValueMode::FirstHarmonic => (0..c.samples.len()).map(|k| fvb_core::freqcorr::fundamental_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k, n) * gain).collect(),
         };
@@ -2182,7 +2222,8 @@ pub enum UndoStep {
     /// A change of the record ([`DocSnapshot`]).
     Record(Box<DocSnapshot>),
     /// A change of the lanes' heights, places or display limits, of the document's lane height or of the panel's width (#394);
-    /// of the channels combined (#556), their colours and names' formats, and of the added time axes.
+    /// of the channels combined (#556), hidden and shown again or given another name (#655), their colours and names'
+    /// formats, and of the added time axes.
     View(crate::lanesize::ViewStep),
     /// A load of the settings from a file (#478): the document's settings on the other side of it.
     Settings(Box<crate::setfile::SettingsSnapshot>),
@@ -2295,6 +2336,8 @@ impl DocSnapshot {
             next_group: _, next_axis: _,
             // Kept by the samples they were read from.
             sorts: _,
+            // Noted anew by the next save.
+            vectors_elsewhere: _,
             merge_offset,
             // What the open or the last save left on the disk, which an undo does not change.
             hdr_saved: _, before_paste: _,
@@ -2306,7 +2349,7 @@ impl DocSnapshot {
             v_shown: _, visor_last: _, v1_placed: _, comment_mode: _, hscroll_pos: _, vscroll: _, vbar_pos: _, diff_band: _,
             hide_memo: _, print_ticks: _,
             // Flags and messages of a recompute or an open under way, and a box that shows once per record.
-            batch_makes_rows: _, batch_error: _, open_alerts: _, bad_name_noted: _,
+            batch_makes_rows: _, batch_error: _, saving: _, new_names: _, open_alerts: _, bad_name_noted: _,
             // The history itself.
             undo: _, redo: _,
             #[cfg(test)]
@@ -2343,6 +2386,33 @@ impl DocSnapshot {
             other: BTreeSet::new(),
             marks: Vec::new(),
         }
+    }
+
+    /// The names of the record, read in `read`, are read in the code page `cp` ([`Doc::read_names_again`]), as an undo would
+    /// have them now.
+    pub(crate) fn names_read_in(&mut self, read: Encoding, cp: Encoding) {
+        self.as_doc(read, cp, Doc::read_names_again);
+    }
+
+    /// `of` the channels of the snapshot in a document whose names were read in `read` and are shown in `cp`.
+    pub(crate) fn as_doc<T>(&mut self, read: Encoding, cp: Encoding, of: impl FnOnce(&mut Doc) -> T) -> T {
+        let mut d = Doc::shell(self.osc.header(), String::new());
+        (d.read_enc, d.codepage) = (read, cp);
+        let swap = |s: &mut DocSnapshot, d: &mut Doc| {
+            std::mem::swap(&mut s.osc, &mut d.osc);
+            std::mem::swap(&mut s.chans, &mut d.chans);
+            std::mem::swap(&mut s.computed, &mut d.computed);
+            std::mem::swap(&mut s.pending, &mut d.pending);
+            std::mem::swap(&mut s.name_raw, &mut d.name_raw);
+            std::mem::swap(&mut s.dig_flags, &mut d.dig_flags);
+            std::mem::swap(&mut s.loose_defs, &mut d.loose_defs);
+            std::mem::swap(&mut s.gone, &mut d.gone);
+            std::mem::swap(&mut s.keys, &mut d.set.keys);
+        };
+        swap(self, &mut d);
+        let out = of(&mut d);
+        swap(self, &mut d);
+        out
     }
 
     /// Puts the fields back into `d`, and nothing else: what depends on them is [`App::restore_with`]'s, which has
@@ -2691,19 +2761,24 @@ impl Doc {
         // whole list: the older formula channels take the current values
         // and correction too; an old one failing aborts the batch
         // — its box, nothing added.
-        let new_names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), batch);
+        let asked = batch;
+        let batch = &d.beside_the_file(batch.to_vec())[..];
+        let new_names = d.batch_names(batch);
         let before = (d.computed.len(), d.loose_defs.clone());
         if let Err(e) = d.try_reevaluate_formulas_before(show_primary, &new_names) {
             return Err(e.text(&crate::i18n::tr_with));
         }
         let existing: Vec<_> = d.computed.iter().map(Computed::as_core).collect();
         match d.eval_formulas(&existing, batch, show_primary) {
-            Ok(added) => {
+            Ok(mut added) => {
                 let n0 = d.computed.len();
+                let hidden = d.hidden_file_names();
+                added.iter_mut().for_each(|c| c.name = d.beside_file_names(std::mem::take(&mut c.name), &hidden));
+                d.note_names(asked.iter().zip(&added).map(|(a, c)| (a.0.as_str(), c.name.as_str())));
                 let names = added.iter().map(|c| c.name.clone()).collect();
                 for (k, c) in added.into_iter().enumerate() {
                     let color = channel_color(&c.name, "", d.osc.analog.len() + n0 + k);
-                    let mut cc = Computed::new(c.name.clone(), c.formula.clone(), Vec::new(), color);
+                    let mut cc = Computed::new(c.name.clone(), c.formula.clone(), Default::default(), color);
                     cc.unit.clone_from(&c.unit);
                     cc.take_values(c);
                     cc.order = d.new_lane_number();
@@ -3241,12 +3316,12 @@ impl App {
             }
             Command::HideLanes(k) => {
                 if let Some(d) = self.active_doc_mut() {
-                    d.hide_toggle(k);
+                    d.lane_step(|d| d.hide_toggle(k));
                 }
             }
             Command::SetHidden(k, hide) => {
                 if let Some(d) = self.active_doc_mut() {
-                    d.hide_set(k, hide);
+                    d.lane_step(|d| d.hide_set(k, hide));
                 }
             }
             Command::OpenPath(p) => self.load_comtrade_path(&p),
@@ -3688,15 +3763,20 @@ impl App {
         // record line for a record opened as C:/… shows it so).
         let full = if cfg!(windows) { std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()) } else { path.to_path_buf() };
         let path = full.as_path();
-        // A file already open just brings its document forward
-        // (`same_file`, case-insensitive on Windows), for the dialog, the
-        // MRU, a drop and the hand-over alike.
-        let same = |p: &std::path::Path| same_file(p, path);
-        if let Some(i) = self.docs.iter().position(|d| d.path.as_deref().is_some_and(same)) {
-            self.active = Some(i);
+        // Whatever comes from outside while a save runs waits for it, by whichever way: it may be of the record that is being
+        // written, which is the saved one's tab then.
+        if self.saves() {
+            self.setfile.held.push((full, asked));
             return;
         }
-        if self.loading.iter().any(|l| same(&l.path)) {
+        // A record already open just brings its document forward, opened by its `.cfg` or by its `.dat` (#688), for the dialog,
+        // the MRU, a drop and the hand-over alike.
+        let docs = self.docs.iter().enumerate().filter_map(|(i, d)| Some((Some(i), d.record_file()?.to_path_buf())));
+        let (tabs, paths): (Vec<Option<usize>>, Vec<_>) = docs.chain(self.loading.iter().map(|l| (None, l.path.clone()))).unzip();
+        if let Some(n) = crate::setfile::one_record(path, &paths) {
+            if tabs[n].is_some() {
+                self.active = tabs[n];
+            }
             return;
         }
         // Before anything is changed: «Ні» leaves all as it was.
@@ -3883,36 +3963,8 @@ impl App {
             self.dlg.push_alert_icon(why, crate::dialogs::MsgIcon::Error);
             return;
         }
-        let (name, serial) = (format!("{}.zip", d.name), d.serial);
-        let dlg = crate::dialogs::file_dialog().add_filter("ZIP", &["zip"]).set_file_name(name);
-        self.pick(crate::sysdlg::Job::Save(dlg), move |app, _, picked| {
-            let Some((path, _)) = picked else { return };
-            let Some(ai) = app.doc_by_serial(serial) else { return };
-            app.docs[ai].drop_bar_position();
-            let packed = match app.pack_record(ai, Self::csv_string) {
-                Ok(p) => p,
-                Err(e) => return app.dlg.push_alert_icon(e, crate::dialogs::MsgIcon::Error),
-            };
-            let name = &app.docs[ai].name;
-            let zip = crate::util::zip_store(&packed.files.into_iter().map(|(ext, b)| (format!("{name}.{ext}"), b)).collect::<Vec<_>>());
-            let zip = match zip {
-                Ok(z) => z,
-                Err(size) => {
-                    let size = format!("{:.1}", size as f64 / f64::from(1u32 << 30));
-                    return app.dlg.push_alert_icon(tr_args("archive-too-large", &[("size", size.into())]), crate::dialogs::MsgIcon::Error);
-                }
-            };
-            // (An archive that is there stays when the new one cannot be written.)
-            match crate::recfiles::write_all(&[(path.clone(), zip)]) {
-                Ok(()) => {
-                    app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]);
-                    if !packed.notes.is_empty() {
-                        app.dlg.push_alert(tr_args("archive-notes", &[("notes", packed.notes.join("\n").into())]));
-                    }
-                }
-                Err(e) => app.dlg.push_alert(crate::setfile::failed_save_text(&e.to_string(), &path)),
-            }
-        });
+        let serial = d.serial;
+        self.ask_archive(serial, None);
     }
 
     /// Ask for an export path and flag that the next frame's screenshot should be
@@ -3967,6 +4019,8 @@ impl App {
         // The lanes' heights, places and limits change by lane steps only, how the channels are shown by no step: a record step
         // does not take them back. Nor does it the computed channels made, changed and deleted since.
         let mut back = std::mem::take(&mut s.dropped);
+        let by_place = d.record_by_place(&s);
+        let room = d.make_room_for(&mut s, by_place, sweep.is_some());
         let view = d.lane_view_state();
         let live = d.live(&s, sweep.is_some());
         let (own, other) = (std::mem::take(&mut s.own), std::mem::take(&mut s.other));
@@ -3974,23 +4028,23 @@ impl App {
         // The channels taken for the phases: in a list as long they have their places, in another one they are found by
         // what tells them apart.
         let record = d.record_idents(false);
+        let (on, seqs): (Vec<_>, Vec<u64>) = (d.record_idents(by_place), d.computed.iter().map(|c| c.seq).collect());
         let phases = [d.analysis.u_abc, d.analysis.i_abc].map(|p| p.map(|i| Some(record.get(i?)?.1.clone())));
-        let mut hviz_names = d.hviz_names();
-        let mut comment_names = d.comment_names();
-        let keys_before = d.comment_keys();
+        let (hviz_names, comment_names) = (d.hviz_names(), d.comment_names());
         let (front, back_places) = (d.front, s.carried.take());
         let longer = crate::places::longer(&d.osc, &s.osc);
         let time = std::mem::take(&mut d.osc.time);
         s.put(d);
-        let moved = d.rejoin(live, &own, &other, sweep.is_some());
-        for (k, new) in &moved.renamed_here {
-            for (_, name) in d.hviz.iter().zip(&mut hviz_names).filter(|(h, _)| h.chan == Some(*k)) {
-                *name = Some(new.clone());
-            }
-        }
-        for (c, names) in d.comments.iter().zip(&mut comment_names) {
-            crate::setfile::follow_names(&c.kind, names, &moved.renamed_here);
-        }
+        // (Before anything is told by its name.)
+        d.read_names_again();
+        let mut moved = d.rejoin(live, &own, &other, sweep.is_some());
+        moved.gave_way = room;
+        // What is on a channel goes by the channel: a load may call it otherwise, and its copies come and go, so that neither
+        // its name nor its place tells it.
+        let places = d.record_places(by_place);
+        let of_record = on.into_iter().filter_map(|(k, id)| Some((k, *places.get(&id)?)));
+        let computed = seqs.iter().enumerate().filter_map(|(j, seq)| Some((ChanKey::Computed(j), ChanKey::Computed(d.computed.iter().position(|c| c.seq == *seq)?))));
+        let moved_to: Vec<(ChanKey, ChanKey)> = of_record.chain(computed).collect();
         if !same_channels {
             let places = d.record_places(false);
             let [u, i] = phases.map(|p| p.map(|id| if let ChanKey::Analog(i) = *places.get(&id?)? { Some(i) } else { None }));
@@ -4005,20 +4059,17 @@ impl App {
             lanes.forget_formulas(d, &own);
             d.put_lane_view_state(&lanes);
         }
-        // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
-        // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
-        // level / area comment the same way, or is dropped.
-        // (A computed channel that stayed has its name, but for those a load's names have put aside.)
-        let mut renamed = d.renamed_since(&keys_before);
-        renamed.retain(|(_, k)| !matches!(k, ChanKey::Computed(_)));
-        d.rebind_hviz(hviz_names, false, &renamed);
+        d.deselect_hidden();
+        // The channel lists were swapped: a horizontal visor goes back to its channel, else to the one of its name (a merged
+        // channel was a pasted lane), or is "never placed"; a level / area comment the same way, or is dropped.
+        d.rebind_hviz(hviz_names, false, &moved_to);
         let gone = |c: &crate::comments::Comment| match &c.kind {
             crate::comments::CommentKind::Level { chan, .. } => formulas.contains(chan),
             crate::comments::CommentKind::Area { chan_from, chan_to, .. } => formulas.contains(chan_from) || formulas.contains(chan_to),
             crate::comments::CommentKind::Kept(_) => marks.iter().any(|m| m.same(c.id)),
             crate::comments::CommentKind::Moment { .. } => false,
         };
-        let dropped = d.rebind_comments(comment_names, &renamed, gone);
+        let dropped = d.rebind_comments(comment_names, &moved_to, gone);
         // Over a merge: the dropped comments keep the places of the record left, the ones put back have those of this one.
         let carried = (front != d.front || time != d.osc.time).then(|| {
             let to = std::mem::take(&mut d.osc.time);
@@ -4080,8 +4131,8 @@ impl App {
     /// redid a merge (#537).
     /// A settings load gives back the settings from before it, everything read from them included, and marks the
     /// document modified (#478); a record comment typed since stays (#521).
-    /// A rename is no undo step, and no step but a settings load's takes one back (or does it again); what named the
-    /// channel on the diagrams follows then ([`App::carry_restored_names`]).
+    /// A rename is a step of its own (#655); of the others a settings load's takes names back (or gives them again). What
+    /// named the channel on the diagrams follows ([`App::carry_restored_names`]).
     /// A lane step gives its lanes their heights, places and limits from before it, a panel step the panel its width, a height
     /// step the document its lane height (#394); neither touches anything else (#638).
     pub fn undo(&mut self) {
@@ -4104,14 +4155,22 @@ impl App {
         }
         let d = &mut self.docs[ai];
         let Some(step) = (if back { d.undo.pop() } else { d.redo.pop() }) else { return };
+        if self.status == std::mem::take(&mut self.setfile.told) {
+            self.status.clear();
+        }
+        // (A settings step has the pages as they were with its names.)
+        let picks = if matches!(step, UndoStep::Record(_) | UndoStep::Delete(_)) { d.page_picks(None) } else { Vec::new() };
         let other = match step {
             UndoStep::Record(snap) => {
                 let mut cur = Self::snapshot_of_doc(d);
                 d.set.modified |= d.rec_diff != snap.rec_diff;
                 let left = Self::restore(d, *snap);
-                (cur.dropped, cur.carried, cur.own) = (left.dropped, left.carried, left.moved.went);
+                (cur.dropped, cur.carried) = (left.dropped, left.carried);
                 d.set.modified |= d.hdr_file_bytes() != d.hdr_saved || !d.pending.is_empty();
                 d.forget_undone_paste();
+                self.rename_on_diagrams(serial, &left.moved.gave_way);
+                self.tell_renamed(&left.moved.names());
+                cur.own = left.moved.went;
                 UndoStep::Record(Box::new(cur))
             }
             UndoStep::View(mut v) => {
@@ -4122,6 +4181,23 @@ impl App {
                     }
                     crate::lanesize::ViewStep::Panel { before, after } => d.set_panel_w(if back { *before } else { *after }),
                     crate::lanesize::ViewStep::Height { before, after } => d.set_y_analog(if back { *before } else { *after }),
+                    crate::lanesize::ViewStep::Name(n) => {
+                        let digital = n.of_discrete();
+                        match d.step_name(n, back) {
+                            crate::setfile::Given::Name(name, room) => {
+                                self.rename_on_diagrams(serial, &room);
+                                if !digital {
+                                    self.rename_channels(ai, std::slice::from_ref(&name));
+                                }
+                                self.tell_renamed(&room.into_iter().chain(n.otherwise(back, &name.1)).collect::<Vec<_>>());
+                            }
+                            crate::setfile::Given::Unsayable => {
+                                self.status = tr("status-name-kept");
+                                self.setfile.told.clone_from(&self.status);
+                            }
+                            crate::setfile::Given::Nothing => {}
+                        }
+                    }
                 }
                 UndoStep::View(v)
             }
@@ -4134,9 +4210,30 @@ impl App {
             UndoStep::Delete(s) => UndoStep::Delete(self.step_deletion(ai, s)),
         };
         let d = &mut self.docs[ai];
+        d.follow_page_picks(picks);
+        // An automatic colour in the step is that of a name since changed (#609).
+        d.recolor();
         // A formula channel evaluated anew since may have got its limits back.
         d.settle_formula_limits(&[]);
         if back { d.redo.push(other) } else { d.undo.push(other) }
+    }
+
+    /// The status line says which channels an undo or a redo gave other names, as the ones they had are taken: `names`, the
+    /// old one and the new one of each.
+    pub(crate) fn tell_renamed(&mut self, names: &[(String, String)]) {
+        if !names.is_empty() {
+            let names = names.iter().map(|(old, new)| format!("«{old}» → «{new}»")).collect::<Vec<_>>().join(", ");
+            self.status = tr_args("status-renamed", &[("names", names.into())]);
+            self.setfile.told.clone_from(&self.status);
+        }
+    }
+
+    /// So it says of the computed channels of document `ai` made since the last frame, or at its open ([`Doc::note_names`]).
+    pub(crate) fn tell_new_names(&mut self, ai: usize) {
+        if !self.docs[ai].new_names.is_empty() {
+            let names = std::mem::take(&mut self.docs[ai].new_names);
+            self.tell_renamed(&names);
+        }
     }
 
     /// Append computed channels to the active record, evaluated in order in
@@ -4363,7 +4460,7 @@ mod tests {
         assert!(app.append_computed(&[("X".into(), "Ua".into()), ("Y".into(), "Ub".into())]).is_some());
         let d = &mut app.docs[0];
         d.computed[0].unit = "Гц".into();
-        d.computed[0].samples = vec![51.3; d.osc.sample_count()];
+        d.computed[0].samples = vec![51.3; d.osc.sample_count()].into();
         d.channels_changed();
         assert_eq!(d.osc.freq_sel, 1);
         assert_eq!(fvb_core::freqcorr::selected_extra(&d.osc), Some(0));
@@ -4432,7 +4529,7 @@ mod tests {
         let mut d = Doc::new(osc, "f".into());
         assert_eq!(d.osc.freq_sel, 0);
         let n = d.osc.sample_count();
-        let mut c = Computed::new("F".into(), "Frequency: ()".into(), vec![49.0; n], egui::Color32::RED);
+        let mut c = Computed::new("F".into(), "Frequency: ()".into(), vec![49.0; n].into(), egui::Color32::RED);
         c.unit = fvb_core::expr::formula_unit("Frequency: ()", &fvb_core::channels::OscChannels::new(&d.osc, &[], false));
         assert_eq!(c.unit, "Hz");
         d.computed.push(c);
@@ -5155,7 +5252,7 @@ mod tests {
     fn digital_channels_carry_the_value_flags() {
         let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
-        let raw: Vec<bool> = d.osc.digital[0].samples.clone();
+        let raw: Vec<bool> = d.osc.digital[0].samples.to_vec();
         d.selection.insert(ChanKey::Digital(0));
         let st = d.flag_state(crate::chansel::ChanFlag::Invert);
         assert!(st.enabled && !st.checked, "a digital selection enables invert");
@@ -5267,7 +5364,7 @@ mod tests {
         ch.primary = 0.0;
         ch.secondary = 0.0;
         assert!(display_k(&ch, false).is_nan());
-        ch.samples = vec![1.0, 3.0];
+        ch.samples = vec![1.0, 3.0].into();
         let v = ChanView { adc_counts: false, remove_dc: true, invert: false, ..view.clone() };
         assert_eq!(flag_series(&ch, &v, (2.0, 7.0)), [-1.0, 1.0], "the k of the raw values is applied later");
         let v = ChanView { adc_counts: true, remove_dc: true, invert: false, ..view };
@@ -5447,7 +5544,7 @@ mod tests {
         let mut app = App::new();
         assert!(crate::i18n::set_language("en"));
         app.load_comtrade_path(&osc);
-        for _ in 0..500 {
+        for _ in crate::testkit::patience() {
             app.poll_loading();
             if app.dlg.alert().is_some() {
                 break;
@@ -6097,7 +6194,7 @@ mod undo_gap_tests {
 
     fn open(app: &mut App, path: &Path) {
         app.load_comtrade_path(path);
-        for _ in 0..1000 {
+        for _ in crate::testkit::patience() {
             app.poll_loading();
             if app.loading.is_empty() {
                 break;
@@ -6218,8 +6315,8 @@ mod undo_gap_tests {
         assert!(!can_split(&mut app, A0));
     }
 
-    /// #517: the names are the file's, which a rename leaves: a renamed member and the undo across the rename, which leaves it
-    /// too, keep the group through the next evaluation.
+    /// #517: the names are the file's, which a rename leaves: a renamed member, and the undo of a rename, keep the group through
+    /// the next evaluation.
     #[test]
     fn a_renamed_member_stays_in_its_group_across_the_undo() {
         let dir = tempfile::tempdir().unwrap();
@@ -6234,7 +6331,8 @@ mod undo_gap_tests {
         d.lane_step(Doc::split_selected);
         crate::chandlg::rename(app.active_doc_mut().unwrap(), A1, "Phase B").unwrap();
         app.undo();
-        assert_eq!((doc(&app).osc.analog[0].id.as_str(), doc(&app).osc.analog[1].id.as_str()), ("Phase A", "Phase B"), "a rename is no step");
+        assert_eq!((doc(&app).osc.analog[0].id.as_str(), doc(&app).osc.analog[1].id.as_str()), ("Phase A", "Ub"), "a rename is a step");
+        app.undo();
         assert_eq!(doc(&app).group_names, names);
         app.active_doc_mut().unwrap().prune_groups();
         assert!(can_split(&mut app, A0) && can_split(&mut app, A1), "still combined");

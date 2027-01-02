@@ -295,10 +295,10 @@ impl Doc {
     /// The values of the formula channels `wanted`, evaluated from the record's values as they are stored: no ratio
     /// applied, everything else (ADC counts, inversion, DC removal) as shown. One that fails to evaluate, or comes after
     /// one that does, is left out.
-    fn stored_formula_values(&self, wanted: &[usize]) -> Vec<(usize, Vec<f64>)> {
+    fn stored_formula_values(&self, wanted: &[usize]) -> Vec<(usize, fvb_core::Series<f64>)> {
         let chans = || self.osc.analog.iter().zip(&self.chans).zip(&self.dc_mean);
-        let series: Vec<Vec<f64>> = chans().map(|((c, v), &dc)| flag_series(c, v, dc)).collect();
-        let series: Vec<&[f64]> = series.iter().map(Vec::as_slice).collect();
+        let series: Vec<fvb_core::Series<f64>> = chans().map(|((c, v), &dc)| flag_series(c, v, dc)).collect();
+        let series: Vec<&[f64]> = series.iter().map(|s| s.as_slice()).collect();
         let late: Vec<Option<Vec<f64>>> = chans().map(|((c, v), dc)| fvb_core::channels::late_series(c, c.is_primary, v.adc_counts, v.remove_dc, v.invert, dc.0, 1.0)).collect();
         let late = late.iter().any(Option::is_some).then_some(late);
         let primary = self.osc.analog.first().is_some_and(|a| a.is_primary);
@@ -316,7 +316,7 @@ impl Doc {
             let new = fvb_core::quick::evaluate_batch_late(&self.flagged, Some(&series), late.clone(), fvb_core::freqcorr::of(&self.osc), &done, &batch, &[], primary);
             let Some(new) = new.ok().and_then(|mut v| v.pop()) else { break };
             // A later formula reads this one flagged, by its shown name and its definition's.
-            let (samples, phasors) = c.flagged(&new.samples, new.phasors.as_deref(), self.computed_period(j), &new.gaps);
+            let (samples, phasors) = c.flagged(&new.samples, new.phasors.as_ref(), self.computed_period(j), &new.gaps);
             for name in [Some(&c.name), c.key.as_ref()].into_iter().flatten() {
                 done.push(fvb_core::quick::ComputedChannel { name: name.clone(), samples: samples.clone(), phasors: phasors.clone(), ..new.clone() });
             }

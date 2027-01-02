@@ -38,6 +38,10 @@ pub(super) struct Live {
     names: Vec<(String, Ident)>,
     rows: Vec<(String, String)>,
     order: Vec<String>,
+    /// The selected channels, and axes: what is selected is no step's.
+    selection: (Vec<Ident>, Vec<ChanKey>),
+    /// How many analog and discrete channels the record had.
+    sizes: (usize, usize),
 }
 
 struct Called {
@@ -60,22 +64,31 @@ pub(crate) struct Moved {
     pub went: BTreeSet<u64>,
     /// Those that came with the side put in.
     pub came: BTreeSet<u64>,
-    /// The channels of that side, by their places in it, that are called otherwise now: another one has the name.
+    /// The channels of that side, by their places in it, that are called otherwise now than there.
     pub renamed: Vec<(ChanKey, String)>,
-    /// The same for channels that stayed, by the places they had.
-    pub renamed_here: Vec<(ChanKey, String)>,
+    /// Those of them that came and another one has the name of, and the computed channels that stayed and gave way to the
+    /// record's channels (#674): the name they had and the one they got.
+    pub named: Vec<(String, String)>,
+    pub gave_way: Vec<(String, String)>,
     /// Those that have their values from that side and are shown otherwise than they were there.
     pub shown_otherwise: Vec<u64>,
 }
 
+impl Moved {
+    /// The channels called otherwise because another one has the name, for the status line.
+    pub(crate) fn names(&self) -> Vec<(String, String)> {
+        self.gave_way.iter().chain(&self.named).cloned().collect()
+    }
+}
+
 /// The name for the channel `id` that an undo or a redo brings in as `name`: another one when a channel has that name which
 /// was not called so beside it. `others`: the channels there are by name, `was`: those there were then. Formulas do not tell
-/// capital letters from small ones.
-pub(crate) fn free_name<T: PartialEq>(name: &str, id: &T, others: &[(String, T)], was: &[(String, T)]) -> Option<String> {
+/// capital letters from small ones. `also`: names the other one cannot be either.
+pub(crate) fn free_name<T: PartialEq>(name: &str, id: &T, others: &[(String, T)], was: &[(String, T)], also: &[String]) -> Option<String> {
     let low = |n: &str| n.trim_end_matches(' ').to_lowercase();
     let same = |a: &str, b: &str| low(a) == low(b);
     let given = others.iter().any(|(n, o)| o != id && same(n, name) && !was.iter().any(|(w, i)| i == o && same(w, n)));
-    given.then(|| fvb_core::quick::unique_name(name, &others.iter().map(|o| o.0.trim_end_matches(' ').to_string()).collect::<Vec<_>>()))
+    given.then(|| fvb_core::quick::unique_name(name, &others.iter().map(|o| &o.0).chain(also).map(|n| n.trim_end_matches(' ').to_string()).collect::<Vec<_>>()))
 }
 
 impl DocSnapshot {
@@ -92,7 +105,7 @@ impl DocSnapshot {
 
 impl Doc {
     /// The record's channels told apart: by their names in its file, or (`by_place`) by their places alone.
-    pub(super) fn record_idents(&self, by_place: bool) -> Vec<(ChanKey, Ident)> {
+    pub(crate) fn record_idents(&self, by_place: bool) -> Vec<(ChanKey, Ident)> {
         let na = self.osc.analog.len();
         let mut had: HashMap<(bool, String), usize> = HashMap::new();
         let all = (0..na).map(ChanKey::Analog).chain((0..self.osc.digital.len()).map(ChanKey::Digital));
@@ -160,11 +173,16 @@ impl Doc {
         }
     }
 
+    /// The record has no names of its file, and as many channels on the side `s`: they go by their places.
+    pub(super) fn record_by_place(&self, s: &DocSnapshot) -> bool {
+        self.set.keys.is_empty() && (s.osc.analog.len(), s.osc.digital.len()) == (self.osc.analog.len(), self.osc.digital.len())
+    }
+
     /// What [`Doc::rejoin`] needs of the document before the side `s` of a step goes in; `load`: of a settings load, which
     /// says itself what the record's channels are called.
     pub(super) fn live(&self, s: &DocSnapshot, load: bool) -> Live {
         let same = !load && s.same_record(self);
-        let by_place = self.set.keys.is_empty() && (s.osc.analog.len(), s.osc.digital.len()) == (self.osc.analog.len(), self.osc.digital.len());
+        let by_place = self.record_by_place(s);
         let lanes = |p: &[ClipChan]| p.iter().map(|p| p.lane).collect::<Vec<_>>();
         let record = if load { Vec::new() } else { self.record_idents(by_place) };
         let whole = self.name_raw.len() == 2 + self.osc.analog.len() + self.osc.digital.len();
@@ -177,8 +195,11 @@ impl Doc {
                 (id, Called { name: self.key_name(k), ratio, raw: self.name_raw.get(2 + i).filter(|_| whole).cloned() })
             })
             .collect();
+        let of_record: HashMap<ChanKey, Ident> = self.record_idents(by_place).into_iter().collect();
+        let chosen = self.selection.iter().filter_map(|k| if let ChanKey::Computed(j) = k { Some(Ident::Computed(self.computed.get(*j)?.seq)) } else { of_record.get(k).cloned() }).collect();
+        let selection = (chosen, self.selection.iter().copied().filter(|k| !k.is_channel()).collect());
         let correction = (same && lanes(&s.pending) == lanes(&self.pending)).then(|| self.correction_choice(by_place));
-        Live { by_place, record, correction, computed: self.computed.to_vec(), pending: self.pending.clone(), names: self.idents(by_place), rows: self.loose_defs.clone(), order: self.def_order.clone() }
+        Live { by_place, record, correction, computed: self.computed.to_vec(), pending: self.pending.clone(), names: self.idents(by_place), rows: self.loose_defs.clone(), order: self.def_order.clone(), selection, sizes: (self.osc.analog.len(), self.osc.digital.len()) }
     }
 
     /// The formula `f`, whose channels are called as in `names`, with the names they have now; `None` when one of them is
@@ -209,6 +230,8 @@ impl Doc {
     pub(super) fn rejoin(&mut self, live: Live, own: &BTreeSet<u64>, other: &BTreeSet<u64>, load: bool) -> Moved {
         let by_place = live.by_place;
         let side_names = self.idents(by_place);
+        let keys = self.record_idents(by_place).into_iter().map(|x| x.0).chain((0..self.computed.len()).map(ChanKey::Computed));
+        let side_called: Vec<(ChanKey, String)> = keys.map(|k| (k, self.key_name(k))).collect();
         let choice = live.correction.clone().unwrap_or_else(|| self.correction_choice(by_place));
         let side: Vec<Computed> = std::mem::take(&mut *self.computed);
         let side_rows = self.loose_defs.clone();
@@ -232,19 +255,20 @@ impl Doc {
         let now = |seq: u64| live.computed.iter().find(|c| c.seq == seq);
         let stays = |c: &&Computed| c.formula != PENDING && !(load && other.contains(&c.seq));
         let mut moved = Moved::default();
-        // The channels of the record that come in have names of their own. (A load says what they are called: those of the
-        // computed channels that stay give way to them.)
+        // The channels of the record that come in have names of their own. (A load says what they are called; the computed
+        // channels that stay have given way to them, [`Doc::make_room_for`].)
         let mut names: Vec<(String, Ident)> = live.names.iter().filter(|(_, id)| matches!(id, Ident::Computed(seq) if now(*seq).is_some_and(|c| stays(&c)))).cloned().collect();
-        let of_record: Vec<(String, Ident)> = self.record_idents(by_place).into_iter().map(|(k, id)| (self.key_name(k), id)).collect();
-        names.extend(of_record.iter().cloned());
+        names.extend(self.record_idents(by_place).into_iter().map(|(k, id)| (self.key_name(k), id)));
+        let hidden = self.hidden_file_names();
         names.extend(side_names.iter().filter(|(_, id)| matches!(id, Ident::Computed(seq) if own.contains(seq) || now(*seq).is_none())).cloned());
         if !load {
             for (k, id) in self.record_idents(by_place).into_iter().filter(|(_, id)| !live.record.contains_key(id)) {
-                if let Some(free) = free_name(&self.key_name(k), &id, &names, &side_names) {
+                let old = self.key_name(k);
+                if let Some(free) = free_name(&old, &id, &names, &side_names, &hidden) {
                     self.call(k, &free);
                     names.retain(|n| n.1 != id);
                     names.push((free.clone(), id));
-                    moved.renamed.push((k, free));
+                    moved.named.push((old, free));
                 }
             }
         }
@@ -277,32 +301,26 @@ impl Doc {
                 }
             }
         }
-        // So have the computed ones that come in, and at a load those that stay have other names than the record's channels.
-        for load_stays in [true, false] {
-            for j in 0..self.computed.len() {
-                let (c, id) = (&self.computed[j], Ident::Computed(self.computed[j].seq));
-                let comes = moved.came.contains(&c.seq) || (c.formula == PENDING && now(c.seq).is_none());
-                if comes == load_stays || (load_stays && (!load || !stays(&c))) {
-                    continue;
-                }
-                let (others, was) = if load_stays { (&of_record, &live.names) } else { (&names, &side_names) };
-                let free = [Some(&c.name), c.key.as_ref()].map(|n| free_name(n?, &id, others, was));
-                let [name, key] = free;
-                if name.is_none() && key.is_none() {
-                    continue;
-                }
-                if let Some(name) = name {
-                    let (from, to) = if load_stays { (&live.computed, &mut moved.renamed_here) } else { (&side, &mut moved.renamed) };
-                    to.extend(from.iter().position(|s| Ident::Computed(s.seq) == id).map(|at| (ChanKey::Computed(at), name.clone())));
-                    self.call(ChanKey::Computed(j), &name);
-                }
-                if key.is_some() {
-                    self.computed[j].key = key;
-                }
-                names.retain(|n| n.1 != id);
-                let c = &self.computed[j];
-                names.extend([Some(&c.name), c.key.as_ref()].into_iter().flatten().map(|n| (n.clone(), id.clone())));
+        // So have the computed ones that come in.
+        for j in 0..self.computed.len() {
+            let (c, id) = (&self.computed[j], Ident::Computed(self.computed[j].seq));
+            if !moved.came.contains(&c.seq) && (c.formula != PENDING || now(c.seq).is_some()) {
+                continue;
             }
+            let [name, key] = [Some(&c.name), c.key.as_ref()].map(|n| free_name(n?, &id, &names, &side_names, &hidden));
+            if name.is_none() && key.is_none() {
+                continue;
+            }
+            if let Some(name) = name {
+                moved.named.push((c.name.clone(), name.clone()));
+                self.call(ChanKey::Computed(j), &name);
+            }
+            if key.is_some() {
+                self.computed[j].key = key;
+            }
+            names.retain(|n| n.1 != id);
+            let c = &self.computed[j];
+            names.extend([Some(&c.name), c.key.as_ref()].into_iter().flatten().map(|n| (n.clone(), id.clone())));
         }
         // What is computed from a channel that is not there is as it was on this side, or goes.
         loop {
@@ -344,13 +362,25 @@ impl Doc {
         // A value for every sample, also of a formula that is not evaluated.
         let n = self.osc.sample_count();
         for c in self.computed.iter_mut().filter(|c| c.formula != PENDING && c.raw.len() != n) {
-            c.set_values(vec![f64::NAN; n], None);
+            c.set_values(vec![f64::NAN; n].into(), None);
         }
         let place = |k: ChanKey| match k {
             ChanKey::Computed(j) => side.get(j).and_then(|c| self.computed.iter().position(|x| x.seq == c.seq)).map(ChanKey::Computed),
             k => Some(k),
         };
-        let selection = self.selection.iter().filter_map(|&k| place(k)).collect();
+        let (chosen, axes) = live.selection;
+        let selection = chosen.iter().filter_map(|id| self.key_of_ident(id, &record)).chain(axes.into_iter().filter(|&k| self.lane_visible(k))).collect();
+        // What the hide buttons hid is known by its place, too.
+        let (na, nd) = live.sizes;
+        self.hide_memo = if (na, nd) == (self.osc.analog.len(), self.osc.digital.len()) {
+            self.hide_memo.moved(&|k| if let ChanKey::Computed(j) = k { self.key_of_ident(&Ident::Computed(live.computed.get(j)?.seq), &record) } else { Some(k) })
+        } else {
+            Default::default()
+        };
+        // What was dropped with that side names the channels as they were called there.
+        let called = |k: ChanKey| place(k).map(|now| (k, self.key_name(now)));
+        let all = self.record_idents(by_place).into_iter().map(|x| x.0).chain((0..side.len()).map(ChanKey::Computed));
+        moved.renamed = all.filter_map(called).filter(|(k, n)| side_called.iter().any(|(s, was)| s == k && was != n)).collect();
         let before: Vec<Option<ChanKey>> = self
             .computed
             .iter()

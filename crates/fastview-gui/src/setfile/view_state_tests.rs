@@ -17,11 +17,14 @@ fn open(path: &Path) -> App {
     let mut app = App::new();
     app.persist = false;
     app.load_comtrade_path(path);
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_loading();
         if !app.docs.is_empty() {
             app.track_settings();
             return app;
+        }
+        if app.loading.is_empty() {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -213,7 +216,7 @@ fn a_formula_over_an_inverted_formula_channel_keeps_its_values() {
             assert!(d.recompute_with_batch().is_none());
             was = d.computed.iter().map(|c| c.samples.clone()).collect();
         });
-        let now: Vec<Vec<f64>> = app.docs[0].computed.iter().map(|c| c.samples.clone()).collect();
+        let now: Vec<_> = app.docs[0].computed.iter().map(|c| c.samples.clone()).collect();
         assert_eq!(now, was, "inverted {invert}, without DC {no_dc}");
     }
 }

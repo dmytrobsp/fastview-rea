@@ -10,6 +10,13 @@ use eframe::egui::{self, Modifiers, PointerButton, Pos2, Rect, Vec2};
 /// The time from one frame to the next, in seconds.
 const STEP: f64 = 0.05;
 
+/// The turns of a loop that waits for another thread, a sleep in each: as many as it takes, for a busy machine is slow. They
+/// end after ten minutes, so that what never comes fails the test and does not hang it.
+pub fn patience() -> impl Iterator<Item = ()> {
+    let start = std::time::Instant::now();
+    std::iter::from_fn(move || (start.elapsed() < std::time::Duration::from_secs(600)).then_some(()))
+}
+
 /// The application with the demo record, opened by its command. `App::new` leaves `persist` off, so nothing reaches the
 /// user's settings.
 pub fn demo_app() -> App {
@@ -195,7 +202,7 @@ pub fn plane_app(n: PlaneChans) -> App {
     let mut add = |name: String, unit: &str, color: usize, at: &dyn Fn(usize) -> Complex64, circle: bool| {
         let z: Vec<Complex64> = (0..len).map(at).collect();
         let mut c = crate::app::Computed::new(name, "Ua".into(), z.iter().map(|z| z.re).collect(), crate::theme::PHASE[color % 3]);
-        (c.unit, c.on_circle, c.phasors) = (unit.into(), circle, Some(z));
+        (c.unit, c.on_circle, c.phasors) = (unit.into(), circle, Some(z.into()));
         d.computed.push(c);
     };
     let phase = |k: usize| (["AB", "BC", "CA"][k % 3], k / 3 + 1);

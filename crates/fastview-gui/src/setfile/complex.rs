@@ -42,6 +42,15 @@ const RELEASE: &str = "Release";
 const VALUES: &str = "0.12";
 /// In a channel of a group: `true`, the numbers of the file are primary ones, which a revision 1991 file does not say.
 const PRIMARY_FILE: &str = "PrimaryFile";
+/// In a channel of a group that was shown in ADC counts: the step and the offset of its numbers then, when the file has it on
+/// another scale (#664).
+const COUNTS: [&str; 2] = ["CountStep", "CountOffset"];
+/// In a channel or a formula of a group that was shown without its DC part: that part, for a merge that adds time to the record
+/// changes the mean of all of it.
+const MEAN: &str = "Mean";
+/// In a channel of a group: `true`, it had a complex value of its own. Without it the formulas over it cannot be worked out: the
+/// phasor of its samples is another one.
+const VECTOR: &str = "Vector";
 
 /// What a save makes of a channel with a complex value of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -82,6 +91,9 @@ struct Worked {
     /// [`ROUNDED`] and [`LIMIT`] of its formula.
     rounded: Option<Distance>,
     limit: f64,
+    /// What the file has for 0 where the channel's scale has no number for it: the time that a merge has added to one that
+    /// hardly changes (#634); no number where it has.
+    zero: f64,
     values: Vec<f64>,
     complex: Vec<Complex64>,
 }
@@ -148,7 +160,7 @@ impl Doc {
 
     /// The complex values that the formula channels would have if no channel had a skew; none of another channel, nor from the first
     /// formula on that fails.
-    fn phasors_without_skew(&self) -> Vec<Option<Vec<Complex64>>> {
+    fn phasors_without_skew(&self) -> Vec<Option<fvb_core::Series<Complex64>>> {
         let mut flat = self.flagged.clone();
         flat.analog.iter_mut().for_each(|c| c.skew = self.osc.common_skew);
         let mut all = vec![None; self.computed.len()];
@@ -191,11 +203,31 @@ impl Doc {
         z.iter().zip(&of_samples).any(|(a, b)| a.is_finite() != b.is_finite() || (a - b).norm() > 1e-6 * peak)
     }
 
+    /// Those of the channels `all` ([`Doc::complex_formulas`]) whose angle is used, and may be wanted as channels of its own
+    /// (#602): a product or a quotient of channels, a power, an impedance, by way of another computed channel too; one on a
+    /// vector or a circle diagram ([`Doc::vectors_elsewhere`]); and one whose angle a single channel loses. Not a plain sum
+    /// like `Ua+1`, where a number turns the phasor.
+    pub(super) fn angle_used(&self, all: &[usize]) -> Vec<usize> {
+        let lost = self.formula_lost(all);
+        let used = |j: usize| {
+            let c = &self.computed[j];
+            let unit = units::normalize(c.unit.trim()).unit;
+            matches!(unit.as_str(), "Ohm" | "VA" | "W" | "var")
+                || c.on_vector
+                || c.on_circle
+                || lost.contains(&j)
+                || self.vectors_elsewhere.contains(&c.name)
+                || self.sources(&[j]).iter().any(|k| matches!(k, ChanKey::Computed(j) if fvb_core::expr::multiplies_channels(&self.computed[*j].formula)))
+        };
+        all.iter().copied().filter(|&j| used(j)).collect()
+    }
+
     /// Those of the channels `complex` that no formula can give their complex value in a new record: one that has only its
-    /// values left ([`Computed::kept`]), or that is over such a one.
+    /// values left ([`Computed::kept`]), or that is over such a one or over a channel that loses its own ([`Doc::orphans`]).
     pub(super) fn formula_lost(&self, complex: &[usize]) -> Vec<usize> {
         let dead: Vec<usize> = complex.iter().copied().filter(|&j| self.computed[j].kept).collect();
-        let over = |j: usize| self.sources(&[j]).iter().any(|k| matches!(k, ChanKey::Computed(d) if dead.contains(d)));
+        let orphans = self.orphans();
+        let over = |j: usize| self.sources(&[j]).iter().any(|k| matches!(k, ChanKey::Computed(d) if dead.contains(d)) || matches!(k, ChanKey::Analog(i) if orphans.contains(i)));
         complex.iter().copied().filter(|&j| over(j)).collect()
     }
 
@@ -207,12 +239,20 @@ impl Doc {
             return Vec::new();
         }
         let keys = self.file_keys();
+        // (A copy has its angle from the formula of its original, which may be gone itself.)
+        let of_file = self.places_in_file();
+        let copies: Vec<(usize, (String, i32))> = (0..self.osc.analog.len()).filter_map(|i| Some((i, of_file.get(&self.chans[i].copying.of?)?.clone()))).collect();
         let mut lost: Vec<usize> = Vec::new();
         for g in self.complex_groups().iter().flat_map(|g| numbered(g, "")) {
             let dead = dead_formulas(g, &keys, &lost);
-            lost.extend(numbered(g, "Formula").zip(dead).filter(|(_, dead)| *dead).filter_map(|(f, _)| place_of(f, &keys)));
+            for f in numbered(g, "Formula").zip(dead).filter(|(_, dead)| *dead).map(|(f, _)| f) {
+                let of = (f.get_str("File", ""), f.get_int("Nth", 0));
+                // (One that had none already takes none with it: what is over it was worked out from its samples.)
+                lost.extend(place_of(f, &keys).into_iter().chain(copies.iter().filter(|c| c.1 == of).map(|c| c.0)).filter(known));
+            }
         }
-        lost.retain(known);
+        lost.sort_unstable();
+        lost.dedup();
         lost
     }
 
@@ -262,15 +302,22 @@ impl Doc {
 
     /// The names of the channels the question of Save As is about, a few of them, and of those that lose their angle as
     /// one channel.
-    /// (`all`: [`Doc::complex_formulas`].)
-    pub(super) fn complex_names(&self, all: &[usize]) -> [String; 2] {
+    /// (`asked`: [`Doc::angle_used`] of them, `all`: [`Doc::complex_formulas`].)
+    pub(super) fn complex_names(&self, asked: &[usize], all: &[usize]) -> [String; 2] {
         let computed = |list: Vec<usize>| list.into_iter().map(|j| self.computed[j].name.clone()).collect::<Vec<_>>();
         let own: Vec<String> = self.orphans().into_iter().map(|i| self.osc.analog[i].id.clone()).collect();
-        [all.to_vec(), self.formula_lost(all)].map(|list| some_of(computed(list).into_iter().chain(own.iter().cloned())))
+        [asked.to_vec(), self.formula_lost(all)].map(|list| some_of(computed(list).into_iter().chain(own.iter().cloned())))
+    }
+
+    /// Whether the settings' formulas give the very curves of their channels: after a merge, or in a type that rounds what they
+    /// are over, they are only near, and may not be in another type.
+    pub(super) fn groups_are_exact(&self) -> bool {
+        groups_of(&self.set.tree).iter().all(|g| !g.get_bool(MERGED, false) && numbered(g, "Formula").all(|f| !f.attrs.contains_key(ROUNDED)))
     }
 
     /// Whether an angle is worked out from one of the record's channels that `anew` tells of, or from a channel that has only
-    /// values: of the computed channels `complex`, and of those that the settings' formulas give.
+    /// values, or is that of a channel that it tells of: of the computed channels `complex`, and of those that the settings'
+    /// formulas give.
     pub(super) fn angles_are_over(&self, complex: &[usize], anew: &dyn Fn(usize) -> bool) -> bool {
         let corrected = usize::try_from(self.osc.freq_sel).ok().and_then(|s| freqcorr::ordered(&self.osc).get(s.checked_sub(1)?).copied());
         let of_computed = !complex.is_empty()
@@ -282,7 +329,8 @@ impl Doc {
                 }));
         let keys = self.file_keys();
         let of_settings = || groups_of(&self.set.tree).into_iter().flat_map(|g| g.children).filter(|(name, _)| !name.starts_with("Formula")).filter_map(|(_, n)| place_of(&n, &keys)).any(|i| i < self.osc.analog.len() && anew(i));
-        of_computed || of_settings()
+        let of_own = || (0..self.osc.analog.len()).any(|i| self.osc.analog[i].known_phasors().is_some() && anew(i));
+        of_computed || of_own() || of_settings()
     }
 
     /// The channels the computed ones `made` are worked out from, by way of other computed ones too, with those and
@@ -342,6 +390,15 @@ impl Doc {
                     c.set_str("PrimaryMul", &format!("{:?}", a.primary));
                     c.set_str("SecondaryMul", &format!("{:?}", a.secondary));
                     c.set_bool("PrimaryValues", v.primary);
+                    if a.known_phasors().is_some() {
+                        c.set_bool(VECTOR, true);
+                    }
+                    if v.adc_counts {
+                        put_scale(c, a);
+                    }
+                    if let Some(m) = self.dc_mean.get(i).filter(|_| v.remove_dc) {
+                        c.set_str(MEAN, &format!("{:?}", if v.adc_counts { m.1 } else { m.0 }));
+                    }
                 }
                 ChanKey::Digital(d) => {
                     c.set_bool("Discrete", true);
@@ -367,6 +424,9 @@ impl Doc {
             }
             f.set_str("Formula", &c.formula);
             f.set_int("ShowFlags", shown_flags(c.invert, c.remove_dc, false));
+            if c.remove_dc {
+                f.set_str(MEAN, &format!("{:?}", fvb_core::gaps::period_mean(&c.raw, self.computed_period(j), &c.gaps.values)));
+            }
             if let Some((_, i, limit)) = made.iter().find(|m| m.0 == j) {
                 put_place(f, place(keys, *i));
                 if let Some(l) = limit {
@@ -404,11 +464,38 @@ pub(super) fn give_angles(t: &SetTree, osc: &mut Oscillogram, keys: &[String]) {
             for w in evaluate(&g, osc, keys, as_0_11, None) {
                 let c = &osc.analog[w.at];
                 if c.angle == Angle::Unknown && fits(&osc.format, c, &w, g.get_bool(MERGED, false), w.rounded) {
-                    osc.analog[w.at].angle = Angle::Series(Arc::new(w.complex));
+                    let at = w.at;
+                    osc.analog[at].angle = Angle::Series(Arc::new(complex_of(&osc.format, c, w, g.get_bool(MERGED, false), false)));
                 }
             }
         }
     }
+}
+
+/// The complex values of `w` for its channel `c`. In the time that a merge has added there is no signal, whatever the formula
+/// gives there (`Ua*0+5` gives 5). And where a curve that only is near its formula is far from it for once, by more than a part
+/// ([`OTHER`]) of it and the middle one, the formula's value is not that of the curve, nor is its angle.
+fn complex_of(format: &str, c: &comtrade::AnalogChannel, mut w: Worked, merged: bool, settled: bool) -> Vec<Complex64> {
+    let mut complex = std::mem::take(&mut w.complex);
+    for (_, z) in complex.iter_mut().enumerate().filter(|(k, _)| merged && silent(c, &w, *k)) {
+        *z = Complex64::default();
+    }
+    if merged || w.rounded.is_some() || settled {
+        let step = file_step(format, c);
+        let middle = middle_of(c, |k| !stands(c, &w, step, k)).unwrap_or(0.0);
+        let other = |k: usize| {
+            let (x, v) = (c.samples[k], w.values.get(k).copied().unwrap_or(f64::NAN));
+            !stands(c, &w, step, k) && !(merged && silent(c, &w, k)) && (x - v).abs() > step + OTHER * (x.abs() + middle)
+        };
+        (0..complex.len()).filter(|&k| other(k)).for_each(|k| complex[k] = Complex64::new(f64::NAN, f64::NAN));
+    }
+    complex
+}
+
+/// Whether sample `k` of `c` in a merged record is what stands for no signal, and its formula gives something else.
+fn silent(c: &comtrade::AnalogChannel, w: &Worked, k: usize) -> bool {
+    let x = c.samples[k];
+    (x == 0.0 || x == w.zero) && w.values.get(k).is_some_and(|v| v.is_finite() && v.abs() > c.step().abs() && *v != x)
 }
 
 /// Whether a channel of group `g` without a phasor may have a curve that the formulas give, worked out `as_0_11` or not, by the
@@ -501,7 +588,7 @@ pub(super) fn settle_angles(t: &mut SetTree, osc: &mut Oscillogram, keys: &[Stri
                     continue;
                 }
                 if fits(&osc.format, c, &w, merged, None) {
-                    settle(t, osc, keys, nth, w, None);
+                    settle(t, osc, keys, (nth, merged), w, None);
                 } else {
                     worked.push(w);
                 }
@@ -510,19 +597,20 @@ pub(super) fn settle_angles(t: &mut SetTree, osc: &mut Oscillogram, keys: &[Stri
         for w in worked {
             let c = &osc.analog[w.at];
             if c.angle == Angle::Unknown {
-                if let Some(d) = distance(&osc.format, c, &w) {
-                    settle(t, osc, keys, nth, w, Some(d));
+                if let Some(d) = distance(&osc.format, c, &w, merged) {
+                    settle(t, osc, keys, (nth, merged), w, Some(d));
                 }
             }
         }
     }
 }
 
-/// The channel worked out as `w` by the group at `nth` has its complex values, and the settings its distance, if any.
-fn settle(t: &mut SetTree, osc: &mut Oscillogram, keys: &[String], nth: usize, w: Worked, rounded: Option<Distance>) {
-    osc.analog[w.at].angle = Angle::Series(Arc::new(w.complex));
+/// The channel worked out as `w` by the group at `nth`, of a `merged` record or not, has its complex values, and the settings its distance, if any.
+fn settle(t: &mut SetTree, osc: &mut Oscillogram, keys: &[String], (nth, merged): (usize, bool), w: Worked, rounded: Option<Distance>) {
+    let at = w.at;
+    osc.analog[at].angle = Angle::Series(Arc::new(complex_of(&osc.format, &osc.analog[at], w, merged, rounded.is_some())));
     let node = t.sections.get_mut("Oscillogram").and_then(|o| o.children.get_mut(GROUPS)).and_then(|g| g.children.get_mut(&(nth + 1).to_string()));
-    let formulas = node.into_iter().flat_map(|g| g.children.iter_mut()).filter(|(name, n)| name.starts_with("Formula") && place_of(n, keys) == Some(w.at));
+    let formulas = node.into_iter().flat_map(|g| g.children.iter_mut()).filter(|(name, n)| name.starts_with("Formula") && place_of(n, keys) == Some(at));
     for (_, n) in formulas {
         match rounded {
             Some(d) => n.set_str(ROUNDED, &d.text()),
@@ -639,26 +727,56 @@ pub(super) fn rekey_groups(node: &mut SetNode, new_of: &dyn Fn(&str) -> Option<S
     }
 }
 
+fn put_scale(n: &mut SetNode, c: &comtrade::AnalogChannel) {
+    for (key, v) in COUNTS.into_iter().zip([c.step(), c.offset()]) {
+        n.set_str(key, &format!("{v:?}"));
+    }
+}
+
+/// The groups say themselves on which scale the channels `analog` were that are in ADC counts there, for a file that has them on
+/// another one. One that says it already has been through such a file.
+pub(super) fn note_scales(t: &mut SetTree, keys: &[String], analog: &[comtrade::AnalogChannel]) {
+    let groups = t.sections.get_mut("Oscillogram").and_then(|o| o.children.get_mut(GROUPS));
+    for (_, n) in groups.into_iter().flat_map(|g| g.children.values_mut()).flat_map(|g| g.children.iter_mut()).filter(|(name, _)| name.starts_with("Channel")) {
+        let counts = n.get_int("ShowFlags", 0) as u32 & flag::ADC != 0 && !n.get_bool("Discrete", false) && !n.attrs.contains_key(COUNTS[0]);
+        if let Some(c) = place_of(n, keys).and_then(|i| analog.get(i)).filter(|_| counts) {
+            put_scale(n, c);
+        }
+    }
+}
+
 fn shown_flags(invert: bool, remove_dc: bool, adc: bool) -> i32 {
     let bit = |on: bool, b: u32| if on { b } else { 0 };
     (bit(invert, flag::INVERT) | bit(remove_dc, flag::REMOVE_DC) | bit(adc, flag::ADC)) as i32
 }
 
 /// Whether the values of `w` are the samples of `c` but for the steps of a file of `format`. In a `merged` record the curve is what the
-/// merge put between its samples, not what the formula gives there: they agree at most of the times. `rounded`: so they do
-/// at that distance ([`settle_angles`]).
+/// merge put between its samples, not what the formula gives there: they agree at most of the times, each within a part of the
+/// value itself and the middle one of all: of the largest it would allow anything beside a peak (#617). `rounded`: so they
+/// do at that distance ([`settle_angles`]). The time that the merge has added says nothing ([`silent`]).
 fn fits(format: &str, c: &comtrade::AnalogChannel, w: &Worked, merged: bool, rounded: Option<Distance>) -> bool {
     if c.samples.len() != w.values.len() {
         return false;
     }
-    let n = w.values.len();
-    if rounded.is_some_and(|d| d.is(&distances(format, c, w))) {
+    // (0.11.0 counted that time too.)
+    if rounded.is_some_and(|d| d.is(&distances(format, c, w, false)) || merged && d.is(&distances(format, c, w, true))) {
         return true;
     }
     let step = file_step(format, c);
-    let near = if merged { NEAR * c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())) } else { 0.0 };
-    let off = c.samples.iter().zip(&w.values).enumerate().filter(|(k, (&x, &v))| !same(c, w, step, near, (*k, x, v))).count();
-    off <= if merged { n / 4 } else { 0 }
+    // (What stands for no value is none of them: the limit of an impedance would make everything near.)
+    let middle = if merged { middle_of(c, |k| !stands(c, w, step, k)).unwrap_or(0.0) } else { 0.0 };
+    let near = |x: f64| if merged { NEAR * (x.abs() + middle) } else { 0.0 };
+    let off = |(k, (&x, &v)): &(usize, (&f64, &f64))| !same(c, w, step, near(x), (*k, x, v));
+    let all = || c.samples.iter().zip(&w.values).enumerate();
+    if !merged {
+        return !all().any(|s| off(&s));
+    }
+    let (mut said, mut far) = (0, 0);
+    for s in all().filter(|s| !silent(c, w, s.0) && !stands(c, w, step, s.0)) {
+        said += 1;
+        far += usize::from(off(&s));
+    }
+    far <= said / 4
 }
 
 /// Whether sample `k` of `c`, which is `x`, is the value `v` that `w` has there, but for a `step` of the file and `near`.
@@ -669,7 +787,7 @@ fn same(c: &comtrade::AnalogChannel, w: &Worked, step: f64, near: f64, (k, x, v)
 /// Whether sample `k` of `c` says nothing of the formula of `w`: one is missing, or stands for a missing one, the limit or 0.
 fn stands(c: &comtrade::AnalogChannel, w: &Worked, step: f64, k: usize) -> bool {
     let x = c.samples[k].abs();
-    c.is_missing(k) || x >= w.limit - step || !w.values[k].is_finite() && x <= step
+    c.is_missing(k) || x >= w.limit - step || !w.values[k].is_finite() && x <= step || (!w.values[k].is_finite() || w.values[k] == 0.0) && c.samples[k] == w.zero
 }
 
 /// How far from its value a sample of `c` may be in a file of `format`. (A FLOAT32 file holds the whole numbers of a channel
@@ -679,35 +797,56 @@ fn file_step(format: &str, c: &comtrade::AnalogChannel) -> f64 {
     if single { 0.0 } else { c.step().abs() }
 }
 
-/// How far the values of `w` are from the samples of `c`, each beyond the steps of a file of `format`, as a part of the sample and
-/// the middle one of all; of the samples that have a value ([`stands`]).
-fn distances(format: &str, c: &comtrade::AnalogChannel, w: &Worked) -> Vec<f64> {
-    let step = file_step(format, c);
-    let mut sizes: Vec<f64> = c.samples.iter().enumerate().filter(|(k, v)| !c.is_missing(*k) && **v != 0.0).map(|(_, v)| v.abs()).collect();
+/// The middle one of the magnitudes of `c` that are not 0.
+fn middle(c: &comtrade::AnalogChannel) -> f64 {
+    middle_of(c, |_| true).unwrap_or(1.0)
+}
+
+/// [`middle`] of the samples that `counts` says; `None` where all of them are 0.
+fn middle_of(c: &comtrade::AnalogChannel, counts: impl Fn(usize) -> bool) -> Option<f64> {
+    let mut sizes: Vec<f64> = c.samples.iter().enumerate().filter(|(k, v)| !c.is_missing(*k) && **v != 0.0 && counts(*k)).map(|(_, v)| v.abs()).collect();
     let mid = sizes.len() / 2;
-    let middle = if sizes.is_empty() { 1.0 } else { *sizes.select_nth_unstable_by(mid, f64::total_cmp).1 };
+    (!sizes.is_empty()).then(|| *sizes.select_nth_unstable_by(mid, f64::total_cmp).1)
+}
+
+/// How far the values of `w` are from the samples of `c`, each beyond the steps of a file of `format`, as a part of the sample and
+/// the middle one of all; of the samples that have a value ([`stands`]), in a `merged` record those with a signal ([`silent`]).
+fn distances(format: &str, c: &comtrade::AnalogChannel, w: &Worked, merged: bool) -> Vec<f64> {
+    let step = file_step(format, c);
+    let middle = middle(c);
     let one = |(_, (&x, &v)): (usize, (&f64, &f64))| if v.is_finite() { ((x - v).abs() - step - 1e-6 * x.abs()).max(0.0) / (x.abs() + middle) } else { f64::INFINITY };
-    c.samples.iter().zip(&w.values).enumerate().filter(|(k, _)| !stands(c, w, step, *k)).map(one).collect()
+    c.samples.iter().zip(&w.values).enumerate().filter(|(k, _)| !stands(c, w, step, *k) && !(merged && silent(c, w, *k))).map(one).collect()
 }
 
 /// The distance of the values of `w` from the samples of `c`, unless more than a few of them are farther than [`APART`].
-fn distance(format: &str, c: &comtrade::AnalogChannel, w: &Worked) -> Option<Distance> {
+fn distance(format: &str, c: &comtrade::AnalogChannel, w: &Worked, merged: bool) -> Option<Distance> {
     if w.values.len() != c.samples.len() {
         return None;
     }
-    let mut all = distances(format, c, w);
+    let mut all = distances(format, c, w, merged);
     let at = all.len().checked_sub(1 + all.len() / (2 * FAR_ONES))?;
     let near = *all.select_nth_unstable_by(at, f64::total_cmp).1 * 1.01 + 1e-9;
     let d = Distance { near, off: all.iter().filter(|x| **x > near).count(), most: all.iter().copied().fold(0.0, f64::max) };
-    (near <= APART && d.off <= all.len() / FAR_ONES).then_some(d)
+    // (What is noted goes by all there is, as 0.11.0 has it. Where much of that is the limit of an impedance, everything is near
+    // beside it: the samples that say something tell.)
+    let step = file_step(format, c);
+    let level = middle_of(c, |k| !stands(c, w, step, k)).unwrap_or(0.0);
+    let apart = |k: usize| {
+        let (x, v) = (c.samples[k], w.values[k]);
+        !stands(c, w, step, k) && !(merged && silent(c, w, k)) && (!v.is_finite() || (x - v).abs() > step + 1e-6 * x.abs() + APART * (x.abs() + level))
+    };
+    let others = (0..c.samples.len()).filter(|&k| apart(k)).count();
+    (near <= APART && d.off.max(others) <= all.len() / FAR_ONES).then_some(d)
 }
 
 /// One of so many samples may be farther: a quotient has poles where the current is nearly zero.
 const FAR_ONES: usize = 20;
 /// A formula whose values are farther than this from the curve is not told to be its own.
 const APART: f64 = 0.05;
-/// How far from a merged curve a formula's value may be, of the largest one.
+/// How far from a merged curve a formula's value may be, of its own value and the middle one.
 const NEAR: f64 = 0.02;
+/// Farther than this a value is another one.
+const OTHER: f64 = 0.25;
 
 /// The channels of group `g` over the record `osc` with the section keys `keys`, over its first samples only where `begin` says
 /// how many. What cannot be worked out is left out.
@@ -719,7 +858,8 @@ fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, begi
 }
 
 fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, begin: Option<usize>, out: &mut Vec<Worked>) -> Option<()> {
-    let dead = dead_formulas(g, keys, &[]);
+    let without = |n: &SetNode| place_of(n, keys).filter(|&i| n.get_bool(VECTOR, false) && osc.analog.get(i).is_some_and(|c| c.known_phasors().is_none()));
+    let dead = dead_formulas(g, keys, &numbered(g, "Channel").filter_map(without).collect::<Vec<_>>());
     if dead.iter().all(|d| *d) {
         return None;
     }
@@ -737,7 +877,8 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, begi
     rec.rate_r = f64::from(g.get_int("Rate", osc.rate_r as i32));
     rec.analog.clear();
     rec.digital.clear();
-    let (mut views, mut inverted) = (Vec::new(), Vec::new());
+    let (mut views, mut inverted, mut means) = (Vec::new(), Vec::new(), Vec::new());
+    let mean_of = |n: &SetNode| n.attrs.get(MEAN).and_then(|m| m.parse::<f64>().ok()).filter(|m| m.is_finite());
     let correction = g.child("Correction").and_then(|n| place_of(n, keys)).filter(|&i| i < na);
     let mut corrected = None;
     for n in numbered(g, "Channel") {
@@ -754,6 +895,9 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, begi
         c.id = n.get_str("Name", "");
         (c.primary, c.secondary) = (n.get_str("PrimaryMul", "1").parse().ok()?, n.get_str("SecondaryMul", "1").parse().ok()?);
         c.is_primary |= n.get_bool(PRIMARY_FILE, false);
+        if let [Some(step), Some(offset)] = COUNTS.map(|k| n.attrs.get(k).and_then(|v| v.parse::<f64>().ok())) {
+            (c.a, c.b, c.unit_mult) = (step, offset, 1.0);
+        }
         if let Some(unit) = n.attrs.get("Unit") {
             let k = units::normalize(unit).mult;
             c.samples.iter_mut().for_each(|v| *v /= k);
@@ -762,6 +906,7 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, begi
         if correction == Some(at) {
             corrected = Some(rec.analog.len());
         }
+        means.extend(mean_of(n).map(|m| (rec.analog.len(), m)));
         rec.analog.push(c);
         views.push((f, n.get_bool("PrimaryValues", false)));
     }
@@ -786,6 +931,7 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, begi
         d.dig_mut(i).invert = inv;
     }
     d.flag_channels();
+    means.into_iter().for_each(|(i, m)| d.flag_with_mean(i, m));
     if let Some(n) = begin {
         // (The DC part of a channel is the whole record's, which the flags have taken off by now.)
         d.keep_beginning(n);
@@ -810,12 +956,15 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, begi
                 complex = new.phasor_gaps.blanked(&complex, none);
             }
             let rounded = n.attrs.get(ROUNDED).and_then(|d| Distance::read(d)).filter(|d| d.near <= APART);
-            out.push(Worked { at, rounded, limit, values: new.samples.iter().map(|v| (v * k).clamp(-limit, limit)).collect(), complex });
+            out.push(Worked { at, rounded, limit, zero: comtrade::beyond_zero(osc, &osc.analog[at]), values: new.samples.iter().map(|v| (v * k).clamp(-limit, limit)).collect(), complex });
         }
-        let mut c = Computed::new(name.clone(), formula, Vec::new(), eframe::egui::Color32::BLACK);
+        let mut c = Computed::new(name.clone(), formula, Default::default(), eframe::egui::Color32::BLACK);
         let f = n.get_int("ShowFlags", 0) as u32;
         (c.invert, c.remove_dc) = (f & flag::INVERT != 0, f & flag::REMOVE_DC != 0);
-        let (samples, phasors) = c.flagged(&new.samples, new.phasors.as_deref(), period, &new.gaps);
+        let (mut samples, phasors) = c.flagged(&new.samples, new.phasors.as_ref(), period, &new.gaps);
+        if let Some(m) = mean_of(n).filter(|_| c.remove_dc) {
+            samples = new.samples.iter().map(|x| if c.invert { m - x } else { x - m }).collect();
+        }
         for name in std::iter::once(name).chain(n.attrs.get("Key").cloned()) {
             done.push(ComputedChannel { name, samples: samples.clone(), phasors: phasors.clone(), ..new.clone() });
         }

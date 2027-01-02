@@ -664,6 +664,12 @@ status-image-preparing = Preparing the image…
 
 status-load-first = Load a record first.
 
+# After an undo or a redo: the channels that got other names, as «Ub» → «Ub_2», a comma between them.
+status-renamed = Renamed, as another channel has the name: { $names }
+
+# An undo or a redo of a rename that is not done: the name has a quote mark or an open bracket in it.
+status-name-kept = The channel keeps its name: formulas that use it could not say the other one.
+
 status-image-saved = Image saved: { $path }
 
 status-image-error = Error saving the image: { $error }
@@ -1390,6 +1396,11 @@ btn-one-channel = One channel
 btn-two-channels = Two channels
 btn-next = Next…
 
+# While a long record is saved (saving-title) or a choice of the window is looked into (save-checking-title): the titles of the small window with the bar and btn-cancel. error-save-stopped: the save broke off by a fault of the program.
+saving-title = Saving the oscillogram
+save-checking-title = Checking before the save
+error-save-stopped = The save broke off by a fault of the program
+
 # The tips of a choice that is off.
 save-tip-2013 = Only in the 2013 standard
 save-tip-times = Such a file cannot give the times of this record's samples
@@ -1423,10 +1434,13 @@ save-note-beforehand = FLOAT32 is chosen because { $format } has no room for the
 save-note-rounded = Channels rounded: { $count }. The error is up to { $part } % of the channel's range.
 save-note-digits = Channels rounded: { $count }. FLOAT32 has 7 significant digits.
 save-note-counts = Channels shown in ADC counts ({ $names }) will have other counts: they get a new scale in the file.
-save-note-no-angle = The angle of { $names } is not kept: the currents and voltages they are computed from are rounded too much in this format.
+save-note-no-angle = The angle of { $names } is not kept: the currents and voltages they are computed from change too much in this format (rounding, or what stands for missing data).
+save-note-angle-merged = The angle of { $names } is not kept: after the merge their curve is not the one their formula gives.
 save-note-missing = The 1991 standard does not mark missing data: the value before it stands there.
 save-note-ratios = The 1991 standard has no transformer ratios: they are not in the file.
 save-note-zone = Only the 2013 standard has the time zone: it is not in the file.
+# Channels whose names read alike in the code page shown. $names: some of them by commas, each as "the name shown → its name in the file".
+save-note-alike = In the code page shown, some channels have the same name. Such channels get other names in the file: { $names }. The program shows them as now.
 save-note-newer = Older programs may not open such a file.
 save-note-lost = There is no formula any more for { $names }: channels they were computed from have been deleted. With “One channel” their angle is lost.
 
@@ -1781,6 +1795,8 @@ ffield-unk = Uнк:
 # The formula dialog: messages and the entries of a channel list that are not channels.
 formula-msg-bad-name = Invalid channel name.
 formula-msg-name-taken = A channel with this name already exists.
+formula-msg-name-in-file = Another channel of the record has this name in the file: renamed, deleted, or in another code page.
+formula-msg-name-alike = The name differs from «{ $name }» in the letter case alone, which formulas do not tell apart.
 formula-no-params = There are no parameters
 formula-not-counted = Not counted
 formula-not-used = Not used
@@ -1845,6 +1861,8 @@ error-cfg-analog-count = The number of analog channels in the .cfg file cannot b
 error-bad-dat = The data of the .dat file cannot be read
 # Save As: $error is the reason in a few words. The program adds the file to the line.
 error-new-record-unread = The files of the new record were written, but it could not be read ({ $error }). The tab still has the record from before.
+# Save As onto a file that is open in another tab, which is refused; the file dialog opens again. $file is the file, $tab the title of the tab.
+error-save-onto-open-file = The file { $file } is open in another tab (“{ $tab }”). Choose another name, or close that tab first.
 # A failed save. The first line is $error, the system's reason, and the program adds the file to that line; then: the file $name could not be given its old contents back, which are in the file $kept beside it.
 error-old-file-kept =
     { $error }

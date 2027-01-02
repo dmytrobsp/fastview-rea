@@ -36,7 +36,7 @@ pub(super) fn archived(app: &mut App, to: &Path) -> Vec<u8> {
     answer.send(Some((to.to_path_buf(), None))).unwrap();
     app.dispatch(Command::Archive);
     let ctx = egui::Context::default();
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_sysdlg(&ctx);
         if !app.sysdlg_busy() {
             return std::fs::read(to).unwrap_or_else(|e| panic!("{e}: {:?}", app.dlg.alert()));
@@ -108,7 +108,7 @@ fn looks(d: &Doc) -> BTreeMap<String, (String, Vec<f64>)> {
             "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
             (v.visible, v.invert, v.remove_dc), v.mode, v.color, v.height, v.name_color, v.name_style, window(v.window, 1.0), v.stats, (v.on_freq, v.on_vector, v.on_circle), group(ChanKey::Analog(i))
         );
-        out.insert(a.id.clone(), (text, a.samples.clone()));
+        out.insert(a.id.clone(), (text, a.samples.to_vec()));
     }
     for (j, v) in d.computed.iter().enumerate() {
         let m = fvb_core::units::normalize(v.unit.trim()).mult;
@@ -207,7 +207,10 @@ fn check(app: &App, b: &App, merged: Option<f64>, tag: &str) {
     let plain = |d: &Doc| {
         let mut t = d.set.tree.clone();
         d.store_settings(&mut t, false);
-        t.section_mut("Oscillogram").attrs.remove("SavedFor");
+        // (The code page is compared by itself: of a record in KOI8-R the archive has to say it.)
+        for attr in ["SavedFor", "CodepageEnc"] {
+            t.section_mut("Oscillogram").attrs.remove(attr);
+        }
         // (The comments are compared by themselves: an open turns the order of the marks round.)
         t.sections.remove("Comments");
         // (Each element gets its name among its attributes when it is read.)
@@ -440,6 +443,82 @@ fn a_failed_archive_leaves_the_old_one() {
     assert!(archived(&mut app, &zip).starts_with(b"PK") && app.dlg.alert().is_none());
 }
 
+/// The command «Архів осцилограми (.zip)» with each of `answers` given to the next dialog or question, until nothing more is asked.
+fn archive_answering(app: &mut App, answers: &[Option<&Path>]) {
+    let (_guard, answer) = crate::sysdlg::testing::gate();
+    answer.send(answers[0].map(|p| (p.to_path_buf(), None))).unwrap();
+    app.dispatch(Command::Archive);
+    let ctx = egui::Context::default();
+    let mut left = answers[1..].iter();
+    for a in left.by_ref() {
+        // (The next one is asked for while this one's answer is taken.)
+        crate::sysdlg::testing::next().send(a.map(|p| (p.to_path_buf(), None))).unwrap();
+        answered(app, &ctx, true);
+    }
+    answered(app, &ctx, false);
+}
+
+/// The dialog under way has its answer; `more`: and another one is asked for.
+fn answered(app: &mut App, ctx: &egui::Context, more: bool) {
+    for _ in crate::testkit::patience() {
+        app.poll_sysdlg(ctx);
+        let waits = crate::sysdlg::testing::ANSWER.lock().unwrap().is_some();
+        if if more { !waits } else { !app.sysdlg_busy() } {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("the dialog did not answer");
+}
+
+/// #689: an archive goes into a `.zip` only, whatever name the dialog gives: never in the place of the record's own file, nor of an
+/// archive that the dialog has not asked about.
+#[test]
+fn an_archive_is_a_zip_and_never_a_records_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let was = listing(dir.path());
+    for name in ["rec.cfg", "rec.dat", "rec"] {
+        let (to, zip) = (dir.path().join(name), dir.path().join(format!("{name}.zip")));
+        archive_answering(&mut app, &[Some(&to)]);
+        let mut now = listing(dir.path());
+        let made = now.remove(&format!("{name}.zip")).unwrap_or_else(|| panic!("no archive for {name}"));
+        assert!(made.starts_with(b"PK") && app.status.contains(&format!("{name}.zip")), "{}", app.status);
+        assert!(now == was, "{name}: nothing else is written");
+        // One that is there is asked about: no goes back to the dialog, where nothing is chosen then.
+        std::fs::write(&zip, "the old one").unwrap();
+        archive_answering(&mut app, &[Some(&to), None, None]);
+        assert_eq!(std::fs::read(&zip).unwrap(), b"the old one");
+        archive_answering(&mut app, &[Some(&to), Some(&to)]);
+        assert!(std::fs::read(&zip).unwrap().starts_with(b"PK"));
+        std::fs::remove_file(&zip).unwrap();
+    }
+    // (By any spelling.)
+    let zip = dir.path().join("rec.ZIP");
+    archive_answering(&mut app, &[Some(&zip)]);
+    assert!(listing(dir.path()).contains_key("rec.ZIP"));
+}
+
+/// #689: after an archive that failed the status line does not tell of the one before.
+#[test]
+fn a_failed_archive_is_not_told_as_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let out = tempfile::tempdir().unwrap();
+    let zip = out.path().join("the.zip");
+    archived(&mut app, &zip);
+    assert!(app.status.contains("the.zip"));
+    crate::recfiles::FULL_AFTER.set(Some(1000));
+    archived(&mut app, &zip);
+    crate::recfiles::FULL_AFTER.set(None);
+    assert_eq!((app.status.as_str(), app.dlg.alerts.len()), ("", 1));
+    archived(&mut app, &zip);
+    crate::util::MOST_ZIP.set(Some(10));
+    archived(&mut app, &zip);
+    crate::util::MOST_ZIP.set(None);
+    assert_eq!((app.status.as_str(), app.dlg.alerts.len()), ("", 2));
+}
+
 /// An archive of more bytes than a `.zip` can count is refused before anything is written.
 #[test]
 fn an_archive_too_large_is_refused() {
@@ -528,6 +607,21 @@ fn the_archive_has_the_tabs_record_whatever_the_disk_has() {
     }
 }
 
+/// So it is with a file whose channel has been given another skew since, which counts for its angle (#467).
+#[test]
+fn the_archive_has_the_tabs_skews_whatever_the_disk_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let rec = dir.path().join("rec.cfg");
+    let text = std::fs::read_to_string(&rec).unwrap();
+    let other = text.replace("V,0.01,0.5,0,", "V,0.01,0.5,70,");
+    assert_ne!(other, text);
+    std::fs::write(&rec, other).unwrap();
+    let (b, _out, _) = through(&mut app, dir.path());
+    assert_eq!((b.docs[0].osc.analog[0].skew, b.docs[0].osc.counted_skew_us(0)), (0.0, 0.0));
+    check(&app, &b, None, "another skew");
+}
+
 /// A record read in KOI8-R, which no file says and no guess finds, opens in the archive with its names, its comment and its
 /// channels' settings where the program reads 1251.
 #[test]
@@ -557,6 +651,36 @@ fn the_archive_of_a_koi8_record_opens_elsewhere() {
     }
 }
 
+/// The names of a record in 1251 that is taken for an 866 one go into the archive byte for byte, also when the record has gone
+/// from the disk; a renamed channel too. The settings are found by them (#667).
+#[test]
+fn the_archive_has_the_bytes_of_names_that_the_page_has_not() {
+    for (gone, renamed) in [(false, false), (true, false), (true, true)] {
+        let tag = format!("gone {gone}, renamed {renamed}");
+        let dir = tempfile::tempdir().unwrap();
+        let rec = super::beside_tests::record_of(dir.path(), ["Sі", "Uі", "Iє", "D1"], Encoding::Cp1251);
+        let mut app = again(&rec);
+        assert_eq!((app.docs[0].codepage, app.docs[0].osc.analog[0].id.as_str()), (Encoding::Cp866, "U¦"));
+        if renamed {
+            crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "Напруга").unwrap();
+        }
+        app.docs[0].chans[0].invert = true;
+        app.docs[0].chans[1].height = Some(2.0);
+        app.docs[0].recompute_signals();
+        let was = std::fs::read(&rec).unwrap();
+        if gone {
+            for e in ["cfg", "dat"] {
+                std::fs::remove_file(rec.with_extension(e)).unwrap();
+            }
+        }
+        let (b, out, _) = through(&mut app, dir.path());
+        check(&app, &b, None, &tag);
+        let cfg = std::fs::read(out.path().join("unpacked/rec.cfg")).unwrap();
+        let names = |b: &[u8]| b.split(|c| *c == b'\n').take(7).map(|l| l.splitn(3, |c| *c == b',').take(2).map(<[u8]>::to_vec).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_eq!(names(&cfg), names(&was), "{tag}");
+    }
+}
+
 /// Random chains over every revision and data-file type: what is done to a record, saved or not, and its archive opened
 /// elsewhere.
 #[test]
@@ -567,6 +691,16 @@ fn random_chains_and_their_archives() {
     let failed: Vec<u64> = (first..first + seeds).filter(|&seed| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| chain(seed, &mut done))).is_err()).collect();
     println!("{done:?}");
     assert!(failed.is_empty(), "{} chains of {seeds}: {failed:?}", failed.len());
+}
+
+/// The record in `path` opened by a program that reads KOI8-R where nothing says another encoding, when it is in that.
+fn read_in(path: &Path, page: Encoding) -> App {
+    let mut app = super::own_set_tests::new_app();
+    if page == Encoding::Koi8r {
+        app.encoding = page;
+    }
+    super::own_set_tests::open(&mut app, path);
+    app
 }
 
 fn chain(seed: u64, done: &mut BTreeMap<&'static str, usize>) {
@@ -583,26 +717,32 @@ fn chain(seed: u64, done: &mut BTreeMap<&'static str, usize>) {
     drop(opened(dir.path(), format, rev));
     let mut rec: PathBuf = dir.path().join("rec.cfg");
     // The names of the file, in a code page.
-    let page = [Encoding::Cp1251, Encoding::Cp866, Encoding::Utf8][random(if rev == 2013 { 3 } else { 2 })];
-    let name = ["Ua", "Напруга фази А", "Фаза", "Ток А"][random(4)];
+    let page = [Encoding::Cp1251, Encoding::Cp866, Encoding::Koi8r, Encoding::Utf8][random(if rev == 2013 { 4 } else { 3 })];
+    // (The last two are in 1251 and read as 866, which has no letter for some of their bytes, #667.)
+    let koi8 = page == Encoding::Koi8r;
+    let name = ["Ua", "Напруга фази А", "Фаза", "Ток А", "Uі", "Iєі"][random(if koi8 { 4 } else { 6 })];
     let text = String::from_utf8(std::fs::read(&rec).unwrap()).unwrap().replace("1,Ua,", &format!("1,{name},"));
     std::fs::write(&rec, comtrade::encode_text(&text, page)).unwrap();
     if random(2) == 0 {
-        std::fs::write(rec.with_extension("hdr"), comtrade::encode_text("Запис реле захисту", Encoding::Cp1251)).unwrap();
+        std::fs::write(rec.with_extension("hdr"), comtrade::encode_text("Запис реле захисту", if koi8 { page } else { Encoding::Cp1251 })).unwrap();
     }
     if rev == 2013 && random(2) == 0 {
-        let bytes = comtrade::write_cff(&again(&rec).docs[0].osc, &CffSections { hdr: [None, Some("Нотатка\r\n".to_string())][random(2)].clone(), ..Default::default() }, page).unwrap();
+        let bytes = comtrade::write_cff(&read_in(&rec, page).docs[0].osc, &CffSections { hdr: [None, Some("Нотатка\r\n".to_string())][random(2)].clone(), ..Default::default() }, page).unwrap();
         for e in ["cfg", "dat"] {
             std::fs::remove_file(rec.with_extension(e)).unwrap();
         }
         rec = rec.with_extension("cff");
         std::fs::write(&rec, bytes).unwrap();
     }
-    let mut app = again(&rec);
+    let mut app = read_in(&rec, page);
     let mut log = vec![format!("{format} {rev} {page:?} {name:?} {}", rec.extension().unwrap().to_string_lossy())];
     for step in 0..14 {
         let d = &app.docs[0];
         let (na, nc, nd) = (d.osc.analog.len(), d.computed.len(), d.osc.digital.len());
+        if na == 0 {
+            // (Every analog channel deleted: nothing is left to do anything to.)
+            return;
+        }
         let any = |r: usize| if r % (na + nc) < na { ChanKey::Analog(r % (na + nc)) } else { ChanKey::Computed(r % (na + nc) - na) };
         let names: Vec<String> = (0..na).map(|i| d.osc.analog[i].id.clone()).collect();
         let what = match random(19) {
@@ -741,10 +881,6 @@ fn chain(seed: u64, done: &mut BTreeMap<&'static str, usize>) {
             }
             16 => {
                 let to = dir.path().join(format!("out{step}.{}", if rev == 2013 && random(2) == 0 { "cff" } else { "cfg" }));
-                // (Names in 866 or 1251 of a record read in UTF-8: a Save As of them is not read back whole.)
-                if app.docs[0].read_enc == Encoding::Utf8 && app.docs[0].codepage != Encoding::Utf8 {
-                    continue;
-                }
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.save_doc_to(0, &to))) {
                     Ok(Ok(())) => {}
                     Ok(Err(e)) => panic!("seed {seed}: {log:?}: {e}"),
@@ -754,11 +890,7 @@ fn chain(seed: u64, done: &mut BTreeMap<&'static str, usize>) {
                 "a save as"
             }
             17 => {
-                let page = [Encoding::Cp866, Encoding::Cp1251][random(2)];
-                // (1251 of a record read in UTF-8 is its names as read; no settings say it.)
-                if app.docs[0].read_enc == Encoding::Utf8 && page == Encoding::Cp1251 {
-                    continue;
-                }
+                let page = [Encoding::Cp866, Encoding::Cp1251, app.docs[0].read_enc][random(3)];
                 app.apply_codepage(0, page);
                 log.push(format!("{page:?}"));
                 "a code page"
@@ -791,7 +923,8 @@ fn chain(seed: u64, done: &mut BTreeMap<&'static str, usize>) {
         let tag = format!("seed {seed}: {log:?}");
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| through(&mut app, dir.path())));
         let Ok((b, _out, _)) = caught else { panic!("{tag}") };
-        let new = app.docs[0].unlike_file().any();
+        // (So is one read in KOI8-R and shown in another page, which nobody else would show so.)
+        let new = app.docs[0].unlike_file().any() || koi8 && app.docs[0].codepage != app.docs[0].read_enc;
         if !app.docs[0].pending.is_empty() {
             app.merge_records();
             log.push("merged for the comparison".into());

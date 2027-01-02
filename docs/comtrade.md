@@ -268,12 +268,16 @@ standard, the data format and the kind of file chosen in its window ([below](#an
   that lasts (three periods within 20 %) or 300 times the smallest one (a period), whichever is more, with two digits; less
   where the step would pass 6 % of the smallest level, but 1.2 times the lasting one at least; a level that would make the
   step coarser than 10 % of the smallest one and 0.04 Ohm is given up. The magnitude of the complex value counts, for the
-  curve and for both parts. What is beyond the limit is a missing sample, at 1991 the limit itself, never 0. Nothing is cut
+  curve and for both parts. What is beyond the limit is a missing sample, at 1991 the limit itself, never 0, in both parts
+  whatever the angle is, for one of them alone could pass for a load. Nothing is cut
   where the whole range has a step under 1 % of the smallest level, nor in a BINARY32 or a FLOAT32 file.
 - Pasted channels go in as «Об’єднати» puts them; an impedance among them on a scale too coarse for the file as above.
 - A vector channel, one with a magnitude and an angle of its own (an impedance, a power), has no angle in a COMTRADE
   file: its formula goes into the `.set`, or the record gets its two parts as channels (R and X, P and Q, Re and Im), as
-  the user chooses. Files of 0.11.0 have a curve worked out over the values held, and keep its angle there.
+  the user chooses. The window asks about channels whose angle is used: impedances, powers, other products and quotients
+  of channels, by way of another computed channel too, and what is on a vector or a circle diagram; also about one whose
+  formula is gone. A plain sum like `Ua+1` is one channel with its formula in the `.set` (#602). Files of 0.11.0 have a
+  curve worked out over the values held, and keep its angle there.
 - The `.hdr` (the HDR section) has the comment the user typed, else the record's, after a paste the summary of the two.
   A new record says its comment itself, an empty one too ([below](#a-records-comment-is-its-own)).
 
@@ -297,13 +301,21 @@ the comma for it in the first line (else the revision would be read as the devic
   quite the curve: how far it is from it, with the number of the farther samples and the farthest one, is kept beside it in the
   `.set`, and another formula is told by that. Where that is over 5 % the channel has no angle, and
   the window says it before.
-- **ADC counts** are the numbers of the file: a channel with a scale made for it has others.
+- **An angle after a merge.** The curve of a vector channel is taken to the new times, and its formula gives something else between
+  the samples: they belong together where three quarters of the samples that say something agree, each within 2 % of itself and of
+  the middle one. The time without a signal that the merge has added says nothing, and has no angle; nor
+  has a sample where the two are more than a quarter apart, for the formula's angle is of another value there. The `.set` keeps the DC part
+  that was taken off a channel (`Mean`), for the added time changes the mean. Where the two are too far apart the channel has no
+  angle, and the window says it, also for the record's own type (#634).
+- **ADC counts** are the numbers of the file: a channel with a scale made for it has others. A formula that was worked out over
+  counts keeps its angle: the `.set` has the scale they were counted on (`CountStep`, `CountOffset`, #664).
 - **The header.** To 1991: no revision in the first line, dates as month/day/year with two digits of the year (four for a
   year that is not one of 1970 to 2069), no ratios, no `timemult`. To 2013: the time codes are `x,x` (not known), the time quality is `F` (not
   reliable) and the leap second `3` (not known to the source), for an older record says nothing of its clock; both zones unknown
   show the stamp as written. Before 2013 a time of day has at most six digits of the second; the rest is cut. The time zone
   and the quality of a 2013 record go. The day and the time stay the same ones as CASTOR reads them.
-- **The names** keep their code page. At 2013 names that would read there as UTF-8 by chance are written in UTF-8; a record
+- **The names** keep their code page ([below](#text)). At 2013 names that would read there as UTF-8 by chance, also one a
+  channel gets in the program, are written in UTF-8; a record
   read as UTF-8 goes into an older revision in the program's code page when that has all its characters, else in UTF-8 with
   a BOM.
 - **The times** are written as above, with a `timemult` of 1. A type whose file would not say them, to a microsecond (in a long record a hundredth of a
@@ -358,7 +370,8 @@ are [below](#the-settings-of-two-records-of-one-name)):
   whenever it is there, else `rec.set`.
 - A `rec.set` that does not say, an older version's, is read by both, and so is one that names a record of another name
   (letter case aside): an older version carries the note into the `.set` of a new record, and a record may have been renamed
-  with its files. While the other record is there and has no file of its
+  with its files. Where both records are there, both have been renamed, and the note says still whose the settings are, by the
+  kind of the file it names (#689). While the other record is there and has no file of its
   own, a save leaves it to that one and writes the record's own file; else it writes `rec.set`.
 - The archive search deletes with a record its own settings only, and all of them when both records are chosen.
 - CASTOR 0.11 and older read `rec.set` for either record, the note does not hinder them, and do not know the other file.
@@ -380,7 +393,9 @@ is, modified too.
 - With channels pasted, merged or deleted the archive has what «Зберегти як…» would write in the record's own standard, data
   format and kind of file, but for the computed channels: they stay formulas in the `.set`. One whose formula is gone, as a
   channel it was over has been deleted, is a channel of the record. Nothing is asked; what the files cannot keep (an impedance
-  over the type's limit, the angle of a channel without a formula) is said in one box after the archive is written.
+  over the type's limit, the angle of a channel without a formula, or whose curve is another one since the merge) is said in one box after the archive is written.
+- The archive is a `.zip` whatever name is given for it: one without the ending gets it, and a file there that the dialog has not
+  asked about is asked about (#689). So no file of a record is replaced by an archive.
 - An archive of 4 GB or more is refused, for the `.zip` format counts no further (#686). One that is there stays until the
   new one is written whole.
 - The `.set` has the comment too when it is not plain ASCII, and the code page of a record that is read in KOI8-R, as the
@@ -395,14 +410,36 @@ program's encoding setting decides (Windows-1251 by default, or 866, KOI8-R, UTF
 be valid UTF-8, and at 2013 then reads as UTF-8. A record read as UTF-8 is written back all in UTF-8, with the BOM
 it came with.
 
+A new record has its names as they were shown, whatever page «Кодування» showed them in, and is read back with them. Of a
+record read in 1251 or 866 they go in the page shown, or in 1251 when that holds more of them; of one read in UTF-8 or
+KOI8-R in that encoding again (#683), and «Кодування» says that one afterwards. Two channels whose names only read alike in the
+page shown («Фаз» and «Фаза» of 866 in 1251) are told apart in the file: the second is «…_2» there, and shown as before; the
+Save As window says so. What KOI8-R has no letter for is in full in
+the `.set`. Save keeps the page shown, 1251 of such a record too. (An archive of a record that is read in KOI8-R by the
+program's setting alone, and shown in another page, is made as a new record: no other program reads those names from its bytes.)
+The texts that are no names (the phase, the circuit, the unit) and the INF section go back in the encoding they
+were read in, the program's setting.
+
 Blanks around a station, recorder or channel name go. U+00A0 is one too, but in a file read in 1251 a single one at a
 name's end is the byte 0xA0, which is «а» of 866 (#652). The program keeps the byte, and shows the name without it while
 the record's page is 1251, with «а» in 866: at the open (the guess, then the `.set`), after «Кодування», a loaded `.set`
-and an undo alike. Two or more in a row are blanks. The settings key of such a name has the byte in either page. A `.set`
-that has the key without it (written before «а» was kept, for one) is still applied, and what it says of that name
-(settings, formulas, pairs, marks, not the texts typed) goes to the channel; of «Фаз» and «Фаза» in one record, what it
-says of «Фаз» belongs to «Фаз». A new record that would have a name beginning or ending with the byte 0xA0 is written in
-1251 when that holds the names.
+and an undo alike. Two or more in a row are blanks. The byte 0xFF is a blank of 866 and «я» of 1251: however many there are, they
+stay in the record and are shown in 1251, and not in 866. A new record that would have a name beginning or ending with the byte
+0xA0 is written in 1251 when that holds the names.
+
+A channel's key in the `.set` is its name's bytes as read, whatever page shows it (#667). Older versions cut the byte 0xA0
+at an end, or had «?» or a look-alike where the page guessed has no such letter: «Uі» of 1251 read as 866; of a record in KOI8-R they had «?» for every sign that is no Russian letter. A `.set` with
+such a key is still applied, and what it says of that name (settings, formulas, pairs, marks, not the texts typed) goes to
+the channel, unless two channels would fit («Фаза» and «аФаз», both «Фаз» in the older key); of «Фаз» and «Фаза» in
+one record, what it says of «Фаз» belongs to «Фаз».
+
+A computed channel's key is the name of its definition. No new one is a name that a channel has in the file, or a copy in
+the settings, in any letter case and as it reads in any code page (#674, #692). An older `.set` can have such a pair, with
+one section for both, written by the computed channel last (`ShowFlags` has its bit 13). At the open the computed channel
+gets the next free name («Ub_2») and what it wrote there: the flags, the colour, the height, the place, the limits. The
+record's channel keeps its alias and ratios, whether it shows primary values, its frequency vector and the mark that it has
+no angle; the rest of it is lost and is as for a channel without settings. Without the bit all of the section is the record's channel's. The formulas, pairs, marks and diagrams that
+say the name mean the channel that was shown by it: the record's when that was not renamed, else the computed one.
 
 ## The standard
 

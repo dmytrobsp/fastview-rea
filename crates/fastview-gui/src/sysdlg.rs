@@ -30,6 +30,8 @@ pub enum Job {
     /// A task never run inside a frame (#263): the print window and the system page setup, whose callbacks and paint
     /// hook reach the program through a pointer; the CUPS print.
     Outside(Box<dyn FnOnce() -> bool + Send>),
+    /// The system's box with a message to read, and its one button.
+    Notice { text: String, owner: isize },
     /// A save dialog that reports the chosen file type: `filters` are (description, extension), `filter` the one chosen
     /// at first.
     SaveTyped { filters: Vec<(String, String)>, filter: usize, dir: Option<String>, name: String, title: String, owner: isize },
@@ -80,6 +82,10 @@ pub fn run(job: Job) -> Picked {
         Job::Save(d) => d.save_file().map(|p| (p, None)),
         Job::Folder(d) => d.pick_folder().map(|p| (p, None)),
         Job::Task(f) | Job::Outside(f) => f().then(|| (PathBuf::new(), None)),
+        Job::Notice { text, owner } => {
+            notice(&text, owner);
+            None
+        }
         Job::SaveTyped { filters, filter, dir, name, title, owner } => save_typed(&filters, filter, dir, &name, &title, owner),
     }
 }
@@ -156,6 +162,23 @@ pub fn confirm(text: &str, owner: isize) -> bool {
         let _ = owner;
         let ask = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title(crate::app::APP_TITLE);
         ask.set_description(text).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
+    }
+}
+
+/// The system's box with `text` and one button ([`Job::Notice`]).
+#[cfg_attr(test, allow(dead_code))]
+fn notice(text: &str, owner: isize) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        // SAFETY: a modal box over our own window (or none) with strings that outlive the call.
+        unsafe { MessageBoxW(owner as *mut std::ffi::c_void, wide(text).as_ptr(), wide(crate::app::APP_TITLE).as_ptr(), MB_OK | MB_ICONWARNING) };
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = owner;
+        rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title(crate::app::APP_TITLE).set_description(text).show();
     }
 }
 
@@ -253,6 +276,8 @@ pub mod testing {
     thread_local! {
         /// The last save dialog this thread's program asked for.
         pub static PROPOSED: std::cell::RefCell<Option<Proposed>> = const { std::cell::RefCell::new(None) };
+        /// The last message box it asked for.
+        pub static NOTICED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     }
 
     /// Serialises the tests that use the gate; the next dialog waits for `send`.
@@ -294,6 +319,9 @@ impl App {
                 assert_eq!(*title, crate::i18n::tr("dialog-save-record"));
                 testing::PROPOSED.set(Some((dir.clone(), name.clone(), filters[*filter].1.clone())));
             }
+            if let Job::Notice { text, .. } = &job {
+                testing::NOTICED.set(Some(text.clone()));
+            }
             drop(job);
             let rx = testing::take();
             // A timeout answers as a cancel: a test that blocks on the dialog fails on its assertions, it does not hang CI.
@@ -329,7 +357,7 @@ mod tests {
     use crate::testkit::demo_app;
 
     fn poll_until(app: &mut App, ctx: &egui::Context, what: &str, done: impl Fn(&App) -> bool) {
-        for _ in 0..400 {
+        for _ in crate::testkit::patience() {
             app.poll_sysdlg(ctx);
             app.poll_loading();
             if done(app) {

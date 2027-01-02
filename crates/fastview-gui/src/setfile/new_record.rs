@@ -3,7 +3,7 @@
 
 use super::complex::{self, ComplexAs, Kind};
 use super::is_formula;
-use crate::app::{App, ChanKey, ChanView, Doc, DocSnapshot, HVizir, Pane, RawName, UndoStep};
+use crate::app::{App, ChanKey, ChanView, Doc, HVizir, Pane, RawName, UndoStep};
 use crate::comments::{Comment, CommentKind};
 use crate::diagram::ChanPair;
 use crate::merge_ui::PENDING;
@@ -29,6 +29,8 @@ struct Split {
 pub(super) struct NewRecord {
     /// The names in the file: analog, then digital.
     pub names: Vec<String>,
+    /// The names of the analog ones as they are shown.
+    shown: Vec<String>,
     /// The channels made of formula channels, after those of the record.
     made: Vec<AnalogChannel>,
     /// The channels made into two.
@@ -45,13 +47,14 @@ pub(super) struct NewRecord {
     pub orphans: Vec<usize>,
     /// The channels made with a complex value that a formula of the settings gives.
     angled: Vec<usize>,
-    /// The channels that had a complex value and have none in the file: of another type, where what their formulas are over is
-    /// rounded too much.
+    /// The channels that had a complex value and have none in the file: what their formulas are over is rounded too much in
+    /// another type, or a merge has left another curve than the formula gives.
     pub lost: Vec<usize>,
     name_raw: Vec<RawName>,
-    pub set_keys: Vec<String>,
-    /// The code page of the names in the file.
+    set_keys: Vec<String>,
+    /// The code page of the names in the file, and the encoding its texts are read in.
     pub codepage: Encoding,
+    pub read_enc: Encoding,
 }
 
 impl NewRecord {
@@ -63,6 +66,11 @@ impl NewRecord {
     /// The document has formula channels, which are channels of the record in it.
     pub fn has_made(&self) -> bool {
         !self.made.is_empty()
+    }
+
+    /// The channels made are in the file: their samples are not kept.
+    pub fn made_is_written(&mut self) {
+        self.made = Vec::new();
     }
 
     /// The record to write, with the channels' values as `d` shows them, never others; and which of its own channels are
@@ -79,6 +87,9 @@ impl NewRecord {
         for (id, name) in ids.zip(&self.names) {
             id.clone_from(name);
         }
+        if self.read_enc == Encoding::Utf8 && d.read_enc != Encoding::Utf8 {
+            osc.text_enc = Some(Encoding::Utf8);
+        }
         let mut anew = Vec::new();
         // A merge gives values between the steps of the file, and puts time without a signal in front of a missing sample,
         // which holds the value before it: the document gets the channels as they are read back. One that the merge has
@@ -86,6 +97,10 @@ impl NewRecord {
         // scale and the numbers it has in its file: the time added to it has the nearest value to 0 that these can say.
         if d.rec_diff.any() || converted.is_some() {
             for i in 0..d.osc.analog.len() {
+                d.reached(0.5 + 0.5 * i as f64 / d.osc.analog.len() as f64);
+                if d.stopped() {
+                    break;
+                }
                 if let Some(from) = converted {
                     if let Some(l) = d.put_into_type(&mut osc, i, i, from) {
                         complex::set_limit(&mut self.tree, &self.set_keys, i, l.ohms);
@@ -98,41 +113,47 @@ impl NewRecord {
                     read = comtrade::as_written(&osc, &osc.analog[i]);
                 }
                 if read != osc.analog[i].samples {
-                    osc.analog[i].samples = read;
+                    osc.analog[i].samples = read.into();
                     anew.push(i);
                 }
             }
         }
+        complex::note_scales(&mut self.tree, &self.set_keys, &d.osc.analog);
         if converted.is_some() && d.osc.file_type().rev < 1999 {
             complex::note_primary(&mut self.tree, &self.set_keys, &d.osc.analog);
         }
-        if converted.is_some() {
-            let known = (0..d.osc.analog.len()).filter(|i| d.osc.analog[*i].known_phasors().is_some() && !self.orphans.contains(i));
-            let expected: Vec<usize> = known.chain(self.angled.iter().copied()).collect();
+        // The complex values are those that an open will work out.
+        if d.rec_diff.any() || converted.is_some() {
+            let known: Vec<usize> = (0..d.osc.analog.len()).filter(|i| d.osc.analog[*i].known_phasors().is_some() && !self.orphans.contains(i)).collect();
+            let expected: Vec<usize> = known.iter().chain(&self.angled).copied().collect();
             let mut read = osc.clone();
             for i in 0..read.analog.len() {
-                read.analog[i].samples = comtrade::as_written(&osc, &osc.analog[i]);
+                read.analog[i].samples = comtrade::as_written(&osc, &osc.analog[i]).into();
+                if osc.file_type().rev < 1999 {
+                    // (The file does not say which are missing.)
+                    read.analog[i].missing = Default::default();
+                }
                 if expected.contains(&i) {
                     read.analog[i].angle = Angle::Unknown;
                 }
             }
-            if !expected.is_empty() {
+            if !expected.is_empty() && !d.stopped() {
                 complex::settle_angles(&mut self.tree, &mut read, &self.set_keys);
             }
-            self.lost = expected.into_iter().filter(|&i| read.analog[i].known_phasors().is_none()).collect();
-        }
-        // The complex values are those that an open will work out.
-        if d.rec_diff.retimed {
-            let known: Vec<usize> = (0..d.osc.analog.len()).filter(|&i| osc.analog[i].known_phasors().is_some()).collect();
             for &i in &known {
-                osc.analog[i].angle = Angle::Unknown;
+                osc.analog[i].angle = read.analog[i].angle.clone();
             }
-            complex::give_angles(&self.tree, &mut osc, &self.set_keys);
             anew.extend(known);
             anew.sort_unstable();
             anew.dedup();
+            self.lost = expected.into_iter().filter(|&i| read.analog[i].known_phasors().is_none()).collect();
         }
         (osc, anew)
+    }
+
+    /// The channels [`NewRecord::lost`] by the names shown, a few of them.
+    pub fn names_lost(&self) -> String {
+        complex::some_of(self.lost.iter().map(|&i| self.shown[i].clone()))
     }
 
     /// The settings for the file, without the diagrams `idle`. The pairs of channels that were one before stand for its
@@ -203,19 +224,10 @@ fn is_made(c: &crate::app::Computed) -> bool {
     c.formula != PENDING
 }
 
-/// The section keys of the channels, `texts` being the station, the recorder and their names in the file: what an open makes of
-/// the names in the code page `names`, the program reading them in `read` ([`Doc::init_record_text`], [`Doc::file_key`]).
-pub(super) fn section_keys(texts: &[&str], names: Encoding, read: Encoding) -> Vec<String> {
-    let read = if names == Encoding::Utf8 { names } else { read };
-    let bytes: Vec<Vec<u8>> = texts.iter().map(|t| comtrade::encode_text(t, names)).collect();
-    let guess = if matches!(read, Encoding::Cp1251 | Encoding::Cp866) { comtrade::detect_codepage(&bytes.iter().flat_map(|b| crate::recdlg::guessed(b).to_vec()).collect::<Vec<_>>()) } else { read };
-    // (A name with a byte 0xA0 at an end keeps it in its key, [`Doc::init_set_keys`].)
-    let key = |b: &Vec<u8>| {
-        let named = || crate::recdlg::name_bytes_of(&crate::recdlg::decode_name(b, read, guess), read, guess);
-        let bytes = if crate::recdlg::guessed(b).len() < b.len() { b.clone() } else { named() };
-        comtrade::decode_bytes(&bytes, Encoding::Cp1251)
-    };
-    bytes.iter().skip(2).map(key).collect()
+/// The section keys of the channels called `names` in a file, in the code page `page`: their bytes, as an open has them
+/// ([`Doc::init_set_keys`]).
+fn section_keys(names: &[String], page: Encoding) -> Vec<String> {
+    names.iter().map(|n| comtrade::decode_bytes(&comtrade::encode_text(n, page), Encoding::Cp1251)).collect()
 }
 
 /// The sections of `t` under the keys `keys` (the old one, the new one, whether it was a formula channel's), all at once.
@@ -284,10 +296,10 @@ impl Doc {
         if from.rev < 2013 && to.rev >= 2013 && self.osc.looks_utf8(self.codepage) {
             (self.codepage, self.cp_raw, self.osc.text_enc) = (Encoding::Utf8, None, Some(Encoding::Utf8));
         }
-        let holds = || self.osc.texts(page).all(|(t, enc)| comtrade::decode_bytes(&comtrade::encode_text(t, enc), page) == *t);
+        let holds = || self.osc.texts(page).all(|(t, _)| comtrade::decode_bytes(&comtrade::encode_text(t, page), page) == *t);
         if from.rev >= 2013 && to.rev < 2013 && self.osc.text_enc == Some(Encoding::Utf8) && !matches!(page, Encoding::Utf8 | Encoding::Auto) && holds() {
             (self.codepage, self.read_enc, self.cp_raw) = (page, page, None);
-            (self.osc.text_enc, self.osc.text_bom) = (None, false);
+            (self.osc.text_enc, self.osc.text_bom, self.osc.rest_enc) = (None, false, page);
         }
         Some(old)
     }
@@ -365,7 +377,7 @@ impl Doc {
     pub(super) fn kept_curve(&self, j: usize, complex: bool) -> (Vec<f64>, Option<OhmLimit>) {
         let c = &self.computed[j];
         if !is_ohm(&c.unit) {
-            return (if self.osc.file_type().rev >= 1999 { c.known_raw() } else { c.raw.clone() }, None);
+            return (if self.osc.file_type().rev >= 1999 { c.known_raw() } else { c.raw.to_vec() }, None);
         }
         let k = fvb_core::units::normalize(c.unit.trim()).mult;
         comtrade::ohm_curve(&self.osc, &c.known_raw(), c.known_phasors().as_deref().filter(|_| complex), k, self.computed_period(j), None)
@@ -375,7 +387,7 @@ impl Doc {
     pub(super) fn kept_parts(&self, j: usize) -> (Vec<Complex64>, Option<OhmLimit>) {
         let c = &self.computed[j];
         if !is_ohm(&c.unit) && self.osc.file_type().rev < 1999 {
-            return (c.raw_phasors.clone().unwrap_or_default(), None);
+            return (c.raw_phasors.as_ref().map_or_else(Vec::new, |z| z.to_vec()), None);
         }
         let z = c.known_phasors().unwrap_or_default();
         if !is_ohm(&c.unit) {
@@ -391,15 +403,16 @@ impl Doc {
         Some(if c.unit == "Ohm" && !c.per_second { comtrade::ohm_parts(&self.osc, z, 1.0, self.period_of(i)) } else { (z.to_vec(), None) })
     }
 
-    /// The channels whose angle is lost in a file of the record's type, `from` being the one it has been of, by name.
-    pub(super) fn angles_lost(&self, how: ComplexAs, from: FileType) -> String {
+    /// The channels whose angle is lost in a file of the record's type, by name; `from`: the one it has been of when that was
+    /// another one.
+    pub(super) fn angles_lost(&self, how: ComplexAs, from: Option<FileType>) -> String {
         let mut new = self.new_record(how);
-        let _ = new.record(self, Some(from));
-        complex::some_of(new.lost.iter().map(|&i| new.names[i].clone()))
+        let _ = new.record(self, from);
+        new.names_lost()
     }
 
     /// The impedances that a file of the record's type cuts or lets stand for samples without a value
-    /// ([`comtrade::ohm_curve`]), by name. `complex`: [`Doc::complex_formulas`], `converted`: the type the record has been of
+    /// ([`comtrade::ohm_curve`]), by name. `complex`: [`Doc::complex_formulas`] (those in ohms are all asked about), `converted`: the type the record has been of
     /// when that was another one.
     pub(super) fn ohm_limits(&self, complex: &[usize], how: ComplexAs, converted: Option<FileType>) -> Vec<(String, OhmLimit)> {
         self.ohm_limits_but(complex, how, converted, false)
@@ -421,15 +434,23 @@ impl Doc {
                     self.put_into_type(&mut osc, i, 0, from)
                 }
                 // One that has been pasted.
-                None => {
-                    let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
-                    let anew = self.chans[i].foreign && (is_cut(c, &comtrade::as_written(&self.osc, c)) || is_coarse(&self.osc, c));
-                    anew.then(|| comtrade::ohm_curve(&self.osc, &values, None, 1.0, self.period_of(i), None).1).flatten()
-                }
+                None => self.chans[i].foreign.then(|| self.foreign_limit(c)).flatten(),
             };
             Some((c.id.clone(), limit?))
         });
         computed.chain(orphans).chain(own).collect()
+    }
+
+    /// The limit that the record's file gives the impedance `c` of another record.
+    fn foreign_limit(&self, c: &AnalogChannel) -> Option<OhmLimit> {
+        let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
+        let anew = is_cut(c, &comtrade::as_written(&self.osc, c)) || is_coarse(&self.osc, c);
+        anew.then(|| comtrade::ohm_curve(&self.osc, &values, None, 1.0, self.osc.period_of(c.own_rate), None).1).flatten()
+    }
+
+    /// Whether the pasted channel `c` is an impedance that the record's file gives up values of.
+    pub(super) fn gives_up(&self, c: &AnalogChannel) -> bool {
+        is_ohm(c.file_unit()) && self.foreign_limit(c).is_some_and(|l| l.cut)
     }
 
     /// What the window of Save As says of the impedances `all` ([`Doc::ohm_limits`]), a line each: the limit and the channels
@@ -484,19 +505,8 @@ impl Doc {
         let mut taken: Vec<String> = self.osc.analog.iter().map(|c| &c.id).chain(self.osc.digital.iter().map(|c| &c.id)).cloned().collect();
         let mut in_file: Vec<String> = Vec::new();
         let made_names = formulas.iter().map(|&j| self.computed[j].name.as_str());
-        let cp = self.names_page([&self.osc.station, &self.osc.device].into_iter().chain(&taken).map(String::as_str).chain(made_names));
-        for (i, id) in taken.iter().enumerate() {
-            let k = if i < na { ChanKey::Analog(i) } else { ChanKey::Digital(i - na) };
-            // (An own name goes as it came, one that another channel has as well. A pasted one may have come from a rename,
-            // with what a field of the `.cfg` cannot hold.)
-            let own = self.original_name(k).is_none() && comtrade::field(id) == *id;
-            in_file.push(if own { id.clone() } else { String::new() });
-        }
-        for i in 0..in_file.len() {
-            if in_file[i].is_empty() {
-                in_file[i] = file_name(&taken[i], cp, &in_file);
-            }
-        }
+        let (cp, read_enc) = self.names_page([&self.osc.station, &self.osc.device].into_iter().chain(&taken).map(String::as_str).chain(made_names));
+        in_file.extend(self.names_for_new_file(cp).0);
         let digital_files = in_file.split_off(na);
         let digital_ids = taken.split_off(na);
 
@@ -514,6 +524,7 @@ impl Doc {
         let mut names = Vec::new();
         let kinds = self.kinds();
         let (of_own, mixed) = (complex::of_kind(&kinds, Kind::Complex), complex::of_kind(&kinds, Kind::Mixed));
+        let parted = if as_complex == ComplexAs::Two { self.angle_used(&of_own) } else { Vec::new() };
         let without = self.formula_lost(&[&of_own[..], &mixed].concat());
         let mut place = |name: &str| {
             let formulas = staying.iter().flat_map(|&j| [self.computed[j].name.as_str(), self.computed[j].def_name()]);
@@ -530,7 +541,7 @@ impl Doc {
                 (v.visible, v.invert, v.stats) = (c.visible, c.invert, c.stats);
                 (v.height, v.order, v.name_color, v.name_style) = (c.height, c.order, c.name_color, c.name_style);
             };
-            if as_complex == ComplexAs::Two && of_own.contains(&j) {
+            if parted.contains(&j) {
                 let kept = self.kept_parts(j);
                 let z = kept.0.as_slice();
                 let mut two = [None, None];
@@ -551,7 +562,7 @@ impl Doc {
                 }
                 let [Some((r, re)), Some((x, im))] = two else { continue };
                 let k = fvb_core::units::normalize(c.unit.trim()).mult;
-                let z = c.raw_phasors.as_deref().unwrap_or_default();
+                let z: &[Complex64] = c.raw_phasors.as_ref().map_or(&[], |z| z);
                 let peak = z.iter().map(|z| z.norm()).filter(|x| x.is_finite()).fold(0.0, f64::max);
                 if z.iter().zip(&c.raw).any(|(z, v)| z.re.is_finite() != v.is_finite() || (z.re - v).abs() > 1e-9 * peak) {
                     lost.push(j);
@@ -631,10 +642,7 @@ impl Doc {
         in_file.extend(digital_files);
 
         // The keys of the settings' sections.
-        let texts: Vec<&str> = [&self.osc.station, &self.osc.device].into_iter().chain(&in_file).map(String::as_str).collect();
-        // (A file whose names are in another page than UTF-8 does not say that it is UTF-8: it is read in 1251 elsewhere.)
-        let read_enc = if formulas_stay && self.osc.text_enc == Some(Encoding::Utf8) && cp != Encoding::Utf8 { Encoding::Cp1251 } else { self.read_enc };
-        let set_keys = section_keys(&texts, cp, read_enc);
+        let set_keys = section_keys(&in_file, cp);
         let mut keys: Vec<(String, String, bool)> = Vec::new();
         for i in 0..na + self.osc.digital.len() {
             let new = &set_keys[if i < na { i } else { i + made.len() }];
@@ -767,16 +775,17 @@ impl Doc {
         // The lanes stay where they are drawn.
         d.keep_lane_order(&lanes.into_iter().map(to).flat_map(|k| std::iter::once(k).chain(seconds.get(&k).into_iter().flatten().copied())).collect::<Vec<_>>());
 
-        // A colour given by the place in the list, or by a name, is kept as an own one where an open would give another.
+        // A colour given by the place in the list is kept as an own one where an open would give another: it goes by the names
+        // shown, as the document does (#609).
         for (k, place) in d.places_at_open() {
             match k {
                 ChanKey::Analog(i) => {
-                    let (a, file) = (&d.osc.analog[i], comtrade::decode_bytes(&comtrade::encode_text(&in_file[i], cp), read_enc));
-                    d.chans[i].custom_color |= [&a.id, &file].iter().any(|n| d.chans[i].color != crate::app::channel_color(n, &a.phase, place));
+                    let a = &d.osc.analog[i];
+                    d.chans[i].custom_color |= d.chans[i].color != crate::app::channel_color(&a.id, &a.phase, place);
                 }
                 ChanKey::Computed(j) => {
                     let c = &mut d.computed[j];
-                    c.custom_color |= [c.name.as_str(), c.def_name()].iter().any(|n| c.color != crate::app::channel_color(n, "", place));
+                    c.custom_color |= c.color != crate::app::channel_color(&c.name, "", place);
                 }
                 ChanKey::Digital(_) | ChanKey::Axis(_) => {}
             }
@@ -797,6 +806,7 @@ impl Doc {
         self.forget_gone(&mut tree, &set_keys);
         NewRecord {
             names: in_file,
+            shown: taken,
             made,
             split,
             tree,
@@ -809,6 +819,7 @@ impl Doc {
             name_raw: std::mem::take(&mut d.name_raw),
             set_keys,
             codepage: cp,
+            read_enc,
         }
     }
 
@@ -820,12 +831,54 @@ impl Doc {
         }
     }
 
+    /// The names of the record's channels in a new file, in the code page `cp`; and which of them get another one there than they
+    /// are shown by, for it reads like that of a channel before it in this page only.
+    fn names_for_new_file(&self, cp: Encoding) -> (Vec<String>, Vec<usize>) {
+        let na = self.osc.analog.len();
+        let shown: Vec<&String> = self.osc.analog.iter().map(|c| &c.id).chain(self.osc.digital.iter().map(|c| &c.id)).collect();
+        let mut twins = Vec::new();
+        let mut out: Vec<String> = Vec::new();
+        for (i, id) in shown.iter().enumerate() {
+            let k = if i < na { ChanKey::Analog(i) } else { ChanKey::Digital(i - na) };
+            // (An own name goes as it came, one that another channel has as well: but not where they only read alike in this
+            // page, for the settings would be one's. A pasted one may have come from a rename, with what a field of the `.cfg`
+            // cannot hold.)
+            let own = self.original_name(k).is_none() && comtrade::field(id) == **id;
+            let twin = own && (0..i).any(|j| shown[j] == *id && self.file_key(j) != self.file_key(i));
+            if twin {
+                twins.push(i);
+            }
+            out.push(if own && !twin { id.to_string() } else { String::new() });
+        }
+        for i in 0..out.len() {
+            if out[i].is_empty() {
+                out[i] = file_name(shown[i], cp, &out);
+            }
+        }
+        (out, twins)
+    }
+
+    /// The channels whose names read alike in the page shown and are told apart in a new file, with their names there.
+    pub(super) fn told_apart_in_file(&self) -> Vec<(String, String)> {
+        let names = [&self.osc.station, &self.osc.device].into_iter().chain(self.osc.analog.iter().map(|c| &c.id)).chain(self.osc.digital.iter().map(|c| &c.id)).chain(self.computed.iter().filter(|c| is_made(c)).map(|c| &c.name));
+        let (names, twins) = self.names_for_new_file(self.names_page(names.map(String::as_str)).0);
+        let shown = |i: usize| self.osc.analog.get(i).map_or_else(|| self.osc.digital[i - self.osc.analog.len()].id.clone(), |c| c.id.clone());
+        twins.into_iter().map(|i| (shown(i), names[i].clone())).collect()
+    }
+
     /// The code page the texts `names` go into a file in: the record's, but 1251 when they would lose more in 866 than in
     /// that one. Names without a letter outside of ASCII are taken for 866 ones at an open, so a record of such names gets
     /// there with the first Ukrainian one («і» is not in 866). A name that begins or ends with «а» loses it in 866 too:
     /// its byte there, 0xA0, is a blank to a reader that takes it in 1251.
-    fn names_page<'a>(&self, names: impl Iterator<Item = &'a str> + Clone) -> Encoding {
-        let other = matches!(self.read_enc, Encoding::Cp1251 | Encoding::Cp866) && self.codepage == Encoding::Cp866;
+    ///
+    /// A record read in UTF-8 or KOI8-R is read so again, whatever page its names are shown in: they go as they are shown in
+    /// that encoding (#683).
+    ///
+    /// With the encoding the file will be read in: another one than the record's for names whose bytes are UTF-8 by chance,
+    /// which at revision 2013 are taken for that. They go in UTF-8 then.
+    fn names_page<'a>(&self, names: impl Iterator<Item = &'a str> + Clone) -> (Encoding, Encoding) {
+        let single = matches!(self.read_enc, Encoding::Cp1251 | Encoding::Cp866);
+        let other = single && self.codepage == Encoding::Cp866;
         let lost = |cp: Encoding| -> usize {
             let cut = |n: &str| {
                 let bytes = comtrade::encode_text(n, cp);
@@ -833,7 +886,20 @@ impl Doc {
             };
             names.clone().map(|n| lost_in(n, cp) + cut(n)).sum()
         };
-        if other && lost(Encoding::Cp1251) < lost(Encoding::Cp866) { Encoding::Cp1251 } else { self.codepage }
+        let page = match single {
+            true if other && lost(Encoding::Cp1251) < lost(Encoding::Cp866) => Encoding::Cp1251,
+            true => self.codepage,
+            false => self.read_enc,
+        };
+        if self.osc.rev_year >= 2013 && !matches!(page, Encoding::Utf8 | Encoding::Auto) {
+            let named = names.clone().map(|n| comtrade::encode_text(n, page));
+            let units = self.osc.analog.iter().flat_map(|c| [&c.phase, &c.ccbm, &c.raw_unit]).chain(self.computed.iter().map(|c| &c.unit));
+            let bytes = named.chain(units.map(|t| comtrade::encode_text(t, self.osc.rest_enc))).collect::<Vec<_>>().join(&b","[..]);
+            if !bytes.is_ascii() && std::str::from_utf8(&bytes).is_ok() {
+                return (Encoding::Utf8, Encoding::Utf8);
+            }
+        }
+        (page, self.read_enc)
     }
 
     /// The record's channel `i` is `c`, as its file has it: in the document and in the steps of its history with that record.
@@ -844,7 +910,7 @@ impl Doc {
                 UndoStep::Settings(s) => &mut s.record.osc,
                 UndoStep::Delete(_) | UndoStep::View(_) => continue,
             };
-            if let Some(a) = osc.analog.get_mut(i).filter(|a| a.samples == self.osc.analog[i].samples) {
+            if let Some(a) = osc.analog.get_mut(i).filter(|a| a.samples.is_shared_with(&self.osc.analog[i].samples) || a.samples == self.osc.analog[i].samples) {
                 *a = AnalogChannel { id: a.id.clone(), primary: a.primary, secondary: a.secondary, own_freq: std::mem::take(&mut a.own_freq), own_freq_gen: a.own_freq_gen, own_rate: a.own_rate, ..c.clone() };
             }
         }
@@ -864,8 +930,13 @@ impl Doc {
     /// The names of the record's channels are the ones they are shown by, in its new file: so the settings know them by
     /// these, those in the history too.
     pub(super) fn names_are_the_files(&mut self, new: &NewRecord) {
+        self.ensure_name_raw();
+        let before = self.record_idents(false);
         let old = std::mem::replace(&mut self.set.keys, new.set_keys.clone());
-        self.name_raw.clone_from(&new.name_raw);
+        let old_raw = std::mem::replace(&mut self.name_raw, new.name_raw.clone());
+        let read_then_and_now = old_raw.into_iter().zip(self.name_raw.iter().cloned()).skip(2);
+        let chans: Vec<_> = before.into_iter().zip(read_then_and_now).zip(self.record_idents(false)).map(|(((_, was), (then, now)), (_, id))| (was, then, now, id)).collect();
+        let (read, shown_in) = (self.read_enc, self.codepage);
         let page = (self.codepage != new.codepage).then_some(new.codepage);
         if page.is_some() {
             (self.codepage, self.cp_raw) = (new.codepage, None);
@@ -882,7 +953,12 @@ impl Doc {
         member(&mut self.group_names);
         for step in self.undo.iter_mut().chain(&mut self.redo) {
             let r = match step {
-                UndoStep::Record(r) => &mut **r,
+                UndoStep::Record(r) => {
+                    if r.keys == old {
+                        r.names_read_in(read, shown_in);
+                    }
+                    &mut **r
+                }
                 UndoStep::Settings(s) => {
                     rekey(&mut s.tree, &keys);
                     if s.codepage != new.codepage {
@@ -891,7 +967,11 @@ impl Doc {
                     &mut s.record
                 }
                 UndoStep::Delete(s) => {
-                    s.follow_names(&new_member, page);
+                    s.follow_names(&new_member, page.map(|p| [read, shown_in, p]));
+                    continue;
+                }
+                UndoStep::View(crate::lanesize::ViewStep::Name(s)) => {
+                    s.follow_file(&chans);
                     continue;
                 }
                 UndoStep::View(_) => continue,
@@ -961,71 +1041,54 @@ fn moved_comment(c: &Comment, to: &dyn Fn(ChanKey) -> ChanKey, times: &dyn Fn(Ch
 /// The diagrams with their sections in the settings.
 const CHARTS: [(Pane, &str); 4] = [(Pane::Circle, "Circle Chart"), (Pane::Differential, "Diff Chart"), (Pane::Vector, "Vector Chart"), (Pane::Frequency, "Frequency Chart")];
 
-/// A document set aside before its pasted channels go into its record for a save, to be as it was when that fails.
-pub(super) struct SetAside {
-    record: DocSnapshot,
-    history: [Vec<UndoStep>; 2],
-    cursors: [usize; 3],
-    visors: [crate::timeaxis::VisorPlace; 3],
-    hviz: [HVizir; 2],
-    comments: Vec<Comment>,
+/// How a document is looked at, for the one that takes its place.
+pub(super) struct Seen {
     first: usize,
     xscale: Option<f64>,
     open_fit: Option<crate::app::OpenFit>,
+    visor_last: [crate::timeaxis::VisorPlace; 3],
+    selection: Vec<ChanKey>,
     sel_anchor: Option<ChanKey>,
-    offset: f64,
-    set: super::DocSet,
-    hdr_saved: Option<Vec<u8>>,
-    roles: ([Option<usize>; 3], [Option<usize>; 3]),
+    /// The channels' roles, which the file does not have.
+    roles: ([Option<usize>; 3], [Option<usize>; 3], bool),
 }
 
 impl Doc {
-    pub(super) fn set_aside(&mut self) -> SetAside {
-        SetAside {
-            record: App::snapshot_of_doc(self),
-            history: [std::mem::take(&mut self.undo), std::mem::take(&mut self.redo)],
-            cursors: [self.main_cursor, self.aux_cursor, self.v3_cursor],
-            visors: self.visor_last,
-            hviz: self.hviz,
-            comments: self.comments.clone(),
+    pub(super) fn seen(&self) -> Seen {
+        Seen {
             first: self.first,
             xscale: self.xscale,
             open_fit: self.open_fit,
-            sel_anchor: self.sel_anchor,
-            offset: self.merge_offset,
-            set: self.set.clone(),
-            hdr_saved: self.hdr_saved.clone(),
-            roles: (self.analysis.u_abc, self.analysis.i_abc),
+            visor_last: self.visor_last,
+            selection: self.selection.iter().copied().filter(|k| k.is_channel()).collect(),
+            sel_anchor: self.sel_anchor.filter(|k| k.is_channel()),
+            roles: (self.analysis.u_abc, self.analysis.i_abc, self.analysis.calc_ib),
         }
     }
 
-    /// The pasted channels go into the record as «Об'єднати» puts them; the document as it was before, for a save that
-    /// fails. Refused, it is as it was.
-    pub(super) fn put_pasted_in(&mut self) -> Result<SetAside, String> {
-        let before = self.set_aside();
-        match self.merge_pending() {
-            Ok(_) => Ok(before),
-            Err(why) => {
-                self.put_back(before);
-                Err(why)
-            }
-        }
+    /// The channels `orphans` have no phasor any more.
+    pub(super) fn lose_angles(&mut self, orphans: &[usize]) {
+        orphans.iter().for_each(|&i| self.osc.analog[i].angle = Angle::Unknown);
     }
 
-    pub(super) fn put_back(&mut self, was: SetAside) {
-        was.record.put(self);
-        [self.undo, self.redo] = was.history;
-        [self.main_cursor, self.aux_cursor, self.v3_cursor] = was.cursors;
-        (self.visor_last, self.hviz, self.comments, self.first) = (was.visors, was.hviz, was.comments, was.first);
-        (self.xscale, self.open_fit, self.sel_anchor, self.merge_offset) = (was.xscale, was.open_fit, was.sel_anchor, was.offset);
-        (self.set, self.hdr_saved) = (was.set, was.hdr_saved);
-        (self.analysis.u_abc, self.analysis.i_abc) = was.roles;
-        self.recompute_signals();
-        self.refresh_pending();
+    /// What is worked out of the record's samples is that of `from`, which has the same ones.
+    pub(super) fn take_worked_out(&mut self, from: Doc) {
+        (self.flagged, self.shown, self.rms, self.dc_mean) = (from.flagged, from.shown, from.rms, from.dc_mean);
+        (self.gaps, self.window_gaps) = (from.gaps, from.window_gaps);
+        self.analysis.phasors = from.analysis.phasors;
+        self.series_gen += 1;
     }
 }
 
 impl App {
+    /// Notes in document `di` which of its channels the vector and the circle diagrams show that are not the record's own.
+    pub(super) fn note_vectors(&mut self, di: usize) {
+        let serial = self.docs[di].serial;
+        let others = self.insts.iter().filter(|(p, _)| matches!(p.kind, Pane::Vector | Pane::Circle));
+        let names = others.filter_map(|(_, i)| i.chans.get(&serial)).flat_map(|c| c.on.iter().filter(|(_, on)| **on).map(|(n, _)| n.clone())).collect();
+        self.docs[di].vectors_elsewhere = names;
+    }
+
     /// The sections of the diagrams that say nothing about document `di`: a diagram that is not open (its pane is nowhere:
     /// not behind another tab either, nor hidden at the edge), or that no channel and no pair of it is on.
     pub(super) fn idle_charts(&self, di: usize) -> Vec<&'static str> {
@@ -1040,14 +1103,10 @@ impl App {
         CHARTS.into_iter().filter(|(kind, _)| !self.type_shown(*kind) || !used(*kind)).map(|(_, section)| section).collect()
     }
 
-    /// The new record of document `di`, written to `target`, takes the document's place in its tab, as it is read from the
-    /// file, and is looked at as the document was. The error, when it cannot be read: the document stays then.
-    pub(super) fn open_new_record(&mut self, di: usize, target: &std::path::Path, new: &NewRecord) -> Result<(), String> {
-        let read = crate::app::open_file(target, self.docs[di].read_enc, None).map_err(|e| {
-            let why = e.text(&crate::i18n::tr_with);
-            crate::i18n::tr_args("error-new-record-unread", &[("error", why.into())])
-        })?;
-        let (was, mut d) = (&self.docs[di], *read);
+    /// The new record of document `di`, `doc` as it is read from its file, takes the document's place in its tab, and is
+    /// looked at as the document was.
+    pub(super) fn put_new_record(&mut self, di: usize, doc: Box<Doc>, seen: Seen, new: &NewRecord) {
+        let (was, mut d) = (&self.docs[di], *doc);
         // An open makes channels of all definitions; those without one were left so.
         d.loose_defs = d.definition_pairs();
         d.def_order = d.loose_defs.iter().map(|l| l.0.clone()).collect();
@@ -1067,13 +1126,12 @@ impl App {
         d.dif_pairs = pairs("Diff Chart", recset::DIFF_KEYS).into_iter().map(|p| ChanPair { a: p.b, b: p.a, on: p.visible }).collect();
 
         (d.serial, d.mdi_group, d.front_stamp) = (was.serial, was.mdi_group, was.front_stamp);
-        (d.first, d.hscroll_pos, d.xscale, d.open_fit, d.vscroll, d.vbar_pos) = (was.first, was.hscroll_pos, was.xscale, was.open_fit, was.vscroll, was.vbar_pos);
+        (d.first, d.hscroll_pos, d.xscale, d.open_fit, d.vscroll, d.vbar_pos) = (seen.first, was.hscroll_pos, seen.xscale, seen.open_fit, was.vscroll, was.vbar_pos);
         (d.print_ticks, d.bad_name_noted) = (was.print_ticks, was.bad_name_noted);
-        d.visor_last = was.visor_last;
-        d.selection = was.selection.iter().filter(|k| k.is_channel()).map(|&k| new.key(k)).collect();
-        d.sel_anchor = was.sel_anchor.filter(|k| k.is_channel()).map(|k| new.key(k));
-        // The channels' roles, which the file does not have.
-        (d.analysis.u_abc, d.analysis.i_abc, d.analysis.calc_ib) = (was.analysis.u_abc, was.analysis.i_abc, was.analysis.calc_ib);
+        d.visor_last = seen.visor_last;
+        d.selection = seen.selection.into_iter().map(|k| new.key(k)).collect();
+        d.sel_anchor = seen.sel_anchor.map(|k| new.key(k));
+        (d.analysis.u_abc, d.analysis.i_abc, d.analysis.calc_ib) = seen.roles;
         let serial = d.serial;
         *self.docs[di] = d;
         for i in self.insts.values_mut() {
@@ -1101,6 +1159,5 @@ impl App {
             }
         }
         self.rename_on_diagrams(serial, &new.renamed);
-        Ok(())
     }
 }

@@ -257,16 +257,23 @@ pub fn codepage_items_for(read: Encoding, current: Encoding) -> Vec<(Encoding, &
 /// character with none), 866 is OEM, those
 /// bytes read as 866 —, and the record's own encoding the names as read,
 /// nothing best-fitted.
+///
+/// Read in 1251 / 866, a blank of the page shown at an end is none of the name: the byte 0xA0 in 1251, which is «а» in 866 (#652),
+/// and 0xFF in 866, which is «я» in 1251.
 pub fn decode_name(bytes: &[u8], read: Encoding, cp: Encoding) -> String {
+    let name = decode_name_whole(bytes, read, cp);
+    let pages = [Encoding::Cp1251, Encoding::Cp866];
+    if pages.contains(&read) && pages.contains(&cp) && (name.starts_with('\u{a0}') || name.ends_with('\u{a0}')) {
+        return name.trim_matches(|c: char| c == '\u{a0}' || c.is_ascii_whitespace()).to_string();
+    }
+    name
+}
+
+/// [`decode_name`] with the blanks at the ends.
+pub fn decode_name_whole(bytes: &[u8], read: Encoding, cp: Encoding) -> String {
     let fit = |s: String| s.chars().map(comtrade::best_fit_1251).collect::<String>();
     if matches!(read, Encoding::Cp1251 | Encoding::Cp866) {
-        let name = fit(comtrade::decode_bytes(bytes, cp));
-        // In 1251 the byte 0xA0 at an end is a blank; in 866 it is «а» (#652).
-        let blank = |c: char| c == '\u{a0}' || c.is_ascii_whitespace();
-        if cp == Encoding::Cp1251 && (name.starts_with('\u{a0}') || name.ends_with('\u{a0}')) {
-            return name.trim_matches(blank).to_string();
-        }
-        return name;
+        return fit(comtrade::decode_bytes(bytes, cp));
     }
     let as_read = comtrade::decode_bytes(bytes, read);
     let ansi = || comtrade::recode(&fit(as_read.clone()), Encoding::Cp1251, Encoding::Cp1251);
@@ -452,12 +459,30 @@ impl Doc {
         self.show_names_in(cp)
     }
 
+    /// The record put back by an undo or a redo has its names as they read in the code page of then, which no step takes
+    /// back: they are read in the one of now, and what the step has over them follows.
+    pub(crate) fn read_names_again(&mut self) {
+        let (read, cp) = (self.read_enc, self.codepage);
+        let names = [&self.osc.station, &self.osc.device].into_iter().chain(self.osc.analog.iter().map(|c| &c.id)).chain(self.osc.digital.iter().map(|c| &c.id));
+        let pasted = self.computed.iter().filter_map(|c| Some((c.name_raw.as_ref()?, &c.name)));
+        // (The bytes of a name that no page of theirs can say are no reading of it, [`added_name`].)
+        let other = |(r, name): (&crate::app::RawName, &String)| !(r.alias && r.seen == *name) && r.seen != decode_name(&r.bytes, read, cp);
+        if !self.name_raw.iter().zip(names).chain(pasted).any(other) {
+            return;
+        }
+        // (The comments are not the step's: they find their channels afterwards.)
+        let comments = std::mem::take(&mut self.comments);
+        self.show_names_in(cp);
+        self.comments = comments;
+    }
+
     /// Works the names out of their bytes in the page `cp`; also at the open, when that is the page they were read in.
     fn show_names_in(&mut self, cp: Encoding) -> Vec<(String, String)> {
         use crate::app::ChanKey;
         let from = self.codepage;
         let read = self.read_enc;
         let recs: Vec<_> = self.comments.iter().map(|c| self.comment_rec(c)).collect();
+        let picks = self.page_picks(None);
         // Every channel's name before (the formulas' resolver order: analog,
         // computed, then digital, `OscChannels`; then every row for the rest).
         let formula_names = |d: &Doc| -> Vec<String> {
@@ -598,8 +623,10 @@ impl Doc {
                 let unique = new_f.iter().filter(|n| n.to_lowercase() == new_f[i].to_lowercase()).count() == 1;
                 (old_f[i] != new_f[i] && unique).then(|| new_f[i].clone())
             };
-            for c in self.computed.iter_mut().filter(|c| c.formula != crate::merge_ui::PENDING) {
-                c.formula = fvb_core::expr::rename_channel_refs(&c.formula, &by_ref);
+            // Those of the formula editor's rows that have no channel yet too (#603).
+            let formulas = self.computed.iter_mut().map(|c| &mut c.formula).filter(|f| *f != crate::merge_ui::PENDING);
+            for f in formulas.chain(self.loose_defs.iter_mut().map(|d| &mut d.1)) {
+                *f = fvb_core::expr::rename_channel_refs(f, &by_ref);
             }
         }
         self.gone_follow_codepage();
@@ -610,19 +637,8 @@ impl Doc {
                 }
             }
         }
-        // The pages' channel picks only: a combo's `channelName` (the first
-        // four pages) and an arm's `IA` / `IB` / `IC` (the differential page's `Leg_%d`).
-        for k in &crate::quick_ui::PAGE_KEYS[..5] {
-            let Some(sec) = self.set.tree.sections.get_mut(*k) else { continue };
-            for (name, node) in &mut sec.children {
-                let keys: &[&str] = if name.starts_with("Leg_") { &["IA", "IB", "IC"] } else { &["channelName"] };
-                for key in keys {
-                    if let Some(new) = node.attrs.get(*key).and_then(|v| by_row(v)) {
-                        node.attrs.insert((*key).to_string(), new);
-                    }
-                }
-            }
-        }
+        self.follow_page_picks(picks);
+        self.recolor();
         // A level or area stays bound to its channel; one kept unbound
         // (from a `.set`, or a rename) is tried again with the new names.
         let comments = std::mem::take(&mut self.comments);
@@ -705,7 +721,7 @@ impl Doc {
                     }
                 }
             } else if fvb_core::freqcorr::is_freq_unit(&c.unit) {
-                extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: c.samples.clone(), missing: c.gaps.values.marks(c.samples.len()), pos: n_analog, id: j });
+                extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: c.samples.clone(), missing: c.gaps.values.marks(c.samples.len()).into(), pos: n_analog, id: j });
             }
         }
         self.osc.extra_freq = extra;
@@ -1996,7 +2012,7 @@ mod tests {
         assert_eq!(d.computed[lanes[0]].name, d.computed[lanes[1]].name, "alike in 866");
         let own = |d: &Doc, j: usize| match &d.pending_of(j).unwrap().pasted.channel {
             Ok(a) => a.samples.clone(),
-            Err(_) => Vec::new(),
+            Err(_) => Default::default(),
         };
         assert_eq!((own(d, lanes[0]), own(d, lanes[1])), (b.clone(), c.clone()));
         // An offset change redraws each lane from its own channel.
@@ -2367,7 +2383,7 @@ mod tests {
         d.set_codepage(Encoding::Cp866);
         let (na, nd) = (d.osc.analog.len(), d.osc.digital.len());
         let samples = vec![false; d.osc.sample_count()];
-        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: "Ток".into(), phase: String::new(), normal: 0, samples, own_rate: 0.0 });
+        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: "Ток".into(), phase: String::new(), normal: 0, samples: samples.into(), own_rate: 0.0 });
         d.digital_visible.resize(nd + 1, true);
         d.move_appended(na, na, nd, nd);
         assert_eq!(d.original_name(ChanKey::Digital(nd)), None, "the file's name");

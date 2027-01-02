@@ -32,7 +32,7 @@ pub struct OldHeader {
     rev_text: String,
     format: String,
     stamps: Stamps,
-    text: (Option<Encoding>, bool),
+    text: (Option<Encoding>, bool, Encoding),
     time_mult: f64,
 }
 
@@ -65,7 +65,7 @@ impl Oscillogram {
     /// 2013 the zones are `x`, not known, the time quality is `F`, not reliable, and the leap second is `3`, not known to
     /// the source.
     pub fn set_file_type(&mut self, to: FileType) -> OldHeader {
-        let old = OldHeader { rev_year: self.rev_year, rev_text: self.rev_text.clone(), format: self.format.clone(), stamps: self.stamps.clone(), text: (self.text_enc, self.text_bom), time_mult: self.time_mult };
+        let old = OldHeader { rev_year: self.rev_year, rev_text: self.rev_text.clone(), format: self.format.clone(), stamps: self.stamps.clone(), text: (self.text_enc, self.text_bom, self.rest_enc), time_mult: self.time_mult };
         let from = self.file_type();
         if data_format(&self.format) != Some(to.data) {
             self.format = format_name(to.data).into();
@@ -103,7 +103,7 @@ impl Oscillogram {
 
     pub fn put_header(&mut self, old: OldHeader) {
         (self.rev_year, self.rev_text, self.format) = (old.rev_year, old.rev_text, old.format);
-        (self.stamps, (self.text_enc, self.text_bom), self.time_mult) = (old.stamps, old.text, old.time_mult);
+        (self.stamps, (self.text_enc, self.text_bom, self.rest_enc), self.time_mult) = (old.stamps, old.text, old.time_mult);
     }
 
     /// Whether the record's file can have channel `i` with the numbers it has: then it keeps its scale. `from`: the data-file type
@@ -213,12 +213,16 @@ impl Oscillogram {
     pub fn texts(&self, names: Encoding) -> impl Iterator<Item = (&String, Encoding)> {
         let named = [&self.station, &self.device].into_iter().chain(self.analog.iter().map(|c| &c.id)).chain(self.digital.iter().map(|c| &c.id));
         let others = self.analog.iter().flat_map(|c| [&c.phase, &c.ccbm, &c.raw_unit]);
-        named.map(move |t| (t, names)).chain(others.map(|t| (t, Encoding::Cp1251)))
+        named.map(move |t| (t, names)).chain(others.map(|t| (t, self.rest_enc)))
     }
 }
 
-/// How far the number `x` of `ch` may be from the one its sample came from.
+/// How far the number `x` of `ch` may be from the one its sample came from. (Without an offset it is that number but for a bit: a
+/// channel of a FLOAT32 file may have nothing but very small ones.)
 fn near(ch: &AnalogChannel, x: f64) -> f64 {
+    if ch.offset() == 0.0 {
+        return 1e-15 * x.abs();
+    }
     1e-9 + 1e-13 * (x.abs() + (ch.offset() / ch.step()).abs())
 }
 

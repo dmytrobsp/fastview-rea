@@ -112,14 +112,14 @@ fn shown(d: &Doc, k: ChanKey) -> Vec<f64> {
         // A discrete lane has no display mode, only its mark.
         ChanKey::Computed(j) if d.pending_digital(j) => d.computed[j].pending_own.clone(),
         ChanKey::Computed(j) if d.computed[j].formula == PENDING => d.computed[j].own_series().to_vec(),
-        ChanKey::Computed(j) => d.computed[j].samples.clone(),
+        ChanKey::Computed(j) => d.computed[j].samples.to_vec(),
         ChanKey::Axis(_) => unreachable!(),
     }
 }
 
 fn stored(d: &Doc, k: ChanKey) -> Vec<f64> {
     match k {
-        ChanKey::Analog(i) => d.osc.analog[i].samples.clone(),
+        ChanKey::Analog(i) => d.osc.analog[i].samples.to_vec(),
         ChanKey::Digital(i) => d.osc.digital[i].samples.iter().map(|&b| f64::from(u8::from(b))).collect(),
         _ => unreachable!(),
     }
@@ -199,10 +199,13 @@ fn lanes(d: &Doc) -> Vec<ChanKey> {
 pub(super) fn open(path: &Path) -> App {
     let mut app = App::new();
     app.load_comtrade_path(path);
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_loading();
         if !app.docs.is_empty() {
             return app;
+        }
+        if app.loading.is_empty() {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }

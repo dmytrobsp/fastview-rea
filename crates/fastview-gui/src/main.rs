@@ -75,6 +75,7 @@ mod quick_ui;
 mod recdlg;
 mod selkeys;
 mod recfiles;
+mod samefile;
 mod langs;
 mod ribbon;
 mod ribbon_items;

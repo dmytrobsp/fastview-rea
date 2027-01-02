@@ -37,6 +37,19 @@ fn an_866_name_keeps_its_letter_at_either_end() {
     assert_eq!(names(&spaced, Encoding::Cp1251, Encoding::Cp866), ["Фаза", "а", "Фаза", "а"]);
 }
 
+/// The byte 0xFF is a blank of 866 and «я» of 1251: read in 866, it stays at an end for the program, which may show the name in
+/// 1251.
+#[test]
+fn a_1251_name_keeps_its_last_letter_when_read_in_866() {
+    let want = ["Підстанція", "Лінія", "Напруга я", "я"];
+    assert_eq!(names(&cfg(want, Encoding::Cp1251), Encoding::Cp866, Encoding::Cp1251), want);
+    // Several of them too, and after a blank.
+    let want = ["яя", "Ляя", "яяя", "Фаза яя"];
+    assert_eq!(names(&cfg(want, Encoding::Cp1251), Encoding::Cp866, Encoding::Cp1251), want);
+    let spaced = cfg([" яя ", "яя", "\tяя", "яя"], Encoding::Cp1251);
+    assert_eq!(names(&spaced, Encoding::Cp866, Encoding::Cp1251), ["яя"; 4]);
+}
+
 /// A `.cff` is read alike.
 #[test]
 fn an_866_name_in_a_cff_keeps_its_letter() {
@@ -62,7 +75,7 @@ fn other_code_pages_read_as_before() {
     let many = [many[0].as_str(), &many[1], &many[2], &many[3]];
     assert_eq!(names(&cfg(many, Encoding::Cp1251), Encoding::Cp1251, Encoding::Cp1251), want);
     assert_eq!(names(&cfg(padded, Encoding::Utf8), Encoding::Utf8, Encoding::Utf8), want);
-    // In KOI8-R 0xA0 is a line-drawing character, which the reader gives as «?»: kept.
+    // In KOI8-R 0xA0 is a line-drawing character: kept.
     let bytes: Vec<u8> = cfg(["~S", "D~", "~U~", "K~"], Encoding::Koi8r).into_iter().map(|b| if b == b'~' { 0xA0 } else { b }).collect();
-    assert_eq!(names(&bytes, Encoding::Koi8r, Encoding::Koi8r), ["?S", "D?", "?U?", "K?"]);
+    assert_eq!(names(&bytes, Encoding::Koi8r, Encoding::Koi8r), ["═S", "D═", "═U═", "K═"]);
 }

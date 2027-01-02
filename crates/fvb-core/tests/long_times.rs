@@ -34,7 +34,7 @@ fn stamped(rev: i32, format: &str, times: &[f64]) -> Oscillogram {
     let dat: String = (0..n).map(|k| format!("{},{k},1,0\r\n", k + 1)).collect();
     let mut rec = record(rev, "ASCII", &format!("0\r\n0,{n}\r\n"), "1", dat.as_bytes());
     rec.format = format.into();
-    rec.time = times.to_vec();
+    rec.time = times.to_vec().into();
     rec
 }
 
@@ -81,7 +81,7 @@ fn ascii_stamps_past_their_10_characters_raise_timemult() {
         assert!(cfg.contains("\r\nASCII\r\n2\r\n"), "{rev}: {cfg}");
         let last = String::from_utf8(dat).unwrap().lines().last().unwrap().split(',').nth(1).unwrap().trim().to_string();
         assert_eq!(last, "6000000000", "{rev}");
-        assert_eq!((back.time_mult, back.time), (2.0, times.clone()), "{rev}");
+        assert_eq!((back.time_mult, back.time), (2.0, times.clone().into()), "{rev}");
         // Up to 9999999999 µs the stamps are written as they are, past 32 bits too.
         let (back, cfg, dat) = again(&stamped(rev, "ASCII", &[0.0, 0.000001, 9999.999999]));
         assert!(cfg.contains("\r\nASCII\r\n1\r\n") && String::from_utf8(dat).unwrap().contains("3,9999999999,"), "{rev}: {cfg}");
@@ -103,7 +103,7 @@ fn read_stamps(format: &str, us: &[i64]) -> Vec<f64> {
     } else {
         us.iter().enumerate().flat_map(|(k, &t)| [&(k as i32 + 1).to_le_bytes()[..], &(t as i32).to_le_bytes(), &1i16.to_le_bytes(), &0u16.to_le_bytes()].concat()).collect()
     };
-    record(1991, format, &format!("0\r\n0,{}\r\n", us.len()), "", &dat).time
+    record(1991, format, &format!("0\r\n0,{}\r\n", us.len()), "", &dat).time.to_vec()
 }
 
 fn seconds(us: &[i64]) -> Vec<f64> {
@@ -171,7 +171,7 @@ fn a_binary_1991_record_with_a_rate_is_offered_however_long() {
     let dat: String = (0..n).map(|k| format!("{},{k},1,0\r\n", k + 1)).collect();
     let mut rec = record(1991, "ASCII", &format!("1\r\n50,{n}\r\n"), "", dat.as_bytes());
     rec.format = "BINARY".into();
-    rec.time = comtrade::rate_times(&rec.rate_segs, n);
+    rec.time = comtrade::rate_times(&rec.rate_segs, n).into();
     assert!(rec.time[n - 1] > 2147.5 && rec.times_kept());
 }
 
@@ -184,7 +184,7 @@ fn damaged(rec: &Oscillogram, rows: &[(usize, String)]) -> Vec<f64> {
         f[1] = stamp;
         lines[*k] = f.join(",");
     }
-    parse(&comtrade::decode_bytes(&cfg, Encoding::Cp1251), (lines.join("\r\n") + "\r\n").as_bytes()).unwrap().time
+    parse(&comtrade::decode_bytes(&cfg, Encoding::Cp1251), (lines.join("\r\n") + "\r\n").as_bytes()).unwrap().time.to_vec()
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn every_written_record_reads_back_with_its_times() {
         } else {
             let sections = sections.min(n);
             rec.rate_segs = (1..=sections).map(|s| (rates[random.below(rates.len() as u64) as usize], n * s / sections)).collect();
-            rec.time = comtrade::rate_times(&rec.rate_segs, n);
+            rec.time = comtrade::rate_times(&rec.rate_segs, n).into();
         }
         long += usize::from(rec.time[n - 1] > 4295.0);
         for rev in FileType::REVISIONS {

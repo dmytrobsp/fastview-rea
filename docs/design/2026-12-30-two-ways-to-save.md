@@ -134,12 +134,21 @@ rate raises the record's; undo starts anew after a Save As that made channels.
 15. A paste marks the document modified.
 16. Gaps of the `.set` to close: primary / secondary values, the channel of the frequency correction, the visors, the lanes
     combined into one. The scroll position, a second diagram's options, print ticks and the tab's colour are the window's.
+17. A file that is open in another tab is not saved onto ([#573](https://github.com/dmytrobsp/fastview-rea/issues/573), 0.12): a
+    message names the tab, nothing is written, and the file dialog opens again. A `.cfg` and its `.dat` are one file here, by any
+    spelling of the path, a share of this PC or a network drive for it included. The dialog has what was typed, as after «Ні» to
+    the question about replacing. A network that does not answer is waited for two seconds, then the path counts as it is
+    spelled; for half a minute it is not asked again. The document's own file is saved onto as before.
+18. An automatic colour is that of the channel's name as shown, from the rename on
+    ([#609](https://github.com/dmytrobsp/fastview-rea/issues/609), 0.12): the tab, the new file and the record opened again have the
+    same one, and it stays automatic. A given colour stays given.
 
 ### Save As: the standard and the data format (#624, the maintainer, 2026-12-31)
 
 Every «Зберегти як…» opens one window before the system's file dialog: «Стандарт» (1991, 1999, 2013), «Формат даних» (ASCII, BINARY,
 BINARY32, FLOAT32), «Файли» (.cfg + .dat or one .cff), «Векторні канали» (one channel or two; only when there are channels with a
-magnitude and an angle), and notes on what the present choice cannot keep. It takes the place of the question about one or two
+magnitude and an angle whose angle is used: an impedance, a power, another product or quotient of channels, one on a vector or a
+circle diagram; a plain sum like `Ua+1` is saved as one channel without a question, #602), and notes on what the present choice cannot keep. It takes the place of the question about one or two
 channels. What does not exist in a standard is off with a tip, and so is a type whose file could not say the times of the samples;
 another standard moves such a choice to BINARY and .cfg + .dat. It starts with the record's own type; when impedances do not fit
 into that, with 2013 and FLOAT32, and says why. A new name is proposed for a file of another type.
@@ -147,6 +156,25 @@ into that, with 2013 and FLOAT32, and says why. A new name is proposed for a fil
 A channel keeps its scale and numbers while the new type can have them, else it gets a scale made for it. The document is the new
 record afterwards, opened from its file: its undo history ends with a save in another type, as with computed channels. The rules are in
 [comtrade.md](../comtrade.md#another-standard-or-data-format).
+
+### A save of a long record (#596, 0.12.0)
+
+A record of more than a million values (samples times channels, the discrete ones too) is saved on a thread of its own, and so is what «Далі…» has to
+find out for it. The small window of the loading stands there meanwhile: the bar and «Скасувати» (Esc).
+
+- **The record cannot change under the save.** It works on a copy of the document, made when it begins. The copy takes next to no
+  memory: a record's samples are shared by its copies until one of them is changed (`fvb_core::Series`), and then only that
+  one changes. What the save makes is put into the document at the end, on the window's thread.
+- **Meanwhile** the window is drawn, moved and resized, and another record may finish opening; commands, clicks and keys wait, as
+  with every window of a question. Files that are dropped on the window or handed over by a second start wait too, and are opened in
+  their order when the save is over, cancelled or failed ones too: the record that is being written is the saved one's tab then.
+- **A cancel** counts until the new files begin to take their places: the document, the folder and the files there are as
+  before. From then on «Скасувати» is off; the rest is reading the new record back.
+- **A failure** says why in a box. Nothing is in place then, and the document is as it was; but for a new record that cannot be read
+  back: its files are there, and the old document stays.
+- **Closing the program** waits: it closes when the record is saved. When the save fails or is cancelled it stays open.
+
+The samples go to the disk piece by piece, without a copy of the whole file in memory. A short record is saved at once, as before.
 
 ## A record's comment is its own (#595, #541, 0.12.0)
 

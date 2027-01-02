@@ -18,12 +18,12 @@ fn large_doc(n: usize, analog: usize) -> Doc {
     };
     let (a, d) = (osc.analog[0].clone(), osc.digital[0].clone());
     osc.time = (0..n).map(|k| k as f64 / rate).collect();
-    osc.freq_track = vec![50.0; n];
+    osc.freq_track = vec![50.0; n].into();
     (osc.sample_rate, osc.rate_r, osc.rate_segs) = (rate, rate, vec![(rate, n)]);
     osc.analog = (0..analog)
         .map(|c| {
             let mut a = a.clone();
-            (a.id, a.samples, a.missing) = (format!("A{c}"), (0..n).map(|k| wave(c, k)).collect(), Vec::new());
+            (a.id, a.samples, a.missing) = (format!("A{c}"), (0..n).map(|k| wave(c, k)).collect(), Default::default());
             a
         })
         .collect();
@@ -253,7 +253,7 @@ fn rows(v: &[(&str, &str)]) -> Vec<(String, String)> {
 /// Opens a record on the loader's thread and waits for it.
 fn open(app: &mut App, path: &std::path::Path) {
     app.load_comtrade_path(path);
-    for _ in 0..5000 {
+    for _ in crate::testkit::patience() {
         app.poll_loading();
         if app.loading.is_empty() {
             break;
@@ -335,7 +335,7 @@ fn a_formula_lanes_range_follows_every_change_of_its_series() {
     step(&mut app, "the frequency correction", |a| {
         let d = a.active_doc_mut().unwrap();
         let n = d.osc.sample_count();
-        d.osc.analog[5].samples = vec![37.0; n];
+        d.osc.analog[5].samples = vec![37.0; n].into();
         d.osc.analog[5].unit = "Гц".into();
         d.channels_changed();
         assert_eq!(d.osc.freq_sel, 1, "the channel is the correction's");
@@ -543,10 +543,10 @@ fn any_mutable_access_forgets_the_kept_ranges() {
     type Change = fn(&mut Doc);
     let ways: [(&str, Change); 12] = [
         ("a sample written", |d| d.computed[0].samples[3] = 1e6),
-        ("the series replaced", |d| d.computed[0].samples = vec![7.0; 3]),
+        ("the series replaced", |d| d.computed[0].samples = vec![7.0; 3].into()),
         ("an own series", |d| d.computed[0].pending_own = vec![7.0; 3]),
         ("the mode alone", |d| d.computed[0].mode = ValueMode::Rms),
-        ("a display series", |d| d.computed[0].display = vec![4.0, -4.0]),
+        ("a display series", |d| d.computed[0].display = vec![4.0, -4.0].into()),
         ("all of them", |d| d.computed.iter_mut().for_each(|c| c.mode = ValueMode::Instant)),
         ("a loop", |d| {
             for c in &mut d.computed {
@@ -560,7 +560,7 @@ fn any_mutable_access_forgets_the_kept_ranges() {
         ("the filter", |d| d.computed.retain(|_| true)),
         ("the list replaced", |d| {
             let mut c = d.computed.clone();
-            c[0].samples = vec![1.0, 2.0];
+            c[0].samples = vec![1.0, 2.0].into();
             d.computed = c;
         }),
         ("one more", |d| {
@@ -636,7 +636,7 @@ fn odd_series_have_the_ranges_a_scan_gives() {
                     // Different series in the two members.
                     let s = &series[(k + j) % series.len()];
                     let c = &mut d.computed[j];
-                    (c.mode, c.samples, c.display, c.pending_own) = (mode, s.clone(), s.iter().rev().copied().collect(), s.clone());
+                    (c.mode, c.samples, c.display, c.pending_own) = (mode, s.clone().into(), s.iter().rev().copied().collect(), s.clone());
                 }
                 check_ranges(d, &format!("series {k} ({} samples), {mode:?}, group {group:?}, pasted lane {pasted}", s.len()));
             }
