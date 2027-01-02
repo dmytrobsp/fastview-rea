@@ -1888,15 +1888,16 @@ mod tests {
         d.computed[j].adc_counts = false;
         assert!(!d.flag_state(ChanFlag::OnVector).enabled, "the unit is refused");
         d.computed[j].adc_counts = true;
-        // A formula channel in the selection is counted, never set: unchecked.
+        // A formula channel in the selection does not count: it has none.
         let mut f = crate::app::Computed::new("F1".into(), "1".into(), vec![0.0; d.osc.time.len()].into(), eframe::egui::Color32::RED);
         f.unit = String::new();
         d.computed.push(f);
         let fj = d.computed.len() - 1;
         d.selection.insert(ChanKey::Computed(fj));
-        assert!(!d.flag_state(ChanFlag::Adc).checked);
-        d.toggle_flag_selected(ChanFlag::Adc);
-        assert!(d.computed[j].adc_counts && !d.computed[fj].adc_counts);
+        for on in [false, true] {
+            d.toggle_flag_selected(ChanFlag::Adc);
+            assert_eq!((d.flag_state(ChanFlag::Adc).checked, d.computed[j].adc_counts, d.computed[fj].adc_counts), (on, on, false));
+        }
     }
 
     /// A pasted lane's «*K» tests the copied channel's stored ratio values with its mode, as a lane's

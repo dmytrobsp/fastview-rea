@@ -2629,6 +2629,30 @@ mod ui_tests {
         assert_eq!(h.app.docs[0].osc.analog[0].id, "Ua");
     }
 
+    /// #633: a computed channel's name is edited here as the others'; a name like another one says which (#717).
+    #[test]
+    fn a_computed_channel_is_renamed_in_the_list() {
+        let mut h = Harness::new();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let row = dlg_rows(&h.app.docs[0]).iter().position(|r| *r == DlgRow::Chan(ChanKey::Computed(0))).unwrap();
+        for (name, shown) in [("uB", "X"), ("Sum", "Sum")] {
+            h.click(ch_cell(h.ch_origin(), Some(row), 0));
+            h.app.dlg.channels.as_mut().unwrap().rename.as_mut().expect("the edit opens").1 = name.into();
+            h.frame(vec![event::key(egui::Key::Enter)]);
+            h.frame(vec![]);
+            assert_eq!(h.app.docs[0].computed[0].name, shown);
+            let said = (name == "uB").then(|| crate::setfile::refusal(crate::setfile::MSG_NAME_ALIKE, "Ub"));
+            assert_eq!(h.app.dlg.alert().map(String::from), said);
+            h.app.dlg.alerts.clear();
+            h.frame(vec![]);
+            h.frame(vec![]);
+        }
+        assert_eq!(h.app.docs[0].original_name(ChanKey::Computed(0)).as_deref(), Some("X"));
+    }
+
     /// The rename edit opens with its caret at the start of the text, each time (typing "Pren" in
     /// the edit of a row named "Ua" gives "PrenUa").
     #[test]

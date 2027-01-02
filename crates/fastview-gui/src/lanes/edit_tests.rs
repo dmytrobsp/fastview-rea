@@ -105,6 +105,14 @@ fn the_level_edit_commits_within_the_range_on_the_selected_level() {
         assert_eq!(value(&h), want, "{text}");
         assert_eq!(h.doc().set.modified, modified, "{text}: modified");
     }
+    // By a press on a channel in the panel too, which takes the selection from a mark otherwise.
+    h.app.drags.level_edit = Some((0, "2".into()));
+    h.idle(1);
+    let at = h.row(1);
+    h.button(at, egui::PointerButton::Primary);
+    assert_eq!((h.app.drags.level_edit.is_none(), value(&h)), (true, 2.0));
+    h.button(at, egui::PointerButton::Primary);
+    assert_eq!(h.doc().comment_hot, None);
 }
 
 /// The inline rename takes the text as typed, refuses a

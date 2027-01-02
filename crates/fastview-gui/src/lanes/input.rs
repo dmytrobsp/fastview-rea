@@ -547,8 +547,11 @@ impl App {
                 select_click(&mut sel, &mut anchor, row_keys, k, how);
                 d.selection = sel;
                 d.sel_anchor = anchor;
-                // The channel is the selected thing now, not a mark the pointer has left behind.
-                d.comment_hot = None;
+                // The channel is the selected thing now, not a mark the pointer has left behind. (A level being typed, which
+                // this press ends, goes to the selected mark yet.)
+                if self.drags.level_edit.is_none() {
+                    d.comment_hot = None;
+                }
             }
             Act::PressRow(k) => {
                 self.drags.pressed_row = k.map(|(row, at)| PressedRow { doc: d.serial, row, at, seen: ui.ctx().cumulative_pass_nr() });

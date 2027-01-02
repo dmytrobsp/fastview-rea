@@ -748,7 +748,7 @@ fn a_lane_menu_belongs_to_the_document_that_opened_it() {
             (w, a)
         };
         // The channel menu, from a right-click in the active view: it is that document's, stays, and its command
-        // (the first row, ↓ and Enter) acts on that document only.
+        // (its second button, ↓ → and Enter: RMS) acts on that document only and leaves it open.
         let (mut w, a) = setup();
         let o = 1 - a;
         let (_, client) = w.app.geo.view_rects.expect("the active group's view");
@@ -759,14 +759,13 @@ fn a_lane_menu_belongs_to_the_document_that_opened_it() {
         assert_eq!(w.app.lane_menu.map(|m| m.doc), Some(serial), "{case}: opened by the active view, for its document");
         w.idle(4);
         assert!(w.app.lane_menu.is_some(), "{case}: the other group's view does not close it");
-        let (fa, fo) = (w.app.docs[a].chans[0].on_freq, w.app.docs[o].chans[0].on_freq);
-        w.key(egui::Key::ArrowDown);
-        w.idle(2);
-        w.key(egui::Key::Enter);
-        w.idle(3);
-        assert!(w.app.lane_menu.is_none(), "{case}: picked and closed");
-        assert_ne!(w.app.docs[a].chans[0].on_freq, fa, "{case}: the active document took the command");
-        assert_eq!(w.app.docs[o].chans[0].on_freq, fo, "{case}: the other group's document did not");
+        for k in [egui::Key::ArrowDown, egui::Key::ArrowRight, egui::Key::Enter] {
+            w.key(k);
+            w.idle(2);
+        }
+        assert!(w.app.lane_menu.is_some(), "{case}: a button leaves it open");
+        assert_eq!(w.app.docs[a].chans[0].mode, app::ValueMode::Rms, "{case}: the active document took the command");
+        assert_eq!(w.app.docs[o].chans[0].mode, app::ValueMode::Instant, "{case}: the other group's document did not");
         // A level comment only in the active document, its menu opened by a right-click on the level line in
         // the active view: it stays open and its command (Lock, the second row) acts on that record only.
         let (mut w, a) = setup();
