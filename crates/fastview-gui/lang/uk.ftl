@@ -300,7 +300,7 @@ tip-zoom-v-out-desc = Зменшити висоту вибраних канал�
 tip-zoom-h-in-title = Збільшити по горизонталі
 
 # Tooltip sentence: Zoom in horizontally.
-tip-zoom-h-in-desc = Розтягнути осцилограму за часом (Ctrl + колесо миші).
+tip-zoom-h-in-desc = Розтягнути осцилограму за часом (Ctrl + колесо миші). Ctrl + права кнопка миші: виділити відрізок часу.
 
 # Tooltip title: Zoom out horizontally.
 tip-zoom-h-out-title = Зменшити по горизонталі

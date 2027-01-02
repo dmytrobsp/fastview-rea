@@ -294,7 +294,9 @@ impl OscView<'_> {
                 }
                 // Offsets 0..min(⌈W/(k·R/r)⌉, len − first), R the record's integer rate and r the lane's
                 // own rate, if it has one.
-                let last_of = |m: ChanKey| g::drawn_last(n, first, f, plot_right - left, doc.lane_ratio(m)).unwrap_or(first.saturating_sub(1));
+                // At a scale over the wheel's the next one too, or the curve would end as much as a sample before the edge.
+                let more = usize::from(f > 1.0);
+                let last_of = |m: ChanKey| g::drawn_last(n, first, f, plot_right - left, doc.lane_ratio(m)).map_or(first.saturating_sub(1), |k| (k + more).min(n - 1));
                 for &m in &order {
                     let last = last_of(m);
                     match m {
@@ -371,6 +373,15 @@ impl OscView<'_> {
         if end <= k {
             return;
         }
+        // At a scale over the wheel's with the samples next to the view, cut at the plot's left edge, or the curve would begin and
+        // end as much as a sample within it.
+        let cut;
+        let (pp, k, end) = if self.f > 1.0 {
+            cut = pp.with_clip_rect(pp.clip_rect().intersect(Rect::from_min_max(Pos2::new(self.left, f32::NEG_INFINITY), Pos2::new(f32::INFINITY, f32::INFINITY))));
+            (&cut, k.saturating_sub(1), (end + 1).min(n))
+        } else {
+            (pp, k, end)
+        };
         let xs = t.xs(k, end, self.first, self.f);
         // The display cache (flags and mode over its own samples).
         let (values, gaps) = (self.doc.values_of(ChanKey::Computed(j)), self.doc.no_values_of(ChanKey::Computed(j)));
@@ -686,7 +697,7 @@ impl App {
         let (lv, menu_busy) = (paint.lv, paint.menu_busy);
         let LaneView { ref fr, vscroll, .. } = *lv;
         let LaneFrame { doc, left, .. } = *fr;
-        let idle = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !matches!(self.drags.rect_zoom, RectZoom::Dragging { .. });
+        let idle = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !matches!(self.drags.rect_zoom, RectZoom::Dragging { .. }) && !self.drags.time_zoom.as_ref().is_some_and(|z| z.live);
         // A popup menu is modal: the view gets no mouse moves under it, so
         // the element stays picked through the menu and after it (the
         // level stays selected for «Змінити рівень»).

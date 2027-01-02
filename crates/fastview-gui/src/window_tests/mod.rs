@@ -29,6 +29,7 @@ mod record_tabs;
 mod scaling;
 mod select_keys;
 mod tab_groups;
+mod time_zoom;
 mod tree_focus;
 
 use super::*;

@@ -1075,8 +1075,8 @@ pub struct Doc {
     /// The horizontal scroll bar's position (first sample, samples shown, record's, position) as the
     /// Shift+wheel left it (the step sets the bar and leaves it); valid while those still hold.
     pub hscroll_pos: Option<(usize, usize, usize, usize, i64)>,
-    /// Horizontal scale `f` (a power of two ≤ 1, `px_per_sample()·f` px per
-    /// sample); `None` until the view first lays out (initial = stored
+    /// Horizontal scale `f` (`px_per_sample()·f` px per sample, the wheel's a
+    /// power of two ≤ 1; drawn as [`crate::oscgeom::shown_scale`] says); `None` until the view first lays out (initial = stored
     /// `View/XScale`, else twice the fit scale at 25 px a sample).
     pub xscale: Option<f64>,
     /// The scale above is the one the record opened with in a pane too narrow for it, and still follows the pane
@@ -2022,7 +2022,7 @@ impl Doc {
                 _ => &mut self.v3_cursor,
             };
             if unplaced {
-                let f = self.xscale.unwrap_or(1.0);
+                let f = crate::oscgeom::shown_scale(self.xscale.unwrap_or(1.0), width - left, self.osc.sample_count());
                 let x = left + (((width - left) as i32 / 4) * (k as i32 + 1)) as f32;
                 let n = self.osc.sample_count().max(1);
                 *s = crate::oscgeom::sample_at(x, self.first, f, left).clamp(0, n as i64 - 1) as usize;
@@ -2054,24 +2054,45 @@ impl Doc {
     }
 
     /// Horizontal zoom in / out: `f` ×2 (below 1.0) / ÷2 (not below the
-    /// fit scale), anchored on В1 if shown, else В2, else В3. A zoom-out clamps `first` to `n − T − 1` (`T` the columns
+    /// fit scale), anchored on the first shown visor of В1, В2, В3 that is in view; where the shown ones are all out of it, on the
+    /// middle of the view, and with none shown on its left edge. A zoom-out clamps `first` to `n − T − 1` (`T` the columns
     /// of the new scale); both ends in the bar update, which lowers it to `n − visible` (a zoom-in has no
     /// clamp of its own: #291) and keeps it at 0 or more.
     pub fn zoom_x(&mut self, zoom_in: bool, width: f32, left: f32) {
         use crate::oscgeom as g;
         let n = self.osc.sample_count();
         let fit = g::fit_scale(width, n);
-        let f = self.xscale.unwrap_or(fit);
+        let f = g::shown_scale(self.xscale.unwrap_or(fit), width - left, n);
         let anchor = [self.main_cursor, self.aux_cursor, self.v3_cursor]
             .into_iter()
             .zip(self.v_shown)
-            .find_map(|(s, on)| on.then_some(s));
-        let (nf, first) = if zoom_in { g::zoom_in(f, self.first, anchor) } else { g::zoom_out(f, fit, self.first, anchor) };
+            .find_map(|(s, on)| (on && s >= self.first && g::x_of(s as f64, self.first, f, left) < width).then_some(s));
+        let (nf, mut first) = if zoom_in { g::zoom_in(f, self.first, anchor) } else { g::zoom_out(f, fit, self.first, anchor) };
+        if anchor.is_none() && self.v_shown.contains(&true) {
+            // (One out of view would take what is seen out of it, #358.)
+            let half = |f: f64| f64::from(width - left) / 2.0 / (g::px_per_sample() * f);
+            first = (self.first as f64 + half(f) - half(nf)).round().max(0.0) as usize;
+        }
         let vis = g::visible_count(width, left, nf);
         self.xscale = Some(nf);
         // A refused zoom-out skips its clamp; the bar update still runs.
         let first = if zoom_in || nf == f { first } else { first.min(g::zoom_out_max_first(n, vis)) };
         self.first = first.min(g::max_first(n, vis));
+    }
+
+    /// The view from sample `first` on at the scale `f` (a stretch of time selected, #358), kept and saved as the wheel's.
+    pub fn show_time(&mut self, first: usize, f: f64) {
+        (self.first, self.xscale, self.open_fit) = (first, Some(f), None);
+        self.drop_bar_position();
+        self.persist_scale();
+        self.set.modified = true;
+    }
+
+    /// The scale goes into the settings (`View/XScale`).
+    fn persist_scale(&mut self) {
+        if let Some(f) = self.xscale {
+            self.set.tree.section_mut("View").set_dbl_whole("XScale", f);
+        }
     }
 
     /// The stats-row toggles' state: every analog channel counts —
@@ -2841,6 +2862,9 @@ impl App {
         self.drags.pressed_row = None;
         self.drags.drag_scroll = None;
         self.drags.merge_drag = None;
+        if let Some(z) = &mut self.drags.time_zoom {
+            z.live = false;
+        }
         if matches!(self.drags.rect_zoom, RectZoom::Dragging { .. }) {
             self.drags.rect_zoom = RectZoom::Armed;
         }
@@ -3521,9 +3545,7 @@ impl App {
     /// [`Doc::set_panel_w`]).
     pub fn persist_view(&mut self) {
         if let Some(d) = self.active_doc_mut() {
-            if let Some(f) = d.xscale {
-                d.set.tree.section_mut("View").set_dbl("XScale", f);
-            }
+            d.persist_scale();
         }
     }
 

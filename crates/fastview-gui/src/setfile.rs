@@ -1438,7 +1438,7 @@ impl Doc {
         d.dif_pairs = pairs(d.set.tree.section("Diff Chart"), recset::DIFF_KEYS).into_iter().map(|p| crate::diagram::ChanPair { a: p.b, b: p.a, on: p.on }).collect();
         d.rx_pairs = pairs(d.set.tree.section("Circle Chart"), recset::CIRCLE_KEYS);
         let view = recset::read_view(d.set.tree.section("View"));
-        if let Some(x) = view.xscale.filter(|f| *f > 0.0 && *f <= 1.0) {
+        if let Some(x) = view.xscale.filter(|f| *f > 0.0 && f.is_finite()) {
             // The file's own, also when it is the one a narrow pane gave: it follows nothing.
             (d.xscale, d.open_fit) = (Some(x), None);
         }
