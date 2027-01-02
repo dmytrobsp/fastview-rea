@@ -11,7 +11,7 @@ use crate::i18n::tr;
 use crate::oscgeom::PixelLines;
 use crate::theme;
 use crate::widgets::slimbar::{slim_bar, slim_w, wheel_first};
-use crate::widgets::text::{bold_id, cut_in, font_w, mono_bold, mono_italic};
+use crate::widgets::text::{bold_id, cut_in, font_w, mono_bold, mono_italic, number_in};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Stroke, Vec2};
 
 /// The most rows a table of a docked pane shows.
@@ -272,8 +272,14 @@ fn one(ui: &egui::Ui, id: egui::Id, slot: &Slot, gutter: bool, t: &Table, look: 
             let resp = ui.interact(cell, id.with(("name", first + k)), egui::Sense::hover());
             crate::tips::pointer_tip(ui, &resp, "", &row.name, false);
         }
-        for ((text, (edge, room)), col) in row.cells.iter().zip(&c.numbers).zip(&t.cols).filter(|((t, _), _)| !t.is_empty()) {
-            p.text(pos2(*edge, cy), Align2::RIGHT_CENTER, cut_in(ctx, text, &mono, *room).0, mono.clone(), if col.muted { theme::MUTED } else { theme::TEXT });
+        for (n, ((text, (edge, room)), col)) in row.cells.iter().zip(&c.numbers).zip(&t.cols).enumerate().filter(|(_, ((t, _), _))| !t.is_empty()) {
+            let (shown, cut) = number_in(ctx, text, &mono, *room);
+            p.text(pos2(*edge, cy), Align2::RIGHT_CENTER, shown, mono.clone(), if col.muted { theme::MUTED } else { theme::TEXT });
+            if cut {
+                let cell = Rect::from_min_max(pos2(*edge - *room, top), pos2(*edge, top + look.row));
+                let resp = ui.interact(cell, id.with(("value", first + k, n)), egui::Sense::hover());
+                crate::tips::pointer_tip(ui, &resp, "", text, false);
+            }
         }
         p.px_hline(r.left()..=right, top + look.row - 1.0, Stroke::new(1.0f32, theme::BORDER));
     }

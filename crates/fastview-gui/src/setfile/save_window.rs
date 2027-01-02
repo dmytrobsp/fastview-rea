@@ -263,6 +263,10 @@ impl Told {
         });
         let found = &mut self.found[at].1;
         out.extend(d.ohm_notes(&found.limits));
+        let apart = d.told_apart_in_file();
+        if !apart.is_empty() {
+            out.push(tr_args("save-note-alike", &[("names", super::complex::some_of(apart.into_iter().map(|(shown, name)| format!("{shown} → {name}"))).into())]));
+        }
         // After a merge a curve may be another one than its formula gives, in any type.
         let merged = d.rec_diff.any();
         // The channels that go as one and get their angle by a formula.

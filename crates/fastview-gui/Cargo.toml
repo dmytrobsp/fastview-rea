@@ -40,9 +40,6 @@ sys-locale = "=0.3.2"
 # A saved record's files until they take their places (`recfiles`, #537), and the CUPS print job's PDF: a private file
 # (created exclusively, a random name), removed on drop (#343). MIT / Apache-2.0; already in the lock through other crates.
 tempfile = "3"
-# Whether two paths are one folder when their spellings differ (`samefile`): the volume and the file's number on it (BurntSushi;
-# MIT / Unlicense; already in the lock through other crates).
-same-file = "1"
 
 [target.'cfg(not(windows))'.dependencies]
 # Copy's picture as an image on the system clipboard (Windows uses an EMF).

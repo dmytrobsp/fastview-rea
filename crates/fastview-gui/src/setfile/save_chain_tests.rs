@@ -58,6 +58,13 @@ fn chain(seed: u64) -> [usize; 3] {
     // (At two rates the second part is no wave of the network, and the phasors there are nearly nothing.)
     let even = random(4) > 0;
     let first = source_at(dir.path(), from, from.rev == 2013 && random(3) == 0, utf8, even);
+    if seed % 3 == 0 {
+        // The second channel's samples are taken much later than the others, by 22 degrees.
+        let bytes = std::fs::read(&first).unwrap();
+        let of = b",12.5,-32767";
+        let at = bytes.windows(of.len()).position(|w| w == of).unwrap();
+        std::fs::write(&first, [&bytes[..at], b",1234.5,-32767", &bytes[at + of.len()..]].concat()).unwrap();
+    }
     if !utf8 && program != Encoding::Cp1251 && first.extension().unwrap() == "cfg" {
         // In the program's page; the letters that it has not go.
         let text = comtrade::decode_bytes(&std::fs::read(&first).unwrap(), Encoding::Cp1251);
@@ -176,6 +183,9 @@ fn chain(seed: u64) -> [usize; 3] {
                 let waits = !d.pending.is_empty() || d.rec_diff.retimed;
                 let keys: Vec<ChanKey> = (0..na).map(ChanKey::Analog).chain((0..nc).map(ChanKey::Computed)).chain((0..17).map(ChanKey::Digital).filter(|k| matches!(k, ChanKey::Digital(i) if *i < d.osc.digital.len()))).collect();
                 let was: Vec<(String, Option<Vec<Complex64>>)> = keys.iter().map(|&k| (d.key_name(k), angle(d, &of_own, k))).collect();
+                // The phasors of the waves among the computed ones.
+                let wave = |j: &usize| !of_own.contains(j) && d.computed[*j].formula != crate::merge_ui::PENDING;
+                let waves: Vec<(String, Vec<Complex64>)> = (0..nc).filter(wave).filter_map(|j| Some((d.key_name(ChanKey::Computed(j)), d.computed[j].phasors.as_ref()?.to_vec()))).collect();
                 let units: Vec<(String, f64)> = d.computed.iter().map(|c| (c.name.clone(), fvb_core::units::normalize(c.unit.trim()).mult)).collect();
                 let target = dir.path().join(format!("s{step}.{}", if cff { "cff" } else { "cfg" }));
                 let saved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.save_doc_with(0, &target, how)));
@@ -240,6 +250,22 @@ fn chain(seed: u64) -> [usize; 3] {
                             count[2] += 1;
                         }
                     }
+                }
+                for (name, z) in waves.iter().filter(|_| even && !waits) {
+                    let name = name.trim();
+                    let at: Vec<usize> = (0..d.osc.analog.len()).filter(|&i| d.osc.analog[i].id.trim() == name).collect();
+                    let told = || ["save-note-no-angle", "save-note-angle-merged"].iter().any(|k| {
+                        let text = tr_args(k, &[("names", "|".into())]);
+                        notes.iter().any(|n| n.starts_with(text.split('|').next().unwrap()))
+                    });
+                    let (&[i], false) = (&at[..], was.iter().filter(|w| w.0.trim() == name).count() > 1 || told()) else { continue };
+                    let unit = units.iter().find(|u| u.0.trim() == name).map_or(1.0, |u| u.1);
+                    let c = &d.osc.analog[i];
+                    let peak = 1e-2 * c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())) + 2.0 * c.step().abs();
+                    for (k, (y, z)) in d.analysis.phasors[i].iter().zip(z).enumerate().filter(|(k, _)| !d.window_gaps[i].at(*k)) {
+                        assert!((y - z * unit).norm() <= 0.01 * (z * unit).norm() + peak, "{tag}: {name} at {k} is {y}, not {z} by {unit}");
+                    }
+                    count[1] += 1;
                 }
                 if random(3) == 0 {
                     app = opened;

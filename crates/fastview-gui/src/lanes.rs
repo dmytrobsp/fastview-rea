@@ -1663,13 +1663,14 @@ fn draw_series(
     }
 }
 
-/// The dots of the runs of samples with values among `first..=last` that fall on one pixel between two gaps: no line of theirs
-/// would be seen. Of the runs on the same pixel one is drawn; a run that goes on outside the view is not one of them.
+/// The dots of the runs of samples with values among `first..=last` that fall on one pixel between two gaps (on a vector
+/// page: that are shorter than the pen is wide, across whichever pixels): no line of theirs would be seen. Of the runs on the same pixel one is drawn; a run that goes on outside the view is not one of them.
 fn small_runs(p: &egui::Painter, (first, last): (usize, usize), gaps: &Gaps, n: usize, at: &dyn Fn(usize) -> Pos2, color: Color32) {
     if gaps.is_empty() {
         return;
     }
-    let ppp = if crate::scene::vector() { p.ctx().pixels_per_point() } else { crate::dpi::device() };
+    let vector = crate::scene::vector();
+    let (ppp, pen) = (if vector { p.ctx().pixels_per_point() } else { crate::dpi::device() }, g::line_w());
     let pixel = |k: usize| {
         let q = at(k);
         ((q.x * ppp).round() as i64, (q.y * ppp).round() as i64)
@@ -1681,7 +1682,17 @@ fn small_runs(p: &egui::Painter, (first, last): (usize, usize), gaps: &Gaps, n: 
         }
         let (x, y) = pixel(a);
         // (The last one first: most runs are longer than a pixel.)
-        if (a < b && pixel(b) != (x, y)) || (a + 1..b).any(|k| pixel(k) != (x, y)) {
+        let unseen = if vector {
+            let mut all = Rect::from_two_pos(at(a), at(b));
+            let short = |r: Rect| r.width() < pen && r.height() < pen;
+            short(all) && (a + 1..b).all(|k| {
+                all.extend_with(at(k));
+                short(all)
+            })
+        } else {
+            !((a < b && pixel(b) != (x, y)) || (a + 1..b).any(|k| pixel(k) != (x, y)))
+        };
+        if !unseen {
             continue;
         }
         if x != column {
@@ -3938,6 +3949,34 @@ pub(crate) fn analog_unit(doc: &crate::app::Doc, i: usize) -> fvb_core::units::S
     }
 }
 
+/// A lane's (max, min, RMS, A1, value) as its header shows them: what is only rounding of samples as large as `scale`,
+/// their size in the window at the visor, reads 0 (#695). Max and Min are of the whole record, so they are judged by the
+/// range as well (but where there is none, ±`f64::MAX`); the others never by it: a peak elsewhere says nothing of them.
+pub(crate) fn shown_quiet(scale: f64, values: [f64; 5]) -> [f64; 5] {
+    let size = |v: f64| if v.abs() < f64::MAX { v.abs() } else { 0.0 };
+    let [max, min, rms, a1, val] = values;
+    let range = scale.max(size(max)).max(size(min));
+    let [rms, a1, val] = [rms, a1, val].map(|v| fvb_core::views::quiet(v, scale));
+    [fvb_core::views::quiet(max, range), fvb_core::views::quiet(min, range), rms, a1, val]
+}
+
+/// The size of channel `k`'s samples over the whole record, what a level on its lane is rounding against: its shown
+/// range, and a DC taken off.
+pub(crate) fn level_scale(doc: &crate::app::Doc, k: Lane) -> f64 {
+    let range = match k {
+        Lane::Analog(i) if i < doc.osc.analog.len() => {
+            let [lo, hi, ..] = scaled_minmax(doc, i);
+            [lo, hi]
+        }
+        Lane::Computed(j) if j < doc.computed.len() => {
+            let (lo, hi) = doc.computed.shown_range(j).all;
+            [lo, hi]
+        }
+        _ => return 0.0,
+    };
+    range.into_iter().filter(|v| v.is_finite() && v.abs() < f64::MAX).fold(doc.noise_scale(k, 0, 1), |m, v| m.max(v.abs()))
+}
+
 /// Compute (name, unit, color, max, min, rms, a1, value@cursor) for a lane.
 pub(crate) fn lane_stats(
     doc: &crate::app::Doc,
@@ -3953,6 +3992,7 @@ pub(crate) fn lane_stats(
             let rms = doc.stat_rms(*i, k_main);
             let a1 = doc.stat_a1(*i, k_main) * doc.osc.harmonic1_gain;
             let val = mode_disp(doc, *i, k_main);
+            let [mx, mn, rms, a1, val] = shown_quiet(doc.noise_scale(*lane, k_main, 1), [mx, mn, rms, a1, val]);
             (ch.id.clone(), analog_unit(doc, *i), doc.chans[*i].color, mx, mn, rms, a1, val)
         }
         Lane::Computed(i) => {
@@ -3986,6 +4026,7 @@ pub(crate) fn lane_stats(
                 let (lo, hi) = doc.computed.own_range(*i).finite;
                 let (mx, mn) = (hi.max(f64::MIN), lo.min(f64::MAX));
                 let unit = if c.adc_counts { fvb_core::units::Shown::default() } else { fvb_core::units::Shown::computed(&c.unit) };
+                let [mx, mn, rms, a1, val] = shown_quiet(doc.noise_scale(*lane, i_hi, 1), [mx, mn, rms, a1, val]);
                 return (c.name.clone(), unit, c.color, mx, mn, rms, a1, val);
             }
             let rms = fvb_core::freqcorr::rms_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k_main, n_own, 1);
@@ -3993,6 +4034,7 @@ pub(crate) fn lane_stats(
             // A NaN sample reads 0 through the accessor: the header shows «0 В» for an all-NaN
             // formula lane (#243).
             let val = Some(series(k_main)).filter(|v| !v.is_nan()).unwrap_or(0.0);
+            let [mx, mn, rms, a1, val] = shown_quiet(doc.noise_scale(*lane, k_main, 1), [mx, mn, rms, a1, val]);
             (c.name.clone(), fvb_core::units::Shown::computed(&c.unit), c.color, mx, mn, rms, a1, val)
         }
         Lane::Digital(i) => {
@@ -5900,7 +5942,8 @@ mod menu_tests {
         let mut differs = false;
         for j in 0..d.osc.sample_count() {
             let x = d.osc.analog[0].samples[j];
-            let want = x * k - dc * k;
+            // (What is only rounding reads 0, #695.)
+            let want = fvb_core::views::quiet(x * k - dc * k, d.noise_scale(Lane::Analog(0), j, 1));
             differs |= want.to_bits() != ((x - dc) * k).to_bits();
             let (.., val) = lane_stats(d, &Lane::Analog(0), j);
             assert_eq!(val.to_bits(), want.to_bits(), "sample {j}");
