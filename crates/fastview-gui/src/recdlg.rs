@@ -257,16 +257,23 @@ pub fn codepage_items_for(read: Encoding, current: Encoding) -> Vec<(Encoding, &
 /// character with none), 866 is OEM, those
 /// bytes read as 866 —, and the record's own encoding the names as read,
 /// nothing best-fitted.
+///
+/// Read in 1251 / 866, a blank of the page shown at an end is none of the name: the byte 0xA0 in 1251, which is «а» in 866 (#652),
+/// and 0xFF in 866, which is «я» in 1251.
 pub fn decode_name(bytes: &[u8], read: Encoding, cp: Encoding) -> String {
+    let name = decode_name_whole(bytes, read, cp);
+    let pages = [Encoding::Cp1251, Encoding::Cp866];
+    if pages.contains(&read) && pages.contains(&cp) && (name.starts_with('\u{a0}') || name.ends_with('\u{a0}')) {
+        return name.trim_matches(|c: char| c == '\u{a0}' || c.is_ascii_whitespace()).to_string();
+    }
+    name
+}
+
+/// [`decode_name`] with the blanks at the ends.
+pub fn decode_name_whole(bytes: &[u8], read: Encoding, cp: Encoding) -> String {
     let fit = |s: String| s.chars().map(comtrade::best_fit_1251).collect::<String>();
     if matches!(read, Encoding::Cp1251 | Encoding::Cp866) {
-        let name = fit(comtrade::decode_bytes(bytes, cp));
-        // In 1251 the byte 0xA0 at an end is a blank; in 866 it is «а» (#652).
-        let blank = |c: char| c == '\u{a0}' || c.is_ascii_whitespace();
-        if cp == Encoding::Cp1251 && (name.starts_with('\u{a0}') || name.ends_with('\u{a0}')) {
-            return name.trim_matches(blank).to_string();
-        }
-        return name;
+        return fit(comtrade::decode_bytes(bytes, cp));
     }
     let as_read = comtrade::decode_bytes(bytes, read);
     let ansi = || comtrade::recode(&fit(as_read.clone()), Encoding::Cp1251, Encoding::Cp1251);

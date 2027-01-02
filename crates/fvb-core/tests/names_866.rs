@@ -43,6 +43,11 @@ fn an_866_name_keeps_its_letter_at_either_end() {
 fn a_1251_name_keeps_its_last_letter_when_read_in_866() {
     let want = ["Підстанція", "Лінія", "Напруга я", "я"];
     assert_eq!(names(&cfg(want, Encoding::Cp1251), Encoding::Cp866, Encoding::Cp1251), want);
+    // Several of them too, and after a blank.
+    let want = ["яя", "Ляя", "яяя", "Фаза яя"];
+    assert_eq!(names(&cfg(want, Encoding::Cp1251), Encoding::Cp866, Encoding::Cp1251), want);
+    let spaced = cfg([" яя ", "яя", "\tяя", "яя"], Encoding::Cp1251);
+    assert_eq!(names(&spaced, Encoding::Cp866, Encoding::Cp1251), ["яя"; 4]);
 }
 
 /// A `.cff` is read alike.

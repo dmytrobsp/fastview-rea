@@ -679,8 +679,9 @@ fn parse_cfg_bytes(cfg: &[u8], enc: Encoding) -> Result<(Oscillogram, DataFormat
         Some(t) => (t, true),
         None => (decode_text_enc(cfg, enc), false),
     };
-    let (mut rec, fmt) = parse_cfg(&text)?;
-    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
+    let read = if utf8 { Encoding::Utf8 } else { enc };
+    let (mut rec, fmt) = parse_cfg(&text, read)?;
+    trim_names(&mut rec, read);
     if utf8 {
         rec.text_enc = Some(Encoding::Utf8);
         rec.text_bom = cfg.starts_with(UTF8_BOM);
@@ -703,7 +704,7 @@ pub fn parse(cfg_text: &str, dat: &[u8]) -> Result<Oscillogram, ComtradeError> {
 }
 
 fn parse_progress(cfg_text: &str, dat: &[u8], prog: Option<&Progress>) -> Result<Oscillogram, ComtradeError> {
-    let (mut rec, fmt) = parse_cfg(cfg_text)?;
+    let (mut rec, fmt) = parse_cfg(cfg_text, Encoding::Utf8)?;
     trim_names(&mut rec, Encoding::Utf8);
     parse_dat(&mut rec, fmt, dat, prog)?;
     Ok(rec)

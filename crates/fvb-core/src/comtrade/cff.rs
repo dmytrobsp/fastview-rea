@@ -99,8 +99,9 @@ pub fn parse_cff_progress(bytes: &[u8], enc: Encoding, prog: Option<&Progress>) 
         set: cff_section(&text, "SET"),
     };
     let (dat, word) = cff_dat(bytes).ok_or(ComtradeError::Format)?;
-    let (mut rec, mut fmt) = parse_cfg(&cfg)?;
-    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
+    let read = if utf8 { Encoding::Utf8 } else { enc };
+    let (mut rec, mut fmt) = parse_cfg(&cfg, read)?;
+    trim_names(&mut rec, read);
     if fmt == DataFormat::Ascii && word.eq_ignore_ascii_case("BINARY") {
         fmt = DataFormat::Int32;
     }

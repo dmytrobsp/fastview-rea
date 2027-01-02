@@ -423,7 +423,8 @@ were read in, the program's setting.
 Blanks around a station, recorder or channel name go. U+00A0 is one too, but in a file read in 1251 a single one at a
 name's end is the byte 0xA0, which is «а» of 866 (#652). The program keeps the byte, and shows the name without it while
 the record's page is 1251, with «а» in 866: at the open (the guess, then the `.set`), after «Кодування», a loaded `.set`
-and an undo alike. Two or more in a row are blanks. A new record that would have a name beginning or ending with the byte
+and an undo alike. Two or more in a row are blanks. The byte 0xFF is a blank of 866 and «я» of 1251: however many there are, they
+stay in the record and are shown in 1251, and not in 866. A new record that would have a name beginning or ending with the byte
 0xA0 is written in 1251 when that holds the names.
 
 A channel's key in the `.set` is its name's bytes as read, whatever page shows it (#667). Older versions cut the byte 0xA0

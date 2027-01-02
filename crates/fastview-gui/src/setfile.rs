@@ -1133,7 +1133,7 @@ fn write_codepage(o: &mut SetNode, number: i32, page: Encoding, read: Encoding) 
 fn lossy_key(key: &str, read: Encoding) -> String {
     let bytes = comtrade::encode_text(key, Encoding::Cp1251);
     let old = match read {
-        Encoding::Cp1251 | Encoding::Cp866 => crate::recdlg::name_bytes_of(&crate::recdlg::decode_name(&bytes, read, Encoding::Cp866), read, Encoding::Cp866),
+        Encoding::Cp1251 | Encoding::Cp866 => crate::recdlg::name_bytes_of(&crate::recdlg::decode_name_whole(&bytes, read, Encoding::Cp866), read, Encoding::Cp866),
         Encoding::Koi8r => bytes.into_iter().map(|b| if matches!(b, 0x80..=0xBF) && !matches!(b, 0xA3 | 0xB3) { b'?' } else { b }).collect(),
         Encoding::Utf8 | Encoding::Auto => bytes,
     };
