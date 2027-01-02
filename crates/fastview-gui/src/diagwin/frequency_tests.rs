@@ -357,6 +357,35 @@ fn a_constant_under_the_correction_is_its_mean() {
     }
 }
 
+/// #660: with a measured frequency between whole samples a channel of a second harmonic alone has no percentages of the first one,
+/// which is not there, in the window, its table and on the page; one with a first harmonic of a hundredth has them.
+#[test]
+fn a_first_harmonic_that_is_not_there_has_no_percentages() {
+    let _g = crate::i18n::isolate();
+    for (hz, periods) in [(49.7, 1usize), (50.02, 1), (52.3, 2)] {
+        let mut app = spectrum_app(&phasor_chans(3, 0), 50);
+        let d = &mut app.docs[0];
+        let n = d.osc.sample_count();
+        let wave = |of: f64, k: usize| 10.0 * (std::f64::consts::TAU * of * hz * k as f64 / 1000.0).sin();
+        d.osc.analog[0].samples = (0..n).map(|k| wave(2.0, k)).collect();
+        d.osc.analog[1].samples = (0..n).map(|k| wave(2.0, k) + 0.1 * wave(1.0, k)).collect();
+        d.osc.analog[2].phase = "system".into();
+        d.osc.analog[2].samples = vec![hz; n].into();
+        d.osc.freq_sel = 1;
+        d.chans[2].on_freq = false;
+        d.recompute(false);
+        app.diag_cmd(P, DiagCmd::FreqPeriods(periods));
+        app.diag_cmd(P, DiagCmd::FreqHarmonics(4));
+        let mut r = rig(app, P, vec2(1500.0, 900.0), true);
+        r.app.diag_cmd(P, DiagCmd::FreqValues(FreqValues::OfH1));
+        let (charts, page) = (chart_texts(&mut r), page_values(&mut r.app));
+        let what = format!("{hz} Hz, {periods} periods");
+        assert_eq!((&charts[0].1[..], &page[0][..]), (&["—"; 5].map(String::from)[..], &["—"; 5].map(String::from)[..]), "{what}");
+        assert_eq!(percents(&r.app, 0), ["—"; 5], "{what}");
+        assert!([&charts[1].1, &page[1]].iter().all(|t| !t.iter().any(|t| t == "—")), "{what}: {:?}", charts[1].1);
+    }
+}
+
 /// A channel of no numbers (0 / 0) reads «—» in every kind of values, in the window, its table and on the page.
 #[test]
 fn a_channel_of_no_numbers_has_no_values() {

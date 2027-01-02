@@ -3105,6 +3105,8 @@ impl FreqChan<'_> {
             }
         };
         let key = self.pend.map(ChanKey::Computed).or(self.file).unwrap_or(ChanKey::Analog(0));
+        let corr = self.pend.map_or_else(|| d.windows_of(key, periods), |j| d.pending_windows(j, periods)).corr;
+        let remainder = if corr.is_some_and(|c| c.has_part(pos, periods as f64)) { fvb_core::views::remainder(samples, pos, n * periods) } else { 0.0 };
         // Over a missing sample there is no number in any of it.
         let lacks = if let Some(j) = self.pend { pos < samples.len() && d.pending_windows(j, periods).at(pos) } else { d.windows_of(key, periods).at(pos) };
         let (bins, rms) = if lacks { (vec![f64::NAN; bins.len()], f64::NAN) } else { (bins, rms) };
@@ -3121,7 +3123,7 @@ impl FreqChan<'_> {
             .map(|c| c.shown.clone())
             .unwrap_or_default();
         let nth = crate::diaginst::nth_of_name(d, key).map_or(0, |(_, n)| n);
-        Spectrum { name: self.name.to_string(), key, nth, color: self.color, shown, bins, rms, lacks, magnitude: freq_magnitude(samples, pos, n, periods) }
+        Spectrum { name: self.name.to_string(), key, nth, color: self.color, shown, bins, rms, lacks, magnitude: freq_magnitude(samples, pos, n, periods), remainder }
     }
 }
 
@@ -3141,6 +3143,8 @@ pub(crate) struct Spectrum {
     pub lacks: bool,
     /// The scale of the noise threshold (#93).
     magnitude: f64,
+    /// The most that the frequency correction leaves of the other harmonics in the fundamental (#660).
+    remainder: f64,
 }
 
 /// What a frequency diagram shows: one source for its window, its page and its copied picture.
@@ -3166,7 +3170,9 @@ impl FreqReading {
     /// fundamental in percent of itself reads 100 (#60).
     pub fn percent_of(&self, c: &Spectrum, k: usize) -> Option<f64> {
         let norm = if self.use_rms { c.rms } else { self.h1(c) };
-        fvb_core::views::percent_bar_value(c.bins[k], norm, k == self.periods && !self.use_rms, c.magnitude).filter(|_| c.bins[k].is_finite())
+        let noise = fvb_core::views::NOISE_FRACTION * c.magnitude;
+        let least = if self.use_rms { noise } else { noise.max(c.remainder) };
+        fvb_core::views::percent_bar_value(c.bins[k], norm, k == self.periods && !self.use_rms, least).filter(|_| c.bins[k].is_finite())
     }
 
     /// The value at bar `k` of channel `c`, «—» for none.
@@ -4790,7 +4796,7 @@ mod tests {
         let sp = freq_bins(d, samples, Some(ChanKey::Analog(0)), d.osc.analog[0].own_rate, pos, periods, k_max);
         let magnitude = freq_magnitude(samples, pos, n, periods);
         assert!(magnitude > 200.0, "the window's magnitude is the level");
-        let percents = |m: f64| -> Vec<Option<f64>> { sp.iter().enumerate().map(|(k, &v)| fvb_core::views::percent_bar_value(v, sp[periods], k == periods, m)).collect() };
+        let percents = |m: f64| -> Vec<Option<f64>> { sp.iter().enumerate().map(|(k, &v)| fvb_core::views::percent_bar_value(v, sp[periods], k == periods, fvb_core::views::NOISE_FRACTION * m)).collect() };
         assert_eq!(percents(magnitude), vec![None; k_max + 1]);
         assert!(percents(0.0).iter().all(Option::is_some), "without the magnitude the noise is printed");
     }

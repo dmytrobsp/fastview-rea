@@ -269,6 +269,7 @@ impl<'a> FreqCorr<'a> {
             return Some(s);
         }
         let th = 2.0 * std::f64::consts::PI * if by_p { n / p } else { n } * f * dt;
+        s.parts.reserve_exact(k + 2);
         for j in 0..=k + 1 {
             let w = Self::weight(j, k, tau, dt);
             let a = j as f64 * th;

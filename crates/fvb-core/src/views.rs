@@ -82,12 +82,34 @@ pub fn finite_or_zero(z: Complex64) -> Complex64 {
 pub const NOISE_FRACTION: f64 = 1e-9;
 
 /// The largest |sample| of the `w` samples ending at `i` (0 before a full window): the scale the noise threshold of
-/// [`percent_bar_value`] is taken against.
+/// [`percent_bar_value`] is a part of.
 pub fn window_magnitude(samples: &[f64], i: usize, w: usize) -> f64 {
     if w == 0 || i + 1 < w || i >= samples.len() {
         return 0.0;
     }
     samples[i + 1 - w..=i].iter().filter(|v| v.is_finite()).fold(0.0, |m, v| m.max(v.abs()))
+}
+
+/// How much `x` bends at sample `i`, a quarter of the change of its step: of a wave with `n` samples in a period its size times
+/// `sin²(π/n)`, so next to nothing of a slow one.
+pub(crate) fn bend(x: &[f64], i: usize) -> f64 {
+    if i < 2 { 0.0 } else { (x[i] - 2.0 * x[i - 1] + x[i - 2]) / 4.0 }
+}
+
+/// [`remainder`] of the sum `bends` of the squares of [`bend`] over the `w` samples.
+pub(crate) fn remainder_of(bends: f64, w: usize) -> f64 {
+    0.5 * (2.0 * bends / w as f64).sqrt() / w as f64
+}
+
+/// The most that the frequency correction leaves of the other harmonics in the first one over the `w` samples ending at `i`, when its
+/// window is no whole number of samples ([`crate::freqcorr::FreqCorr::has_part`]): the part interval at the window's end is
+/// interpolated by a straight line, which errs the more the channel bends (#660). Worked out for single harmonics: near half the
+/// sampling rate up to 0.41 of the amplitude, divided by the samples of the window, and far less for a slow one; this is 0.5 of the bends'.
+pub fn remainder(samples: &[f64], i: usize, w: usize) -> f64 {
+    if w == 0 || i + 1 < w || i >= samples.len() {
+        return 0.0;
+    }
+    remainder_of((i + 1 - w..=i).map(|k| bend(samples, k).powi(2)).sum(), w)
 }
 
 /// The scale of a channel near sample `i`: the largest finite |sample| of the `w` samples that end there, of the first `w`
@@ -108,11 +130,12 @@ pub fn quiet(v: f64, scale: f64) -> f64 {
 /// The percentage a frequency diagram gives for a bin. Of the fundamental it is `100·v / norm`
 /// except for the fundamental's own bar, which always reads 100: `(v·100)/v`
 /// lands one bit under 100 for some `v`, and a «%2.1f below 100» branch would then print
-/// «100.0» (#60). `None`, a percentage of nothing, when the norm is 0 (#622) or no number, and when it is only rounding
-/// noise (below [`NOISE_FRACTION`] of `magnitude`, the window's largest |sample|): dividing
-/// noise by noise would print numbers like «37.5» for a channel stuck at one value (#93).
-pub fn percent_bar_value(v: f64, norm: f64, fundamental: bool, magnitude: f64) -> Option<f64> {
-    if norm == 0.0 || !norm.is_finite() || norm.abs() < NOISE_FRACTION * magnitude {
+/// «100.0» (#60). `None`, a percentage of nothing, when the norm is 0 (#622) or no number, and when it is below `least`, what
+/// the computation itself leaves of a norm that is not there: [`NOISE_FRACTION`] of the window's largest |sample|
+/// ([`window_magnitude`]), as dividing noise by noise would print numbers like «37.5» for a channel stuck at one value (#93),
+/// and of a fundamental under the frequency correction [`remainder`] (#660).
+pub fn percent_bar_value(v: f64, norm: f64, fundamental: bool, least: f64) -> Option<f64> {
+    if norm == 0.0 || !norm.is_finite() || norm.abs() < least {
         None
     } else if fundamental {
         Some(100.0)
@@ -521,7 +544,7 @@ mod tests {
             let i = x.len() - 1;
             let sp = crate::signal::spectrum(x, i, n, periods, k_max, 1.0);
             let mag = window_magnitude(x, i, n * periods);
-            sp.iter().enumerate().map(|(k, &v)| percent_bar_value(v, sp[periods], k == periods, mag).map_or("—".into(), |p| freq_label(p).trim().to_string())).collect()
+            sp.iter().enumerate().map(|(k, &v)| percent_bar_value(v, sp[periods], k == periods, NOISE_FRACTION * mag).map_or("—".into(), |p| freq_label(p).trim().to_string())).collect()
         };
         for level in [220.5, -17.3, 3.7e6, 0.00123] {
             let flat = vec![level; 200];

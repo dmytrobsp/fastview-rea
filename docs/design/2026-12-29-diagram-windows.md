@@ -102,6 +102,9 @@ rules reach them as well: the names (when on) and the circle's scale by channels
 - The panel (window): «Канали» with H1 and RMS of each, and «Гармоніки» of the chosen one: number, frequency, percent,
   value. The percent is of the norm chosen in «Значення», of H1 while absolute is chosen. Docked: only «Канали».
   Where that norm is 0, or only the rounding of the others, there is no percentage: «—», and no bar (#622).
+  Nor is there one of a fundamental that is no more than what the frequency correction leaves of the other harmonics: its window
+  ends between two samples, and the part there is interpolated by a straight line, so a second harmonic alone had a
+  fundamental of some ten thousandths of it, and percentages in hundreds of thousands (#660). The absolute values are as they were.
   Likewise any value read on the screen that is only the rounding of its computation (below 1e-9 of the channel's
   samples in the window; a Max or a Min, of its range too) reads 0, and a number that does not fit its room has fewer digits or «…», never a cut one (#695).
   Over missing samples no diagram has a value: «—», no bar, no arrow, no point of a path (#587; [comtrade.md](../comtrade.md)).
