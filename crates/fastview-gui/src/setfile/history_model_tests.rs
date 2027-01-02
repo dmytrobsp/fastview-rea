@@ -81,6 +81,9 @@ thread_local! {
     /// The code page has been switched: a mark that a rename leaves without its channel says the channel's name as it read then,
     /// and after the way down and up as it reads now. (The marks that have their channels are compared still.)
     static PAGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A formula channel that a mark is on, on a side of some step, has been deleted in the editor: the mark stays where it is when
+    /// that side cannot be had, so that the way down and up may leave it elsewhere. The marks are not compared then.
+    static ASTRAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A formula over a channel that is not there.
@@ -95,6 +98,7 @@ fn by_old_names(v: &[String]) -> Vec<String> {
     let told = TOLD.with_borrow(|t| t.clone());
     let of_formulas = |l: &String| UNREAD.get() && ["C ", "rows", "drawn", "groups", "loose", "set"].iter().any(|s| l.starts_with(s));
     v.iter()
+        .filter(|l| !(ASTRAY.get() && (l.starts_with("mark ") || l.starts_with("set") && [" Kind=", "name=\"Run", "name=\"Marks\""].iter().any(|s| l.contains(s)))))
         .filter(|l| !of_formulas(l) && !(PAGED.get() && l.starts_with("set") && l.contains("<category channel")))
         .map(|l| {
             if told.is_empty() { l.clone() } else { told.iter().rev().fold(l.to_lowercase(), |l, (old, new)| l.replace(&new.to_lowercase(), &old.to_lowercase())) }
@@ -295,6 +299,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
     TOLD.with_borrow_mut(Vec::clear);
     UNREAD.set(false);
     PAGED.set(false);
+    ASTRAY.set(false);
     let mut r = Rnd(777u64.wrapping_add(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)));
     let encoding = [None, None, Some(Encoding::Utf8), Some(Encoding::Koi8r)][(seed % 4) as usize];
     let (mut app, dir) = match encoding {
@@ -471,11 +476,15 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
                 nonstep = true;
                 let i = r.n(6);
                 let mut who = String::new();
+                let seqs: Vec<u64> = d.computed.iter().map(|c| c.seq).collect();
                 let mut x = editor(&mut app, |rows| if i < rows.len() { who = rows.remove(i).0; });
                 // (As often as not what is computed from it goes with it; else the evaluation stops at that.)
                 if r.n(2) == 0 {
                     while let Some(over) = without_channel(&app.docs[di]) { x = editor(&mut app, |rows| rows.retain(|r| r.0 != over)); }
                 }
+                let d = &app.docs[di];
+                let gone = |s: &u64| !d.computed.iter().any(|c| c.seq == *s);
+                if seqs.iter().filter(|s| gone(s)).any(|&s| d.undo.iter().chain(&d.redo).any(|u| matches!(u, UndoStep::Marks(m) if m.is_on(super::Chan::Computed(s))))) { ASTRAY.set(true) }
                 format!("editor deletes {who} {x}")
             }
             32 => {

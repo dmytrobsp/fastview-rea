@@ -214,6 +214,17 @@ impl Mark {
         self.kind.chans()
     }
 
+    /// Every channel the mark is on with the mode it was shown in.
+    pub fn modes_mut(&mut self) -> impl Iterator<Item = (ChanKey, &mut ValueMode)> {
+        let (a, b) = match &mut self.kind {
+            MarkKind::Interval { a, b, .. } => (Some((a.chan, &mut a.mode)), Some((b.chan, &mut b.mode))),
+            MarkKind::Time { at } | MarkKind::Text { at, .. } => (Some((at.chan, &mut at.mode)), None),
+            MarkKind::Level { chan, mode, .. } => (Some((*chan, mode)), None),
+            MarkKind::Kept(_) => (None, None),
+        };
+        a.into_iter().chain(b)
+    }
+
     /// Every channel the mark is on.
     pub fn chans_mut(&mut self) -> impl Iterator<Item = &mut ChanKey> {
         let (a, b) = match &mut self.kind {

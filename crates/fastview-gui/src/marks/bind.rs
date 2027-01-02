@@ -43,17 +43,24 @@ impl MarksStep {
         (!step.before.is_empty() || !step.after.is_empty()).then_some(step)
     }
 
+    /// Whether a mark is on the channel `c` on a side of it.
+    #[cfg(test)]
+    pub(crate) fn is_on(&self, c: Chan) -> bool {
+        self.before.iter().chain(&self.after).any(|m| m.on.contains(&c))
+    }
+
     /// The step's other side in the document `d`, for an undo (`back`) or a redo.
     pub(crate) fn put(&self, d: &mut Doc, back: bool) {
         let (side, left) = if back { (&self.before, &self.after) } else { (&self.after, &self.before) };
-        // (A computed channel that the mark is on there may have been deleted in the formula editor since. Then the mark is away on
-        // that side, as it went with the channel; the way back brings it again.)
-        let coming: Vec<(usize, Mark)> = side.iter().filter_map(|s| Some((s.at, d.back_on(s)?))).collect();
-        d.marks.retain(|m| !left.iter().any(|l| l.mark.id.same(m.id)) || coming.iter().any(|c| c.1.id.same(m.id)));
-        for (at, m) in coming {
+        // Only what the step itself put or deleted comes and goes.
+        d.marks.retain(|m| !left.iter().any(|l| l.mark.id.same(m.id)) || side.iter().any(|s| s.mark.id.same(m.id)));
+        for s in side {
+            // (A computed channel that the mark is on there may have been deleted in the formula editor since: the mark stays as it
+            // is, as nothing vanishes without a word.)
+            let Some(m) = d.back_on(s) else { continue };
             match d.marks.iter_mut().find(|o| o.id.same(m.id)) {
                 Some(o) => *o = m,
-                None => d.marks.insert(at.min(d.marks.len()), m),
+                None => d.marks.insert(s.at.min(d.marks.len()), m),
             }
         }
         d.comment_hot = None;
@@ -219,11 +226,26 @@ impl Doc {
         }
     }
 
+    /// The mark `m`, which was `was`, has come to stand on the curve or to say a value ([`Mark::by_mode`]): it is of the modes its
+    /// channels are shown in now, as one put now is, and does not vanish by that. [`Doc::mark_step`] does so with every change; what
+    /// shows a change before it is one calls it too.
+    pub(crate) fn take_modes(&self, m: &mut Mark, was: &Mark) {
+        if m.by_mode() && !was.by_mode() {
+            m.modes_mut().for_each(|(k, mode)| *mode = self.mark_mode(k));
+        }
+    }
+
     /// Runs `change` on the marks and keeps what it changed as one step of the history. The change watch sees that the document is
     /// modified.
     pub(crate) fn mark_step(&mut self, change: impl FnOnce(&mut Vec<Mark>)) {
         let before = self.marks.clone();
         change(&mut self.marks);
+        for mut m in std::mem::take(&mut self.marks) {
+            if let Some(was) = before.iter().find(|b| b.id.same(m.id)) {
+                self.take_modes(&mut m, was);
+            }
+            self.marks.push(m);
+        }
         if let Some(step) = MarksStep::between(self, &before) {
             self.undo.push(crate::app::UndoStep::Marks(step));
             self.redo.clear();

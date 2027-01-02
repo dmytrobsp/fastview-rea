@@ -252,8 +252,8 @@ fn a_change_of_the_marks_is_one_step() {
     assert!(app.docs[0].marks.is_empty());
 }
 
-/// A mark moved on to a formula channel and from it, and that one deleted in the formula editor: where the mark was on it, it is
-/// away, on the way back it is there again, and back and forth gives the same.
+/// A mark moved on to a formula channel and from it, and that one deleted in the formula editor: a step whose other side had the
+/// mark there leaves it where it is, so that it never vanishes. A mark that the step itself put there cannot come back.
 #[test]
 fn a_mark_that_was_on_a_deleted_formula_channel() {
     let (mut app, _dir) = opened();
@@ -266,17 +266,47 @@ fn a_mark_that_was_on_a_deleted_formula_channel() {
     app.docs[0].removing_channels(|d| d.computed.clear());
     app.docs[0].channels_changed();
     let now = |app: &App| app.docs[0].marks.iter().flat_map(|m| m.chans()).collect::<Vec<_>>();
-    let sides = [vec![], vec![Analog(0)], vec![], vec![Analog(1)], vec![Analog(1)]];
-    assert_eq!(now(&app), sides[4]);
+    let (ua, ub) = (vec![Analog(0)], vec![Analog(1)]);
+    assert_eq!(now(&app), ub);
     for _ in 0..2 {
-        for s in sides[..4].iter().rev() {
+        for s in [&ub, &ub, &ua, &vec![]] {
             app.undo();
             assert_eq!(now(&app), *s);
         }
-        for s in &sides[1..] {
+        for s in [&ua, &ua, &ub, &ub] {
             app.redo();
             assert_eq!(now(&app), *s);
         }
+    }
+}
+
+/// A mark that comes to say a value, or to stand on the curve, only now is of the mode its channels are shown in now, not of the one
+/// they had when it was put.
+#[test]
+fn a_mark_that_gets_a_value_takes_the_modes_of_now() {
+    let value: fn(&mut Mark) = |m| m.text = crate::widgets::richedit::model::Rich::live(Field::Shown, PLAIN);
+    let vertical: fn(&mut Mark) = |m| if let MarkKind::Interval { vertical, .. } = &mut m.kind { *vertical = true };
+    for change in [value, vertical] {
+        let (mut app, _dir) = opened();
+        app.docs[0].mark_step(|m| m.push(Mark::area(Analog(1), Analog(2), 30, 90)));
+        app.docs[0].chans[1].mode = ValueMode::Rms;
+        app.docs[0].chans[2].mode = ValueMode::FirstHarmonic;
+        assert!(app.docs[0].mark_applies(&app.docs[0].marks[0]));
+        let was = app.docs[0].marks.clone();
+        app.docs[0].mark_step(|m| m[0].locked = true);
+        assert!(app.docs[0].marks[0].kind.modes().all(|m| m.1 == ValueMode::Instant), "it says a time still");
+        app.docs[0].mark_step(|m| change(&mut m[0]));
+        let d = &app.docs[0];
+        assert!(d.mark_applies(&d.marks[0]), "it does not vanish: {:?}", d.marks);
+        assert_eq!(d.marks[0].kind.modes().collect::<Vec<_>>(), [(Analog(1), ValueMode::Rms), (Analog(2), ValueMode::FirstHarmonic)]);
+        // From then on it has these.
+        app.docs[0].chans[1].mode = ValueMode::Instant;
+        app.docs[0].mark_step(|m| m[0].locked = false);
+        assert_eq!(app.docs[0].marks[0].kind.modes().next(), Some((Analog(1), ValueMode::Rms)));
+        app.undo();
+        app.undo();
+        app.undo();
+        assert_eq!(app.docs[0].marks, was);
     }
 }
 

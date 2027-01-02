@@ -260,6 +260,8 @@ fn chain(seed: u64, steps: usize, done: &mut BTreeMap<String, usize>) -> Result<
     let mut sets: Vec<PathBuf> = Vec::new();
     // The marks at every depth of the history.
     let mut sides: Vec<Lines> = vec![Lines::new()];
+    // The formula channels deleted in the editor, which no undo brings back.
+    let mut dead: BTreeSet<String> = BTreeSet::new();
     macro_rules! fail { ($($a:tt)*) => { return Err(format!("{}\n--- log\n{}", format!($($a)*), log.join("\n"))) } }
     macro_rules! must { ($x:expr, $($a:tt)*) => { match $x { Ok(x) => x, Err(e) => fail!("{}: {e}", format!($($a)*)) } } }
     for _ in 0..steps {
@@ -407,9 +409,7 @@ fn chain(seed: u64, steps: usize, done: &mut BTreeMap<String, usize>) -> Result<
                 gone = on(&[format!("L{seq}")].into());
                 app.docs[0].removing_channels(|d| d.computed.retain(|c| c.seq != seq));
                 app.docs[0].channels_changed();
-                let t = format!("L{seq}");
-                // (It is on no other side any more, and a mark that was on it is where the step left it.)
-                sides.iter_mut().for_each(|s| s.retain(|_, l| !l.on.contains(&t)));
+                dead.insert(format!("L{seq}"));
                 format!("editor deletes {name}")
             }
             28 | 29 => {
@@ -417,19 +417,24 @@ fn chain(seed: u64, steps: usize, done: &mut BTreeMap<String, usize>) -> Result<
                 let down = 1 + r.to(depth.max(1));
                 let back = r.to(3) > 0;
                 let mut now = depth;
+                let mut there: BTreeSet<[u8; 3]> = was.keys().copied().collect();
                 for _ in 0..down.min(depth) {
                     app.undo();
                     app.track_settings();
                     now -= 1;
                     let l = must!(lines(&app.docs[0]), "undo to {now} of {depth}");
-                    if let Err(e) = undone(&l, &sides[now]) { log.push(format!("undo {down}")); fail!("UNDO to {now} of {depth}: {e}") }
+                    there = walked(&there, &sides, now + 1, now, &dead);
+                    if let Err(e) = undone(&l, &sides, now, &there, &dead, &tags_of(&app.docs[0])) { log.push(format!("undo {down}")); fail!("UNDO to {now} of {depth}: {e}") }
+                    there = l.keys().copied().collect();
                 }
                 while back && now < depth {
                     app.redo();
                     app.track_settings();
                     now += 1;
                     let l = must!(lines(&app.docs[0]), "redo to {now} of {depth}");
-                    if let Err(e) = undone(&l, &sides[now]) { log.push(format!("undo {down}")); fail!("REDO to {now} of {depth}: {e}") }
+                    there = walked(&there, &sides, now - 1, now, &dead);
+                    if let Err(e) = undone(&l, &sides, now, &there, &dead, &tags_of(&app.docs[0])) { log.push(format!("undo {down}")); fail!("REDO to {now} of {depth}: {e}") }
+                    there = l.keys().copied().collect();
                 }
                 sides.truncate(now + 1);
                 let l = must!(lines(&app.docs[0]), "undone");
@@ -563,17 +568,44 @@ fn chain(seed: u64, steps: usize, done: &mut BTreeMap<String, usize>) -> Result<
         // Undone at once it is as before.
         if steps > depth && (!times || steps > depth + 1) && r.to(2) == 0 {
             for _ in depth..steps { app.undo(); app.track_settings() }
-            must!(undone(&must!(lines(&app.docs[0]), "undone at once"), &was), "UNDONE AT ONCE");
+            must!(same(&must!(lines(&app.docs[0]), "undone at once"), &was, &BTreeSet::new()), "UNDONE AT ONCE");
             for _ in depth..steps { app.redo(); app.track_settings() }
-            must!(undone(&must!(lines(&app.docs[0]), "redone at once"), &now), "REDONE AT ONCE");
+            must!(same(&must!(lines(&app.docs[0]), "redone at once"), &now, &BTreeSet::new()), "REDONE AT ONCE");
         }
     }
     Ok(())
 }
 
-/// The marks of one side of a step are `want`.
-fn undone(now: &Lines, want: &Lines) -> Result<(), String> {
-    same(now, want, &BTreeSet::new())
+fn tags_of(d: &Doc) -> BTreeSet<String> {
+    channels(d).into_iter().map(|c| c.2).collect()
+}
+
+/// Which marks are there at depth `to` of the history, when `there` were at `from`, the one beside it: what the step put or deleted
+/// comes and goes, but for one on a channel of `dead`, which cannot come. What it changed stays, whether its other side can be had or not.
+fn walked(there: &BTreeSet<[u8; 3]>, sides: &[Lines], from: usize, to: usize, dead: &BTreeSet<String>) -> BTreeSet<[u8; 3]> {
+    let (a, b) = (&sides[from], &sides[to]);
+    let alive = |l: &Line| !l.on.iter().any(|t| dead.contains(t));
+    let stays = there.iter().filter(|k| b.contains_key(*k));
+    let comes = b.iter().filter(|(k, l)| alive(l) && a.get(*k).is_none_or(|w| !like(w, l))).map(|x| x.0);
+    stays.chain(comes).copied().collect()
+}
+
+/// The marks at depth `at` of the history are `there`, each as it is written down for that depth; one that is on a channel of `dead`
+/// there, or has been on one, is as it is at some depth, and never on that channel. `tags`: of the channels there are.
+fn undone(now: &Lines, sides: &[Lines], at: usize, there: &BTreeSet<[u8; 3]>, dead: &BTreeSet<String>, tags: &BTreeSet<String>) -> Result<(), String> {
+    let on_dead = |l: &Line| l.on.iter().any(|t| dead.contains(t));
+    let astray: BTreeSet<[u8; 3]> = there.iter().filter(|k| sides.iter().filter_map(|s| s.get(*k)).any(on_dead)).copied().collect();
+    // (One that stands elsewhere than it is written down may go with a channel that a step deletes again.)
+    let may_go = |k: &[u8; 3]| astray.contains(k) && sides.iter().filter_map(|s| s.get(k)).flat_map(|l| &l.on).any(|t| !dead.contains(t) && !tags.contains(t));
+    if now.keys().any(|k| !there.contains(k)) || there.iter().any(|k| !now.contains_key(k) && !may_go(k)) {
+        return Err(format!("marks {:?}, not {there:?}", now.keys()));
+    }
+    let as_ever = |k: &[u8; 3], l: &Line| !on_dead(l) && sides.iter().filter_map(|s| s.get(k)).any(|w| (&w.on, &w.rest) == (&l.on, &l.rest));
+    if let Some(k) = astray.iter().find(|k| now.get(*k).is_some_and(|l| !as_ever(k, l))) {
+        return Err(format!("a mark that was on a deleted channel: {:?}", now[k]));
+    }
+    let want: Lines = sides[at].iter().filter(|(k, _)| there.contains(*k)).map(|(k, l)| (*k, l.clone())).collect();
+    same(now, &want, &astray)
 }
 
 fn tag_in(had: &[(ChanKey, String, String)], k: ChanKey) -> String {
