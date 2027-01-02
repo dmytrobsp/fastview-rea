@@ -94,6 +94,11 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
 - **An added time axis and pasted channels.** An axis dropped below a pasted discrete channel that is not merged yet
   stands above it. After the merge it can be dragged anywhere.
   ([#357](https://github.com/dmytrobsp/fastview-rea/issues/357))
+- **Alt with a dragged visor on some Linux desktops.** Alt held lets a visor stand beside the change or the peak it would
+  jump to, but some desktops move the whole window when it is dragged with Alt. Alt pressed after the button goes down, or
+  another key for moving windows in the desktop's settings, avoids that; the arrow keys never snap. A horizontal visor is
+  free with «Прив'язка візирів» off, a vertical one with no discrete channel selected.
+  ([#643](https://github.com/dmytrobsp/fastview-rea/issues/643), [#351](https://github.com/dmytrobsp/fastview-rea/issues/351))
 - **A channel drag ends at the window's edge.** Channels cannot be dragged into another program or another CASTOR
   window; Copy / Paste moves them between records. ([#75](https://github.com/dmytrobsp/fastview-rea/issues/75))
 - **Diagram windows outside the main window are Windows-only.** On Linux and macOS a diagram floats inside the
