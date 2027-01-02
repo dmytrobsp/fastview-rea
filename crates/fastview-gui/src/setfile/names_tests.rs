@@ -679,3 +679,29 @@ fn a_mark_stays_over_the_undo_of_a_load_in_another_page() {
         }
     }
 }
+
+/// Two channels whose names read alike in the page shown have their own settings after a Save As in it, and the names shown;
+/// two of one name in the file stay so.
+#[test]
+fn names_that_read_alike_keep_their_settings_apart() {
+    for (names, alike) in [(["S", "Фаз", "Фаза", "D1"], true), (["S", "Фаз", "Ia", "Фаза"], true), (["S", "Фаз", "Фаз", "D1"], false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = record_of(dir.path(), names, Encoding::Cp866);
+        let mut app = again(&rec);
+        app.apply_codepage(0, Encoding::Cp1251);
+        let red = egui::Color32::from_rgb(200, 10, 20);
+        app.docs[0].lane_step(|d| d.set_color_of(ChanKey::Analog(0), red));
+        app.docs[0].chans[0].invert = true;
+        app.docs[0].recompute_signals();
+        let shown = names_of(&app);
+        let out = dir.path().join("out.cfg");
+        save(&mut app, &out);
+        let new = again(&out);
+        assert_eq!((names_of(&app), names_of(&new)), (shown.clone(), shown), "{names:?}");
+        let keys = &new.docs[0].set.keys;
+        assert_eq!(keys.iter().collect::<std::collections::BTreeSet<_>>().len() == keys.len(), alike, "{names:?}: {keys:?}");
+        if alike {
+            assert_eq!((colour(&new, 0), new.docs[0].chans[0].invert, new.docs[0].chans[1].invert, new.docs[0].dig(0).invert), ((red, true), true, false, false), "{names:?}");
+        }
+    }
+}
