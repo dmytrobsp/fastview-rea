@@ -308,6 +308,7 @@ fn a_missing_sample_is_on_no_diagram() {
             let c = &mut file.docs[0].osc.analog[4];
             c.missing.resize(c.samples.len(), false);
             c.missing[50] = true;
+            file.recompute_doc(0);
             assert_eq!([49, 50, 51].map(|k| shows(&mut file, k)), [true, false, true]);
         }
         app.panes.set(PaneId::VECTOR, true);
@@ -316,7 +317,10 @@ fn a_missing_sample_is_on_no_diagram() {
         d.chans.iter_mut().for_each(|c| (c.on_vector, c.on_circle) = (false, false));
         d.rx_pairs.clear();
         (d.chans[0].on_vector, d.chans[0].on_circle) = (true, true);
-        for (k, shown) in [(49, true), (50, false), (51, true)] {
+        app.recompute_doc(0);
+        // (Of a measured channel the phasor is worked out from the period before, which the frequency F ends here at the 20th
+        // sample back.)
+        for (k, shown) in [(49, true), (50, false), (70, false), (71, true)] {
             assert_eq!(shows(&mut app, k), shown, "{k}");
             assert_eq!(app.vector_reading(PaneId::VECTOR).unwrap().phasors[0].z.norm() > 0.0, shown, "{k}");
         }

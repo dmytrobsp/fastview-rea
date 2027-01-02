@@ -1,7 +1,7 @@
 //! Save As as a new oscillogram (#574): the record with the document's formula channels as channels of its own, every
 //! channel under the name it is shown by (#579), and the settings that go with it.
 
-use super::complex::{self, ComplexAs};
+use super::complex::{self, ComplexAs, Kind};
 use super::is_formula;
 use crate::app::{App, ChanKey, ChanView, Doc, DocSnapshot, HVizir, Pane, RawName, UndoStep};
 use crate::comments::{Comment, CommentKind};
@@ -359,23 +359,29 @@ impl Doc {
 
     /// The values of the computed channel `j` as they go into the file, and the limit in ohms of an impedance that has larger
     /// ones ([`comtrade::ohm_curve`]). `complex`: it has a complex value of its own.
+    ///
+    /// Where it has no value, as samples are missing, neither has the file. One that cannot mark it has what the formula gives
+    /// over the samples of that file, where a missing one is the value before it.
     pub(super) fn kept_curve(&self, j: usize, complex: bool) -> (Vec<f64>, Option<OhmLimit>) {
         let c = &self.computed[j];
         if !is_ohm(&c.unit) {
-            return (c.raw.clone(), None);
+            return (if self.osc.file_type().rev >= 1999 { c.known_raw() } else { c.raw.clone() }, None);
         }
         let k = fvb_core::units::normalize(c.unit.trim()).mult;
-        comtrade::ohm_curve(&self.osc, &c.raw, c.raw_phasors.as_deref().filter(|_| complex), k, self.computed_period(j), None)
+        comtrade::ohm_curve(&self.osc, &c.known_raw(), c.known_phasors().as_deref().filter(|_| complex), k, self.computed_period(j), None)
     }
 
     /// [`Doc::kept_curve`] of its complex value, for the two parts.
     pub(super) fn kept_parts(&self, j: usize) -> (Vec<Complex64>, Option<OhmLimit>) {
         let c = &self.computed[j];
-        let z = c.raw_phasors.as_deref().unwrap_or_default();
-        if !is_ohm(&c.unit) {
-            return (z.to_vec(), None);
+        if !is_ohm(&c.unit) && self.osc.file_type().rev < 1999 {
+            return (c.raw_phasors.clone().unwrap_or_default(), None);
         }
-        comtrade::ohm_parts(&self.osc, z, fvb_core::units::normalize(c.unit.trim()).mult, self.computed_period(j))
+        let z = c.known_phasors().unwrap_or_default();
+        if !is_ohm(&c.unit) {
+            return (z, None);
+        }
+        comtrade::ohm_parts(&self.osc, &z, fvb_core::units::normalize(c.unit.trim()).mult, self.computed_period(j))
     }
 
     /// The complex value of the record's channel `i`, for the parts it gets when its formula is gone.
@@ -506,8 +512,9 @@ impl Doc {
         let (mut split, mut complex) = (Vec::new(), Vec::new());
         // Each channel made: its formula channel and its name; one with a complex value of its own.
         let mut names = Vec::new();
-        let of_own = self.complex_formulas();
-        let without = self.formula_lost(&of_own);
+        let kinds = self.kinds();
+        let (of_own, mixed) = (complex::of_kind(&kinds, Kind::Complex), complex::of_kind(&kinds, Kind::Mixed));
+        let without = self.formula_lost(&[&of_own[..], &mixed].concat());
         let mut place = |name: &str| {
             let formulas = staying.iter().flat_map(|&j| [self.computed[j].name.as_str(), self.computed[j].def_name()]);
             let all: Vec<String> = taken.iter().chain(&digital_ids).chain(&in_file).chain(&digital_files).map(String::as_str).chain(formulas).map(String::from).collect();
@@ -568,6 +575,16 @@ impl Doc {
                 if !without.contains(&j) {
                     complex.push((j, i, limit.map(|l| l.ohms)));
                 }
+            }
+            match kinds[j] {
+                // Its samples were taken with those of the channels it is worked out from.
+                Kind::Wave(skew) => ch.skew += skew,
+                // (One over a channel that has only its values left has the angle that its samples say.)
+                Kind::Mixed if !without.contains(&j) => {
+                    ch.angle = Angle::Unknown;
+                    complex.push((j, i, None));
+                }
+                Kind::Mixed | Kind::Complex => {}
             }
             let mut v = ChanView::new(&ch, i);
             look(&mut v);

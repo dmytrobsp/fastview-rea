@@ -103,12 +103,19 @@ pub(crate) fn tab_name_fit(ctx: &egui::Context, name: &str, size: f32, room: f32
     i18n::fit(ctx, name, i18n::Face::Regular, size, room.max(0.0))
 }
 
+/// A record's name as its tab shows it: words in Inter with the numbers in Roboto Mono; a front tab's (`strong`) in semibold.
+fn name_line(ctx: &egui::Context, name: &str, size: f32, strong: bool, ink: egui::Color32) -> std::sync::Arc<egui::Galley> {
+    text::label(ctx, &[if strong { text::Piece::Strong(name) } else { text::Piece::Words(name) }], size, ink)
+}
+
 /// A record's tab as this frame draws it.
 struct Tab {
     /// The record's number in `App::docs`.
     doc: usize,
     rect: egui::Rect,
     name: std::sync::Arc<egui::Galley>,
+    /// How far the name's row begins above the tab's middle ([`text::line_under_middle`]).
+    name_up: f32,
     /// The front tab of its group.
     front: bool,
     /// The record has unsaved changes.
@@ -142,7 +149,7 @@ impl App {
         let size = dpi::font(NAME_SIZE);
         let titles: Vec<String> = members.iter().map(|&i| self.docs[i].title()).collect();
         let front = |i: usize| self.active == Some(i);
-        let natural: Vec<f32> = members.iter().zip(&titles).map(|(&i, t)| (text::level_words(&ctx, t, size, front(i), pal.text).size().x.ceil() + dpi::s(TAB_PAD)).min(dpi::s(TAB_MAX_W))).collect();
+        let natural: Vec<f32> = members.iter().zip(&titles).map(|(&i, t)| (name_line(&ctx, t, size, front(i), pal.text).size().x.ceil() + dpi::s(TAB_PAD)).min(dpi::s(TAB_MAX_W))).collect();
         // (The view's frame is 1 in from the group's edge, and the first tab stands over it.)
         let mut at = strip.left() + 1.0;
         let avail = (strip.right() - 1.0 - dpi::s(TAB_LIST_ROOM) - at).max(0.0);
@@ -162,8 +169,9 @@ impl App {
             // The name in the tab's room (3 further in after a dot, 3 nearer to the ✕), cut with "…", the full name in
             // the tooltip.
             let room = (w - if crossed { dpi::s(TAB_PAD) } else { dpi::s(NAME_LEFT) + dpi::s(NAME_RIGHT) }).max(0.0);
-            let fitted = i18n::fit_with(|t, s| text::level_words(&ctx, t, s, front, pal.text).size().x, title, size, room);
-            let name = text::level_words(&ctx, &fitted.text, fitted.size, front, if front { pal.text } else { pal.icon });
+            let fitted = i18n::fit_with(|t, s| name_line(&ctx, t, s, front, pal.text).size().x, title, size, room);
+            let name = name_line(&ctx, &fitted.text, fitted.size, front, if front { pal.text } else { pal.icon });
+            let name_up = text::baseline(&ctx, &name) - text::line_under_middle(&ctx, fitted.size, front);
             let cross = crossed.then(|| {
                 let mid = egui::pos2(rect.right() - dpi::s(CROSS_RIGHT), strip.top() + dpi::s(TAB_MID));
                 let hit = egui::Rect::from_center_size(mid, egui::Vec2::splat(dpi::s(CROSS_BOX)));
@@ -199,7 +207,7 @@ impl App {
             if resp.drag_stopped() {
                 released = Some(i);
             }
-            tabs.push(Tab { doc: i, rect, name, front, unsaved, hot: resp.hovered() || on_cross, cross });
+            tabs.push(Tab { doc: i, rect, name, name_up, front, unsaved, hot: resp.hovered() || on_cross, cross });
         }
         paint_strip(ui.painter(), strip, &tabs, group_active);
         for t in &tabs {
@@ -354,7 +362,7 @@ fn paint_strip(p: &egui::Painter, strip: egui::Rect, tabs: &[Tab], group_active:
             p.px_vline(t.rect.right(), strip.top() + dpi::s(DIVIDER_IN)..=strip.bottom() - dpi::s(DIVIDER_IN), pen);
         }
         let ink = if t.front { pal.text } else { pal.icon };
-        let y = strip.top() + dpi::s(TAB_MID) - t.name.size().y / 2.0;
+        let y = strip.top() + dpi::s(TAB_MID) - t.name_up;
         if t.unsaved {
             p.circle_filled(egui::pos2(t.rect.left() + dpi::s(DOT_MID), strip.top() + dpi::s(TAB_MID)), DOT_R * dpi::k(), pal.accent);
         }

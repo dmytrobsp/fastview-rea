@@ -7,9 +7,10 @@ use super::namelist::{self, Circle, LABEL_GAP};
 use super::{areas, arrange, droplist, icons, names, table, toolbar, Act, Areas, Arrangement, ListId, Look, Sample};
 use crate::app::{App, PaneId};
 use crate::diagram::DiagCmd;
-use crate::diagram_ui::{fit_num, Phasor, VectorReading};
+use crate::diagram_ui::{fit_num, paint_no_angles, Phasor, VectorReading};
 use crate::dpi::{font, s};
 use crate::i18n::tr;
+use crate::laneheader::NONE;
 use crate::oscgeom::PixelLines;
 use crate::theme;
 use crate::widgets::text::{cut_in, font_w, mono_bold, mono_italic};
@@ -56,9 +57,12 @@ fn scale_of(r: &VectorReading, current: bool) -> f64 {
 }
 
 /// The scale `v` of the currents or of the voltages: its name, the number and the unit, with a prefix as the values in the
-/// tables have it.
+/// tables have it; «—» for what is no number.
 fn scale_parts(current: bool, v: f64) -> [String; 3] {
     let (name, unit) = if current { ("diag-header-imax", "A") } else { ("diag-header-umax", "V") };
+    if v.is_nan() {
+        return [tr(name), NONE.into(), String::new()];
+    }
     let number = |v: f64| format!("{v:.1}");
     let (v, unit) = fvb_core::views::si_shown(v, unit, &tr, number);
     [tr(name), number(v), unit]
@@ -66,7 +70,7 @@ fn scale_parts(current: bool, v: f64) -> [String; 3] {
 
 /// The scale as its table's header has it: «U макс 150.0 кВ».
 fn scale_text(current: bool, v: f64) -> String {
-    scale_parts(current, v).join(" ")
+    scale_parts(current, v).join(" ").trim_end().to_string()
 }
 
 /// The values of the circles from 1 (the innermost) to [`RINGS`] − 1 at the scale `v`, all with the prefix that the outermost
@@ -98,7 +102,7 @@ impl Scales {
     /// text, and else only grows while the record `doc` is active.
     fn of(ctx: &egui::Context, uid: u64, doc: Option<u64>, r: &VectorReading) -> Scales {
         let some: Vec<bool> = [true, false].into_iter().filter(|c| r.phasors.iter().any(|p| p.is_current() == *c)).collect();
-        let rows: Vec<[String; 3]> = some.iter().map(|c| scale_parts(*c, scale_of(r, *c))).collect();
+        let rows: Vec<[String; 3]> = some.iter().map(|c| scale_parts(*c, r.said_scale(*c))).collect();
         let f = mono_italic(ctx, font(12.0));
         let widths = |rows: &[[String; 3]]| rows.iter().fold([0.0f32; 3], |w, row| std::array::from_fn(|k| w[k].max(font_w(ctx, &row[k], &f))));
         // The most digits, and the longest prefix.
@@ -171,10 +175,16 @@ fn table_of(r: &VectorReading, current: bool) -> Table {
             sample: sample(p.color, current),
             name: p.name.clone(),
             // The cells stay empty until the first visor has been placed.
-            cells: if r.placed { vec![table::value_text(p.z.norm(), p.z.norm(), &p.shown), angle_text(r.angle(p), r.radians)] } else { Vec::new() },
+            cells: if r.placed { cells(r, p) } else { Vec::new() },
         })
         .collect();
-    Table { key, title: tr(title), of: None, scale: scale_text(current, scale_of(r, current)), cols, rows, numbered: false }
+    Table { key, title: tr(title), of: None, scale: scale_text(current, r.said_scale(current)), cols, rows, numbered: false }
+}
+
+/// The magnitude and the angle of `p`, «—» for what is not known.
+fn cells(r: &VectorReading, p: &Phasor) -> Vec<String> {
+    let value = if p.lacks { NONE.into() } else { table::value_text(p.z.norm(), p.z.norm(), &p.shown) };
+    vec![value, if r.has_arrow(p) { angle_text(r.angle(p), r.radians) } else { NONE.into() }]
 }
 
 /// A channel's sample: an arrow, dashed for a current.
@@ -240,10 +250,12 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, round: C
         }
     }
 
+    paint_no_angles(p, r, c, radius, small, theme::MUTED);
+
     // The arrows, then the names over all of them.
     let bold = mono_bold(ctx, look.name);
     let mut named = Vec::new();
-    for v in &r.phasors {
+    for v in r.phasors.iter().filter(|v| r.has_arrow(v)) {
         let len = r.length(v, radius);
         let a = -r.angle(v) as f32;
         let dir = vec2(a.sin(), -a.cos());
@@ -348,8 +360,9 @@ impl App {
         let visor = self.visor_button(p, "dw-visor-tip");
         let which = visor.read.0;
         let visor_icon = move |p: &egui::Painter, r: Rect, c: egui::Color32| icons::visor(p, r, c, which, doc);
-        let angle = match reading.as_ref().and_then(|r| r.reference.and(r.angle_ref.clone())) {
-            Some(name) => Choice::Name(name),
+        let angle = match reading.as_ref().and_then(|r| Some((r.counted_from()?, r.no_angles))) {
+            // (Without a value now it is the reference still.)
+            Some((name, lacks)) => Choice::Name(if lacks { format!("{name} {NONE}") } else { name.to_string() }),
             None => Choice::Words(tr("dw-angle-abs")),
         };
         let button = |icon, name: &str, tip: &str, choice, kind, act| Item::Button(Button { icon, name: tr(name), choice, tip: tr(tip), kind, enabled: doc, act });
@@ -399,7 +412,7 @@ impl App {
             ListId::Angle => {
                 // The reference in use; one whose channel the record lacks is none.
                 let r = self.vector_reading(p);
-                let cur = r.as_ref().and_then(|r| r.reference.and(r.angle_ref.as_deref()));
+                let cur = r.as_ref().and_then(VectorReading::counted_from);
                 List {
                     fixed: vec![Row::words(tr("diag-abs-angle"), Mark::Radio(cur.is_none()), Sample::None, DiagCmd::AngleRef(None))],
                     rows: self

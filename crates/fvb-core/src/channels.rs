@@ -4,6 +4,7 @@
 use crate::comtrade::Oscillogram;
 use crate::expr::Channels;
 use crate::freqcorr::{self, FreqCorr};
+use crate::gaps::{Gaps, Windows};
 use crate::signal::{self, Phasors};
 use num_complex::Complex64;
 
@@ -26,6 +27,10 @@ pub struct OscChannels {
     /// ones): their RMS / a0 / harmonics /
     /// fault / phasor are 0.
     digital_from: usize,
+    /// Per channel: the samples it lacks, and those at which its phasor is none (a computed channel's own, else told by the
+    /// window).
+    gaps: Vec<Gaps>,
+    phasor_gaps: Vec<Option<Gaps>>,
     /// The record's nominal-frequency track.
     freq: Vec<f64>,
     /// The record's harmonic-1 gain (1 for every record we open, #59).
@@ -41,6 +46,7 @@ pub struct OscChannels {
 struct KeptCorr {
     chan: usize,
     freq: Vec<f64>,
+    missing: Vec<bool>,
     fs: f64,
     file: Option<(f64, f64)>,
     nominal: f64,
@@ -99,7 +105,7 @@ impl OscChannels {
             .collect();
         let mut rates: Vec<f64> = osc.analog.iter().map(|c| c.own_rate).collect();
         let np = |r: f64| osc.period_of(r).max(2);
-        let of_samples = |i: usize, s: &[f64]| freqcorr::sliding_phasors(corr.map(|c| c.at_rate(rates[i])), i, s, np(rates[i]));
+        let of_samples = |i: usize, s: &[f64]| freqcorr::channel_phasors(osc, corr, i, s);
         let mut phasors: Vec<Phasors> = samples.iter().zip(&osc.analog).enumerate().map(|(i, (s, c))| c.known_phasors().map_or_else(|| of_samples(i, s), <[_]>::to_vec)).collect();
         for c in extra {
             names.push(c.name.clone());
@@ -119,6 +125,15 @@ impl OscChannels {
             rates.push(0.0);
             ratios.push((1.0, 1.0, 1.0));
         }
+        // (As 0.11.0 had it, a value held is one.)
+        let mut gaps: Vec<Gaps> = osc.analog.iter().map(|c| if osc.as_0_11 { Gaps::default() } else { Gaps::marked(&c.missing) }).collect();
+        let mut phasor_gaps: Vec<Option<Gaps>> = osc.analog.iter().zip(&gaps).map(|(c, g)| c.known_phasors().map(|z| g.of_known(z))).collect();
+        for c in extra {
+            gaps.push(c.gaps.clone());
+            phasor_gaps.push(c.phasors.as_ref().map(|_| c.phasor_gaps.clone()));
+        }
+        gaps.resize(names.len(), Gaps::default());
+        phasor_gaps.resize(names.len(), None);
         let units = osc.analog.iter().map(|c| c.unit.clone()).chain(extra.iter().map(|c| c.unit.clone())).chain(osc.digital.iter().map(|_| String::new())).collect();
         OscChannels {
             digital_from,
@@ -130,9 +145,11 @@ impl OscChannels {
             n,
             periods: rates.iter().map(|&r| np(r)).collect(),
             rates,
+            gaps,
+            phasor_gaps,
             freq: osc.freq_track.clone(),
             gain1: osc.harmonic1_gain,
-            corr: corr.map(|c| KeptCorr { chan: c.chan, freq: c.freq.to_vec(), fs: c.fs, file: c.file, nominal: c.nominal, as_0_11: c.as_0_11 }),
+            corr: corr.map(|c| KeptCorr { chan: c.chan, freq: c.freq.to_vec(), missing: c.missing.to_vec(), fs: c.fs, file: c.file, nominal: c.nominal, as_0_11: c.as_0_11 }),
             late: Vec::new(),
         }
     }
@@ -145,7 +162,17 @@ impl OscChannels {
 
     /// The correction for channel `ch`, if any.
     fn fc(&self, ch: usize) -> Option<FreqCorr<'_>> {
-        self.corr.as_ref().and_then(|c| FreqCorr { chan: c.chan, freq: &c.freq, fs: c.fs, file: c.file, nominal: c.nominal, as_0_11: c.as_0_11 }.at_rate(self.rates[ch]).for_chan(ch))
+        self.corr.as_ref().and_then(|c| FreqCorr { chan: c.chan, freq: &c.freq, missing: &c.missing, fs: c.fs, file: c.file, nominal: c.nominal, as_0_11: c.as_0_11 }.at_rate(self.rates[ch]).for_chan(ch))
+    }
+
+    /// Where what is worked out over channel `ch`'s window has no value.
+    fn windows(&self, ch: usize) -> Windows<'_> {
+        Windows { gaps: &self.gaps[ch], corr: self.fc(ch), n: self.n_of(ch), periods: 1 }
+    }
+
+    /// Whether a channel lacks a sample: a formula may have no value somewhere then.
+    pub fn has_gaps(&self) -> bool {
+        self.gaps.iter().any(|g| !g.is_empty())
     }
 
     /// Channel `ch`'s window (used by the signal functions).
@@ -236,6 +263,18 @@ impl Channels for OscChannels {
             Some(c) => c.fault(&self.samples[ch], idx),
             None => signal::fault_at(&self.samples[ch], idx, self.n_of(ch)),
         }
+    }
+    fn sample_gap(&self, ch: usize, idx: usize) -> bool {
+        self.gaps[ch].at(idx)
+    }
+    fn phasor_gap(&self, ch: usize, idx: usize) -> bool {
+        self.phasor_gaps[ch].as_ref().map_or_else(|| self.windows(ch).at(idx), |g| g.at(idx))
+    }
+    fn window_gap(&self, ch: usize, idx: usize) -> bool {
+        self.windows(ch).at(idx)
+    }
+    fn fault_gap(&self, ch: usize, idx: usize) -> bool {
+        self.windows(ch).fault_at(idx)
     }
     /// The track at the sample, 0 past its end.
     fn frequency(&self, idx: usize) -> f64 {

@@ -187,6 +187,26 @@ pub fn duration_text(osc: &comtrade::Oscillogram) -> String {
     tr_args("fileparams-duration-value", &[("duration", fvb_core::views::fmt_g(osc.duration()).into())])
 }
 
+/// «Зсув часу каналів»: the skews of the analog channels, from the least to the largest, and how many of them are damaged numbers,
+/// which do not count ([`comtrade::Oscillogram::counted_skew_us`]); `None` where no channel has one.
+pub fn skew_text(osc: &comtrade::Oscillogram) -> Option<String> {
+    let skews = || osc.analog.iter().map(|c| c.skew);
+    if skews().all(|s| s == 0.0) {
+        return None;
+    }
+    let text = |v: f64| crate::i18n::Arg::from(fvb_core::views::fmt_gp(v, 6).replace('-', "−"));
+    if skews().all(|s| s == osc.common_skew) {
+        return Some(tr_args("fileparams-skew-alike", &[("value", text(osc.common_skew))]));
+    }
+    let left = |i: usize| osc.analog[i].skew != osc.common_skew && osc.counted_skew_us(i) == 0.0;
+    let (least, most) = skews().enumerate().filter(|(i, _)| !left(*i)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (_, s)| (a.min(s), b.max(s)));
+    let key = if least < 0.0 && most != least { "fileparams-skew-signed" } else if most != least { "fileparams-skew-range" } else { "fileparams-skew-one" };
+    let range = (least.is_finite() && (least, most) != (0.0, 0.0)).then(|| tr_args(key, &[("least", text(least)), ("most", text(most))]));
+    let count = (0..osc.analog.len()).filter(|i| left(*i)).count();
+    let not = (count > 0).then(|| tr_args("fileparams-skew-left", &[("count", count.into())]));
+    Some(range.into_iter().chain(not).collect::<Vec<_>>().join("; "))
+}
+
 /// The bar's / dialog's start and trigger texts.
 pub fn stamp_texts(osc: &comtrade::Oscillogram, utc: bool) -> (String, String) {
     let s = &osc.stamps;
@@ -681,11 +701,11 @@ impl Doc {
             if c.formula == crate::merge_ui::PENDING {
                 if let Some(Ok(a)) = self.pending_of(j).map(|p| &p.pasted.channel) {
                     if a.phase == "system" || a.ccbm == "system" || fvb_core::freqcorr::is_freq_unit(&a.unit) {
-                        extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: a.samples.clone(), pos, id: j });
+                        extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: a.samples.clone(), missing: a.missing.clone(), pos, id: j });
                     }
                 }
             } else if fvb_core::freqcorr::is_freq_unit(&c.unit) {
-                extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: c.samples.clone(), pos: n_analog, id: j });
+                extra.push(fvb_core::comtrade::ExtraFreq { name: c.name.clone(), samples: c.samples.clone(), missing: c.gaps.values.marks(c.samples.len()), pos: n_analog, id: j });
             }
         }
         self.osc.extra_freq = extra;
@@ -987,10 +1007,19 @@ impl App {
                 let d = &self.docs[ai];
                 let o = &d.osc;
                 let (start, trig) = stamp_texts(o, utc);
+                // What the file says of its clock and of the channels' skew: a row each, where it says something, between the trigger
+                // and the duration.
+                let clock = [
+                    ("fileparams-time-quality", comtrade::time_quality_text(&o.stamps.tmq_code, &crate::i18n::tr_with)),
+                    ("fileparams-leap-second", comtrade::leap_second_text(&o.stamps.leapsec, &crate::i18n::tr_with)),
+                    ("fileparams-skew", skew_text(o)),
+                ];
+                let clock: Vec<_> = clock.into_iter().filter_map(|(key, text)| Some((key, text?))).collect();
+                let more = 18 * clock.len() as i32;
                 // The 347 × 277 DLU template (521 × 450 px): right-aligned
                 // labels at x 12–13, the values as static text at 120–121.
-                let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(347, 277), egui::Sense::hover());
-                let rows: [(i32, i32, String, Option<String>); 10] = [
+                let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(347, 277 + more), egui::Sense::hover());
+                let mut rows: Vec<(i32, i32, String, Option<String>)> = vec![
                     (12, 12, tr("fileparams-channels"), Some((o.analog.len() + o.digital.len()).to_string())),
                     (12, 30, tr("fileparams-analog"), Some(o.analog.len().to_string())),
                     (12, 48, tr("fileparams-digital"), Some(o.digital.len().to_string())),
@@ -1001,12 +1030,13 @@ impl App {
                     (13, 162, tr("fileparams-device"), Some(o.device.clone())),
                     (13, 181, tr("fileparams-start"), Some(start)),
                     (13, 199, tr("fileparams-trigger"), Some(trig)),
-                    (13, 217, tr("fileparams-duration"), Some(duration_text(o))),
+                    (13, 217 + more, tr("fileparams-duration"), Some(duration_text(o))),
                 ];
+                rows.extend(clock.into_iter().zip(0..).map(|((key, text), i)| (13, 217 + 18 * i, tr(key), Some(text))));
                 // The controls in the template's order, the tab order:
                 // «Закрити» first (the initial focus), the rate combo no tab
                 // stop, then «Кодування» and the correction combo.
-                apply = crate::dialogs::win_button(ui, dlu(client, 258, 256, 80, 14), &tr("btn-close"), true).clicked();
+                apply = crate::dialogs::win_button(ui, dlu(client, 258, 256 + more, 80, 14), &tr("btn-close"), true).clicked();
                 for (x, y, label, value) in rows {
                     win_label_fit(ui, dlu(client, x, y, 96, 9), &label, true, true);
                     if let Some(v) = value {
@@ -1020,23 +1050,30 @@ impl App {
                 }
                 let rates: Vec<String> = rate_list(o.line_freq).iter().map(|r| r.to_string()).collect();
                 crate::dialogs::no_tab_stop(ui, |ui| crate::dialogs::win_combo_edit(ui, dlu(client, 120, 102, 80, 12), egui::Id::new("fv_rate"), &mut st.rate_text, &rates, focus));
-                win_label_fit(ui, dlu(client, 12, 234, 96, 9), &tr("fileparams-encoding"), true, true);
+                win_label_fit(ui, dlu(client, 12, 234 + more, 96, 9), &tr("fileparams-encoding"), true, true);
                 let items = codepage_items_for(d.read_enc, d.codepage);
                 let cps: Vec<String> = items.iter().map(|(_, l)| l.to_string()).collect();
                 // A stored value the combo has no entry for shows empty
                 // (`SetCurSel` out of range).
                 let cur = if d.cp_raw.is_some() { items.len() } else { items.iter().position(|(e, _)| *e == d.codepage).unwrap_or(0) };
-                if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 121, 233, FILE_PARAMS_COMBO_W, 70), egui::Id::new("fv_codepage"), &cps, cur, true) {
+                if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 121, 233 + more, FILE_PARAMS_COMBO_W, 70), egui::Id::new("fv_codepage"), &cps, cur, true) {
                     cp_pick = Some(items[k].0);
                 }
                 win_label(ui, dlu(client, 12, 123, 96, 17), &tr("fileparams-correction"), true, true);
                 // «Не коригувати», then each frequency candidate by
-                // name; disabled when there is none.
+                // name; disabled when there is none, and, with a tip why, in a record of several rates, which has no correction
+                // whatever is stored ([`fvb_core::freqcorr::of`], #681): what is stored stays.
                 let items: Vec<String> = std::iter::once(tr("fileparams-no-correction"))
                     .chain(fvb_core::freqcorr::candidate_names(o))
                     .collect();
-                if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 119, 125, FILE_PARAMS_COMBO_W, 70), egui::Id::new("fv_corr"), &items, st.correction, items.len() > 1) {
+                let (r, several) = (dlu(client, 119, 125, FILE_PARAMS_COMBO_W, 70), o.segments() > 1);
+                let shown = if several { 0 } else { st.correction };
+                if let Some(k) = crate::dialogs::win_combo_list(ui, r, egui::Id::new("fv_corr"), &items, shown, items.len() > 1 && !several) {
                     st.correction = k;
+                }
+                if several {
+                    let face = egui::Rect::from_min_size(r.min, egui::vec2(r.width(), crate::dialogs::combo_h()));
+                    ui.interact(face, egui::Id::new("fv_corr_why"), egui::Sense::hover()).on_hover_text(tr("fileparams-correction-rates"));
                 }
             });
         if let Some(cp) = cp_pick {

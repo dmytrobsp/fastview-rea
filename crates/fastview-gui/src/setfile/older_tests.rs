@@ -44,7 +44,7 @@ fn saved_in(types: &[DataFormat], path: &Path, dir: &Path, was: &[(String, Vec<C
 }
 
 /// The group of the record's settings, `change`d.
-fn change_group(dir: &Path, name: &str, change: impl FnOnce(&mut SetNode)) {
+pub(super) fn change_group(dir: &Path, name: &str, change: impl FnOnce(&mut SetNode)) {
     let mut t = set(dir, name);
     change(t.sections.get_mut("Oscillogram").unwrap().children.get_mut("ComplexChannels").unwrap().children.get_mut("1").unwrap());
     std::fs::write(dir.join(name).with_extension("set"), t.to_file_bytes()).unwrap();

@@ -229,8 +229,9 @@ fn rate_by_times(time: &[f64], unit: f64, whole: f64) -> f64 {
     }
     let off = |rate: f64| (1.0 / rate - step).abs();
     let agrees = |rate: &f64| *rate > 0.0 && off(*rate) * steps <= unit;
-    // A recorder may round its step once and count on: 833 µs for 1200 Hz.
-    let one_step = |rate: &f64| *rate > 0.0 && off(*rate) <= unit / 2.0;
+    // A recorder may round its step once and count on: 833 µs for 1200 Hz. All its steps are equal then; where they are not, each
+    // stamp was rounded by itself, and together they say the rate.
+    let one_step = |rate: &f64| *rate > 0.0 && off(*rate) <= unit / 2.0 && time.windows(2).all(|w| (w[1] - w[0] - step).abs() < 1e-3 * unit);
     let hz = (1.0 / step).round();
     [whole, hz].into_iter().find(agrees).or(Some(whole).filter(one_step)).unwrap_or(1.0 / step)
 }

@@ -53,14 +53,14 @@ impl Doc {
         if self.discrete(k) {
             return None;
         }
-        let (mode, x, own_rate) = match k {
-            ChanKey::Analog(i) => (self.chans.get(i)?.mode, &self.osc.analog.get(i)?.samples, self.osc.analog[i].own_rate),
+        let (mode, x, own_rate, gaps) = match k {
+            ChanKey::Analog(i) => (self.chans.get(i)?.mode, &self.osc.analog.get(i)?.samples, self.osc.analog[i].own_rate, self.gaps.get(i)),
             ChanKey::Computed(j) => {
                 let c = self.computed.get(j)?;
                 if fvb_core::expr::says_value(&c.formula) {
                     return Some(Sort::Value);
                 }
-                (c.mode, &c.raw, c.own_rate)
+                (c.mode, &c.raw, c.own_rate, Some(&c.gaps.values))
             }
             ChanKey::Digital(_) | ChanKey::Axis(_) => return None,
         };
@@ -71,7 +71,7 @@ impl Doc {
         if let Some((_, sort)) = self.sorts.0.get(&k).filter(|(was, _)| *was == read) {
             return Some(*sort);
         }
-        let sort = wave::of_samples(x, &read.periods);
+        let sort = wave::of_channel(x, &read.periods, gaps.unwrap_or(fvb_core::gaps::Gaps::NONE));
         self.sorts.0.insert(k, (read, sort));
         Some(sort)
     }

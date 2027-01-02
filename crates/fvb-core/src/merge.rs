@@ -4,6 +4,7 @@
 //! grid («Об’єднати»).
 
 use crate::comtrade::{AnalogChannel, DigitalChannel, Oscillogram};
+use crate::gaps::{Gaps, Windows};
 use crate::signal::{fault_at, phasor_at};
 
 /// The outcome of a synchronisation, shown in the merge bar (`NoOverlap` is an
@@ -24,6 +25,8 @@ pub enum SyncMsg {
     NoTransition,
     /// A non-stationary section.
     Unstable,
+    /// No period round the visor in which both channels have all their samples.
+    MissingSamples,
 }
 
 impl SyncMsg {
@@ -37,12 +40,13 @@ impl SyncMsg {
             SyncMsg::CursorOutside => "sync-cursor-outside",
             SyncMsg::NoTransition => "sync-no-transition",
             SyncMsg::Unstable => "sync-unstable",
+            SyncMsg::MissingSamples => "sync-missing-samples",
         }
     }
 }
 
 /// One channel taking part in a synchronisation: its sample times (seconds
-/// from its own record start), its values (flagged) and its
+/// from its own record start, each later by the channel's skew), its values (flagged) and its
 /// samples per period.
 #[derive(Debug, Clone, Copy)]
 pub struct SyncChan<'a> {
@@ -52,6 +56,14 @@ pub struct SyncChan<'a> {
     /// The frequency correction when its gate is on: the base record's — for a pasted channel with its
     /// own rate and the base frequency read at its own index.
     pub corr: Option<crate::freqcorr::FreqCorr<'a>>,
+    /// The samples it lacks: what is worked out from one is no transition and no phase.
+    pub gaps: &'a Gaps,
+}
+
+impl SyncChan<'_> {
+    fn windows(&self) -> Windows<'_> {
+        Windows { gaps: self.gaps, corr: self.corr, n: self.n, periods: 1 }
+    }
 }
 
 /// Method 0: the offset of the pasted record is the difference
@@ -79,12 +91,20 @@ fn jump(c: &SyncChan, k: usize) -> f64 {
     ((c.x[k] - 2.0 * c.x[k - c.n] + c.x[k - 2 * c.n]) / a).abs()
 }
 
+/// Whether [`jump`] at `k`, over two periods in, is worked out from a sample that the channel lacks.
+fn jump_lacks(c: &SyncChan, k: usize) -> bool {
+    !c.gaps.is_empty() && ((0..3).any(|back| c.gaps.at(k - back * c.n)) || c.windows().fault_at(k - 1))
+}
+
 /// The peak of the jump in the window around the cursor and whether it
-/// stands out (≥ 4 × the window mean).
-fn peak(c: &SyncChan, cur: usize) -> (usize, bool) {
+/// stands out (≥ 4 × the window mean); `None` where the window has one that missing samples leave unknown: it may be the peak.
+fn peak(c: &SyncChan, cur: usize) -> Option<(usize, bool)> {
     let last = c.x.len() - 1;
     let lo = if cur > 4 * c.n { cur - c.n } else { 3 * c.n + 1 };
     let hi = if cur + c.n < last { cur + c.n } else { last };
+    if (lo.max(3 * c.n + 2)..=hi).any(|k| jump_lacks(c, k)) {
+        return None;
+    }
     let d: Vec<f64> = (lo..=hi).map(|k| if k >= 3 * c.n + 2 && k < last { jump(c, k) } else { 0.0 }).collect();
     let (mut best, mut at) = (d[0], lo);
     for (j, &v) in d.iter().enumerate().take(d.len() - 1).skip(1) {
@@ -94,7 +114,7 @@ fn peak(c: &SyncChan, cur: usize) -> (usize, bool) {
         }
     }
     let mean = d.iter().sum::<f64>() / d.len() as f64;
-    (at, 4.0 * mean <= best)
+    Some((at, 4.0 * mean <= best))
 }
 
 /// Method 1: align the transitions into the fault. `cur1` /
@@ -107,7 +127,7 @@ pub fn sync_by_fault(c1: &SyncChan, c2: &SyncChan, cur1: usize, cur2: usize) -> 
     if cur1 >= c1.x.len() || cur2 >= c2.x.len() {
         return Err(SyncMsg::CursorOutside);
     }
-    let ((p1, ok1), (p2, ok2)) = (peak(c1, cur1), peak(c2, cur2));
+    let (Some((p1, ok1)), Some((p2, ok2))) = (peak(c1, cur1), peak(c2, cur2)) else { return Err(SyncMsg::MissingSamples) };
     let msg = if ok1 && ok2 { SyncMsg::Done } else { SyncMsg::NoTransition };
     Ok((c1.times[p1] - c2.times[p2], msg))
 }
@@ -124,13 +144,19 @@ pub fn period_samples(own_rate: f64, record_rate: f64, f_net: f64) -> usize {
     }
 }
 
-/// The cursor's sample in the pasted channel:
-/// `round(r₂·(c/R − offset))`, `c` the cursor's record sample, `R` the
-/// record rate, `r₂` the channel's own rate, the offset in seconds.
-pub fn cursor_in(c: usize, record_rate: f64, own_rate: f64, offset: f64) -> i64 {
-    let r2 = if own_rate != 0.0 { own_rate } else { record_rate };
-    let v = r2 * c as f64 / record_rate - r2 * offset;
-    (v + 0.5).floor() as i64
+/// The pasted channel's sample nearest to the cursor's moment `t`, in its own seconds: by its `times`, not by a rate, which may
+/// be a rounded or a typed one (#678). The later of two as near, to a microsecond, which a file rounds its times to. Before the
+/// first sample (below 0) and past the last one they go on at the step there.
+pub fn cursor_in(t: f64, times: &[f64]) -> i64 {
+    let n = times.len();
+    let (Some(&first), Some(&last)) = (times.first(), times.last()) else { return -1 };
+    let beyond = |off: f64, step: f64| (off / step + 0.5).floor().clamp(-1e15, 1e15) as i64;
+    if n < 2 || !(first..=last).contains(&t) {
+        let edge = if n < 2 { f64::INFINITY } else if t < first { times[1] - first } else { last - times[n - 2] };
+        return if t < first { beyond(t - first, edge) } else { n as i64 - 1 + beyond(t - last, edge) };
+    }
+    let j = times.partition_point(|&x| x < t).clamp(1, n - 1);
+    (if times[j] - t <= t - times[j - 1] + 1.001e-6 { j } else { j - 1 }) as i64
 }
 
 /// The population standard deviation.
@@ -192,14 +218,23 @@ pub fn sync_by_prefault(c1: &SyncChan, c2: &SyncChan, cur1: usize, cur2: i64, f_
     };
     let js: Vec<usize> = (lo..hi).map(|i| after(c1.times[i])).collect();
     let prod: Vec<f64> = (lo..hi).zip(&js).map(|(i, &j)| p(c1, i).norm() * p(c2, j).norm()).collect();
+    // The phases of a window are all there, or it is not taken.
+    let (w1, w2) = (c1.windows(), c2.windows());
+    let lacks = Gaps::of(js.len(), |w| w1.at(lo + w) || w2.at(js[w]) || w2.at(js[w].max(1) - 1));
     let mut best = (f64::MAX, 0usize);
     for s in 0..prod.len().saturating_sub(n1 - 1) {
+        if lacks.within((s, s + n1 - 1)) {
+            continue;
+        }
         let sd = std_dev(&prod[s..s + n1]);
         if sd > 0.0 && sd < best.0 {
             best = (sd, s);
         }
     }
     let s = best.1;
+    if lacks.within((s, s + n1 - 1)) {
+        return Err(SyncMsg::MissingSamples);
+    }
     let diffs: Vec<f64> = (s..(s + n1).min(js.len()))
         .map(|w| {
             let (k, j) = (lo + w, js[w].max(1));
@@ -325,7 +360,8 @@ fn pick_at(l: &Lane, x: &[bool], t: f64, j: usize) -> bool {
     x.get(k).copied().unwrap_or(false)
 }
 
-/// A pasted channel: its own times (from its record start) and values.
+/// A pasted channel: its own times (from its record start) and values. Its `skew` is what counts of it in its own record
+/// ([`Oscillogram::counted_skew`], in µs): its samples were taken that much after `times`.
 #[derive(Debug, Clone)]
 pub struct Pasted {
     pub channel: Result<AnalogChannel, DigitalChannel>,
@@ -340,6 +376,11 @@ impl Pasted {
     /// The rate its samples were taken at, for the frequency correction; 0: the document's.
     pub fn sampled_at(&self) -> f64 {
         if self.file_rate > 0.0 { self.file_rate } else { self.rate }
+    }
+
+    /// How much later than its times its samples were taken, in seconds.
+    pub fn skew(&self) -> f64 {
+        self.channel.as_ref().map_or(0.0, |a| a.skew * 1e-6)
     }
 
     fn len(&self) -> usize {
@@ -908,6 +949,10 @@ impl Lane<'_> {
 /// - One has: every channel goes onto an even grid at the highest rate, a multiple of the network frequency, on which the
 ///   record's first sample is one.
 ///
+/// A channel with a skew stands at the times of its record's rows, as any other, and keeps the skew, resampled or not: all its
+/// values, those worked out between its samples too, are of moments that much after the grid's times. So a sample on the grid is
+/// not worked out anew for it.
+///
 /// A sample the grid has a time for keeps its value; between samples an analog channel is a parabola through three of them
 /// and a digital one the nearest, the earlier where its steps differ (a list of events). Outside a channel's record there is
 /// no signal: a stored 0 (in the channel's unit, not in ADC counts), and off for a digital channel; an analog one has none in
@@ -998,9 +1043,11 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         let sorted = order.as_ref().map(|o| in_order(times, o));
         let t = sorted.as_deref().unwrap_or(times);
         let l = Lane { t, step: 1.0 / rate_or_mean(p.rate, times).max(f64::MIN_POSITIVE), shift: offset - begin_of(times), rough: rough(t) };
+        // What a pasted channel's skew counts for in its own record it counts for here, beside the skew of this one's times.
+        let put = |a: AnalogChannel| AnalogChannel { skew: base.common_skew + a.skew, ..a };
         match (&p.channel, &order) {
-            (Ok(a), None) => out.analog.push(analog(&l, a)),
-            (Ok(a), Some(o)) => out.analog.push(analog(&l, &analog_in_order(a, o))),
+            (Ok(a), None) => out.analog.push(put(analog(&l, a))),
+            (Ok(a), Some(o)) => out.analog.push(put(analog(&l, &analog_in_order(a, o)))),
             (Err(d), None) => out.digital.push(digital(&l, d)),
             (Err(d), Some(o)) => out.digital.push(digital(&l, &digital_in_order(d, o))),
         }
@@ -1261,8 +1308,8 @@ mod tests {
         let (per, n) = (20, 400);
         let t: Vec<f64> = (0..n).map(|k| k as f64 * 0.001).collect();
         let (x1, x2) = (sine(n, per, 0.0, Some(200)), sine(n, per, 0.0, Some(180)));
-        let c1 = SyncChan { times: &t, x: &x1, n: per, corr: None };
-        let c2 = SyncChan { times: &t, x: &x2, n: per, corr: None };
+        let c1 = SyncChan { times: &t, x: &x1, n: per, corr: None, gaps: Gaps::NONE };
+        let c2 = SyncChan { times: &t, x: &x2, n: per, corr: None, gaps: Gaps::NONE };
         let (off, msg) = sync_by_fault(&c1, &c2, 205, 185).unwrap();
         assert_eq!(msg, SyncMsg::Done);
         assert!((off - 0.020).abs() < 1e-9, "{off}");
@@ -1275,8 +1322,8 @@ mod tests {
         let t: Vec<f64> = (0..n).map(|k| k as f64 * 0.001).collect();
         // The pasted record lags by 18° = 1 ms at 50 Hz.
         let (x1, x2) = (sine(n, per, 0.0, None), sine(n, per, -std::f64::consts::PI / 10.0, None));
-        let c1 = SyncChan { times: &t, x: &x1, n: per, corr: None };
-        let c2 = SyncChan { times: &t, x: &x2, n: per, corr: None };
+        let c1 = SyncChan { times: &t, x: &x1, n: per, corr: None, gaps: Gaps::NONE };
+        let c2 = SyncChan { times: &t, x: &x2, n: per, corr: None, gaps: Gaps::NONE };
         let (off, msg) = sync_by_prefault(&c1, &c2, 100, 100, 50.0).unwrap();
         assert_eq!(msg, SyncMsg::Done);
         assert!((off + 0.001).abs() < 1e-6, "{off}");
@@ -1289,10 +1336,41 @@ mod tests {
         // A fault after the cursor's window: the least-spread window lies
         // in the steady part, the result stays clean.
         let x3 = sine(n, per, -std::f64::consts::PI / 10.0, Some(118));
-        let c3 = SyncChan { times: &t, x: &x3, n: per, corr: None };
+        let c3 = SyncChan { times: &t, x: &x3, n: per, corr: None, gaps: Gaps::NONE };
         let (off, msg) = sync_by_prefault(&c1, &c3, 100, 100, 50.0).unwrap();
         assert_eq!(msg, SyncMsg::Done);
         assert!((off + 0.001).abs() < 1e-6, "{off}");
+    }
+
+    /// A run of missing samples, held at the value before them, is no transition and has no phase (#587).
+    #[test]
+    fn missing_samples_say_nothing_of_the_moment() {
+        let (per, n) = (20, 400);
+        let t: Vec<f64> = (0..n).map(|k| k as f64 * 0.001).collect();
+        let hold = |mut x: Vec<f64>, from: usize, to: usize| {
+            let v = x[from - 1];
+            x[from..to].fill(v);
+            x
+        };
+        // The fault at 200 and at 180; the first record lacks a quarter of a period shortly before it, or after the period
+        // that is looked at.
+        let c2 = SyncChan { times: &t, x: &sine(n, per, 0.0, Some(180)), n: per, corr: None, gaps: Gaps::NONE };
+        let by = |from: usize, known: bool| {
+            let (x, gaps) = (hold(sine(n, per, 0.0, Some(200)), from, from + 5), Gaps::of(n, |k| known && (from..from + 5).contains(&k)));
+            sync_by_fault(&SyncChan { times: &t, x: &x, n: per, corr: None, gaps: &gaps }, &c2, 195, 185)
+        };
+        assert!((by(188, false).unwrap().0 - 0.020).abs() > 0.005, "the values held are a transition of their own: {:?}", by(188, false));
+        assert_eq!(by(188, true), Err(SyncMsg::MissingSamples), "the fault component before the fault is not known");
+        let (off, msg) = by(220, true).unwrap();
+        assert!(msg == SyncMsg::Done && (off - 0.020).abs() < 1e-9, "{off} {msg:?}");
+        // The phase: by a window without the gap; none where each period round the visor has one.
+        let (y1, y2) = (hold(sine(n, per, 0.0, None), 98, 104), sine(n, per, -std::f64::consts::PI / 10.0, None));
+        let gaps = [Gaps::of(n, |k| (98..104).contains(&k)), Gaps::of(n, |k| k % 15 == 0)];
+        let c2 = SyncChan { times: &t, x: &y2, ..c2 };
+        let by = |gaps, cur| sync_by_prefault(&SyncChan { times: &t, x: &y1, n: per, corr: None, gaps }, &c2, cur, cur as i64, 50.0);
+        let (off, msg) = by(&gaps[0], 85).unwrap();
+        assert!(msg == SyncMsg::Done && (off + 0.001).abs() < 1e-6, "{off} {msg:?}");
+        assert_eq!((by(&gaps[0], 105), by(&gaps[1], 200)), (Err(SyncMsg::MissingSamples), Err(SyncMsg::MissingSamples)));
     }
 
     /// Under the frequency correction the phasors are the
@@ -1303,9 +1381,9 @@ mod tests {
         let t: Vec<f64> = (0..n).map(|k| k as f64 * 0.001).collect();
         let (x1, x2) = (sine(n, per, 0.0, None), sine(n, per, -std::f64::consts::PI / 10.0, None));
         let freq = vec![50.0; n];
-        let fc = crate::freqcorr::FreqCorr { chan: crate::freqcorr::OTHER, freq: &freq, fs: 1000.0, file: None, nominal: 50.0, as_0_11: false };
-        let c1 = SyncChan { times: &t, x: &x1, n: per, corr: Some(fc) };
-        let c2 = SyncChan { times: &t, x: &x2, n: per, corr: Some(fc) };
+        let fc = crate::freqcorr::FreqCorr { chan: crate::freqcorr::OTHER, freq: &freq, missing: &[], fs: 1000.0, file: None, nominal: 50.0, as_0_11: false };
+        let c1 = SyncChan { times: &t, x: &x1, n: per, corr: Some(fc), gaps: Gaps::NONE };
+        let c2 = SyncChan { times: &t, x: &x2, n: per, corr: Some(fc), gaps: Gaps::NONE };
         let (off, msg) = sync_by_prefault(&c1, &c2, 100, 100, 50.0).unwrap();
         assert_eq!(msg, SyncMsg::Done);
         assert!((off + 0.001).abs() < 1e-5, "{off}");
@@ -1321,8 +1399,13 @@ mod tests {
         assert_eq!(period_samples(1000.0, 1200.0, 60.0), 17, "rounded");
         assert_eq!(period_samples(1200.0, 1000.0, 50.0), 24);
         assert_eq!(period_samples(1200.0, 1000.0, 0.0), 24, "no network frequency: as at 50 Hz");
-        assert_eq!(cursor_in(100, 1000.0, 2000.0, 0.01), 180);
-        assert_eq!(cursor_in(101, 1000.0, 500.0, 0.0), 51, "half up");
+        let times = |rate: f64| (0..200).map(|k| (f64::from(k) * 1e6 / rate).round() / 1e6).collect::<Vec<_>>();
+        assert_eq!(cursor_in(0.1 - 0.01, &times(2000.0)), 180);
+        assert_eq!(cursor_in(0.101, &times(500.0)), 51, "half up");
+        assert_eq!(cursor_in(0.000833, &times(600.0)), 1, "half up, of rounded times");
+        assert_eq!((cursor_in(0.0, &times(600.0)), cursor_in(-0.0004, &times(1000.0)), cursor_in(-0.01, &times(1000.0))), (0, 0, -10));
+        assert_eq!((cursor_in(0.1992, &times(1000.0)), cursor_in(0.25, &times(1000.0))), (199, 250), "past the last sample");
+        assert_eq!((cursor_in(0.5, &[]), cursor_in(0.5, &[0.0]), cursor_in(1.0, &[0.0, 0.0])), (-1, 0, 1_000_000_000_000_001), "no step");
     }
 
     #[test]

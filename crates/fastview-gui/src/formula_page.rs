@@ -215,9 +215,9 @@ impl App {
                     match found {
                         Some(i) => {
                             let cc = &mut d.computed[i];
-                            cc.formula = c.formula;
-                            cc.unit = c.unit;
-                            cc.set_values(c.samples, c.phasors);
+                            cc.formula.clone_from(&c.formula);
+                            cc.unit.clone_from(&c.unit);
+                            cc.take_values(c);
                             d.reflag_computed(i);
                         }
                         None => {
@@ -225,9 +225,9 @@ impl App {
                             // channel before it.
                             let place = d.kind0_order().len();
                             let color = crate::app::channel_color(&c.name, "", place);
-                            let mut cc = crate::app::Computed::new(c.name, c.formula, Vec::new(), color);
-                            cc.unit = c.unit;
-                            cc.set_values(c.samples, c.phasors);
+                            let mut cc = crate::app::Computed::new(c.name.clone(), c.formula.clone(), Vec::new(), color);
+                            cc.unit.clone_from(&c.unit);
+                            cc.take_values(c);
                             cc.order = d.new_lane_number();
                             d.computed.push(cc);
                         }

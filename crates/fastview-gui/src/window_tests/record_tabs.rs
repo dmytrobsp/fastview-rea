@@ -100,15 +100,17 @@ fn record_tabs_are_28_high_and_as_wide_as_their_names() {
             let ribbon = egui::containers::panel::PanelState::load(&w.ctx, egui::Id::new("top")).expect("the ribbon").rect;
             assert_eq!((strip.top(), strip.height()), (ribbon.bottom(), high), "{d} dpi: no empty strip above");
             let mut at = strip.left() + 1.0;
+            let mut line = None;
             for (k, r) in w.app.geo.doc_tab_rects.clone().into_iter().enumerate() {
                 assert_eq!((r.left(), r.y_range()), (at, strip.y_range()), "{d} dpi, tab {k}");
                 let t = drawn_name(&mut w, r);
                 assert_eq!((t.galley.text(), t.pos.x - r.left()), (NAMES[k], before), "{d} dpi, tab {k}");
                 let more = r.width() - t.galley.size().x;
                 assert!((pad..pad + 1.0).contains(&more), "{d} dpi, tab {k}: {more} wider than its name");
-                // Its middle on the tab's.
-                let mid = t.pos.y + t.galley.size().y / 2.0 - r.center().y;
-                assert!(mid.abs() <= 0.5, "{d} dpi, tab {k}: the name is {mid} off the middle");
+                // Names with numbers and without them stand on one line, 18.5 down as drawn, to the pixel.
+                let foot = t.pos.y + crate::widgets::text::baseline(&w.ctx, &t.galley) - r.top();
+                assert!((foot - 18.5 * dpi::k()).abs() <= 1.0, "{d} dpi, tab {k}: {foot}");
+                assert_eq!(*line.get_or_insert(foot), foot, "{d} dpi, tab {k}");
                 at = r.right();
             }
         });
