@@ -2095,6 +2095,21 @@ impl Doc {
         self.first = first.min(g::max_first(n, vis));
     }
 
+    /// The view from sample `first` on at the scale `f` (a stretch of time selected, #358), kept and saved as the wheel's.
+    pub fn show_time(&mut self, first: usize, f: f64) {
+        (self.first, self.xscale, self.open_fit) = (first, Some(f), None);
+        self.drop_bar_position();
+        self.persist_scale();
+        self.set.modified = true;
+    }
+
+    /// The scale goes into the settings (`View/XScale`).
+    fn persist_scale(&mut self) {
+        if let Some(f) = self.xscale {
+            self.set.tree.section_mut("View").set_dbl_whole("XScale", f);
+        }
+    }
+
     /// The stats-row toggles' state: every analog channel counts —
     /// computed and pasted ones too; disabled with none, checked when all
     /// of them have the row.
@@ -2862,6 +2877,9 @@ impl App {
         self.drags.pressed_row = None;
         self.drags.drag_scroll = None;
         self.drags.merge_drag = None;
+        if let Some(z) = &mut self.drags.time_zoom {
+            z.live = false;
+        }
         if matches!(self.drags.rect_zoom, RectZoom::Dragging { .. }) {
             self.drags.rect_zoom = RectZoom::Armed;
         }
@@ -3542,9 +3560,7 @@ impl App {
     /// [`Doc::set_panel_w`]).
     pub fn persist_view(&mut self) {
         if let Some(d) = self.active_doc_mut() {
-            if let Some(f) = d.xscale {
-                d.set.tree.section_mut("View").set_dbl_whole("XScale", f);
-            }
+            d.persist_scale();
         }
     }
 

@@ -27,6 +27,7 @@ mod menu;
 mod paint;
 mod ruler;
 mod snapping;
+mod timezoom;
 use input::*;
 use paint::*;
 #[cfg(test)]
@@ -41,6 +42,7 @@ pub(crate) use menu::{AxisCmd, MenuCmd};
 pub use paint::OscView;
 pub use ruler::paint_hvizirs;
 pub use snapping::Snapped;
+pub use timezoom::TimeZoom;
 pub(crate) use ruler::ruler_font;
 
 /// Stats-panel width before the first measurement: the header's minimum.
@@ -746,6 +748,7 @@ impl App {
         let grip_pressed = self.grip_input(ui, &inp, &mut actions);
         self.press_input(&inp, grip_pressed, &mut actions);
         self.drag_input(ui, &paint.painter, &inp, &mut actions);
+        self.time_zoom_input(ui, &paint.painter, &inp, &mut actions);
         self.click_input(&inp, &name_rects, &mut actions);
         let (mut arm, mut drag_doc) = (self.drags.stats_drag_arm.take(), self.drags.drag_doc);
         self.stats_drag_input(ui, &inp, grip_pressed, &mut arm, &mut drag_doc);
@@ -1091,3 +1094,5 @@ mod skew_tests;
 mod snapping_tests;
 #[cfg(test)]
 mod any_scale_tests;
+#[cfg(test)]
+mod time_zoom_tests;

@@ -690,7 +690,7 @@ impl App {
         let (lv, menu_busy) = (paint.lv, paint.menu_busy);
         let LaneView { ref fr, vscroll, .. } = *lv;
         let LaneFrame { doc, left, .. } = *fr;
-        let idle = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !matches!(self.drags.rect_zoom, RectZoom::Dragging { .. });
+        let idle = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !matches!(self.drags.rect_zoom, RectZoom::Dragging { .. }) && self.drags.time_zoom.is_none();
         // A popup menu is modal: the view gets no mouse moves under it, so
         // the element stays picked through the menu and after it (the
         // level stays selected for «Змінити рівень»).
