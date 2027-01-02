@@ -290,6 +290,16 @@ pub(super) mod tests {
         assert!(sides.iter().all(|&n| n > 500), "{sides:?}");
     }
 
+    /// A window with no room for the two beside each other: the submenu is whole, over the menu, a box of its own.
+    #[test]
+    fn a_submenu_lies_over_its_menu_only_where_nothing_else_is_left() {
+        let bounds = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+        for x in [0.0, 70.0, 150.0] {
+            let j = place_sub(Rect::from_min_size(pos2(menu_x(x, 250.0, 262.0, bounds), 20.0), vec2(250.0, 246.0)), 60.0, vec2(262.0, 93.0), bounds);
+            assert!(j.over && bounds.contains_rect(j.sub) && j.sub_ground == j.sub, "{j:?}");
+        }
+    }
+
     /// The pixels: white inside, the outline without a gap, its straight edges one pixel of its colour, the shadow outside.
     #[test]
     fn the_outline_has_no_gap() {

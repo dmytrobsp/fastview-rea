@@ -799,15 +799,6 @@ pub(crate) fn show<C: Clone>(ctx: &egui::Context, id: egui::Id, open: &mut Open,
     // The press of the click that opened it, in this very pass, is not a press outside it.
     let inside = |p: Pos2| menu_ground.contains(p) || sub_ground.is_some_and(|r| r.contains(p));
     let outside = !(first && opening_press(ctx, open.at)) && ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !inside(p)));
-    // A good number still typed in a field counts when the panel closes over it, as leaving the field does.
-    if outside {
-        let typed = |rows: &[PanelRow<C>], id: egui::Id| -> Vec<Picked<C>> {
-            let fields = rows.iter().enumerate().filter_map(|(k, r)| if let PanelRow::Field(n) = r { Some((k, n)) } else { None });
-            fields.filter_map(|(k, n)| numfield::typed(ctx, field_id(id, k), &number(n)).map(|v| (n.set)(v))).collect()
-        };
-        picked.extend(typed(rows, id));
-        picked.extend(open.keys.open.map_or(Vec::new(), |at| typed(sub_rows(at), sub_id)));
-    }
     let close = outside || did == Did::Close || picked.iter().any(|p| matches!(p, Picked::Close(_)));
     if close {
         ctx.data_mut(|d| d.remove::<Rect>(sub_id));
