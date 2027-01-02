@@ -1639,13 +1639,14 @@ fn draw_series(
     }
 }
 
-/// The dots of the runs of samples with values among `first..=last` that fall on one pixel between two gaps: no line of theirs
-/// would be seen. Of the runs on the same pixel one is drawn; a run that goes on outside the view is not one of them.
+/// The dots of the runs of samples with values among `first..=last` that fall on one pixel between two gaps (on a vector
+/// page: that are shorter than the pen is wide, across whichever pixels): no line of theirs would be seen. Of the runs on the same pixel one is drawn; a run that goes on outside the view is not one of them.
 fn small_runs(p: &egui::Painter, (first, last): (usize, usize), gaps: &Gaps, n: usize, at: &dyn Fn(usize) -> Pos2, color: Color32) {
     if gaps.is_empty() {
         return;
     }
-    let ppp = if crate::scene::vector() { p.ctx().pixels_per_point() } else { crate::dpi::device() };
+    let vector = crate::scene::vector();
+    let (ppp, pen) = (if vector { p.ctx().pixels_per_point() } else { crate::dpi::device() }, g::line_w());
     let pixel = |k: usize| {
         let q = at(k);
         ((q.x * ppp).round() as i64, (q.y * ppp).round() as i64)
@@ -1657,7 +1658,17 @@ fn small_runs(p: &egui::Painter, (first, last): (usize, usize), gaps: &Gaps, n: 
         }
         let (x, y) = pixel(a);
         // (The last one first: most runs are longer than a pixel.)
-        if (a < b && pixel(b) != (x, y)) || (a + 1..b).any(|k| pixel(k) != (x, y)) {
+        let unseen = if vector {
+            let mut all = Rect::from_two_pos(at(a), at(b));
+            let short = |r: Rect| r.width() < pen && r.height() < pen;
+            short(all) && (a + 1..b).all(|k| {
+                all.extend_with(at(k));
+                short(all)
+            })
+        } else {
+            !((a < b && pixel(b) != (x, y)) || (a + 1..b).any(|k| pixel(k) != (x, y)))
+        };
+        if !unseen {
             continue;
         }
         if x != column {

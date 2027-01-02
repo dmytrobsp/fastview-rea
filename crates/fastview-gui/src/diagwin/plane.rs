@@ -305,7 +305,7 @@ fn paint_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: bool, pai
     let scaled = || loci.iter().filter_map(|l| f.sc.ppu[usize::from(l.power && !diff)].map(|ppu| (l, ppu)));
     for (l, _) in scaled() {
         for run in locus_runs(f, l, diff) {
-            if l.broken && on_one_pixel(&run, p.ctx().pixels_per_point()) {
+            if l.broken && on_one_pixel(&run, p.ctx().pixels_per_point(), 1.8 * crate::dpi::k()) {
                 p.circle_filled(run[0], 1.8 * crate::dpi::k(), l.color);
             } else if run.len() > 1 {
                 p.add(egui::Shape::line(run, Stroke::new(1.8 * crate::dpi::k(), l.color)));

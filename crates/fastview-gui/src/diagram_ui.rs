@@ -1241,8 +1241,13 @@ fn paint_plane_grid(p: &egui::Painter, f: &PlaneFrame) {
     }
 }
 
-/// Whether the part `run` of a broken path falls on one pixel of `ppp` a point: its line would not be seen, so it is a dot.
-pub(crate) fn on_one_pixel(run: &[Pos2], ppp: f32) -> bool {
+/// Whether the line of the part `run` of a broken path would not be seen, so that it is a dot: on the screen, when it falls on
+/// one pixel of `ppp` a point; on a vector page, when it is shorter than its `pen` is wide, across whichever pixels.
+pub(crate) fn on_one_pixel(run: &[Pos2], ppp: f32, pen: f32) -> bool {
+    if crate::scene::vector() {
+        let r = Rect::from_points(run);
+        return !run.is_empty() && r.width() < pen && r.height() < pen;
+    }
     let pixel = |q: &Pos2| ((q.x * ppp).round(), (q.y * ppp).round());
     run.first().is_some_and(|a| run.iter().all(|q| pixel(q) == pixel(a)))
 }
@@ -1260,7 +1265,7 @@ fn paint_plane_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: boo
         let Some(ppu) = f.sc.ppu[usize::from(l.power && !diff)] else { continue };
         let mut run: Vec<Pos2> = Vec::new();
         let flush = |run: &mut Vec<Pos2>| {
-            if l.broken && on_one_pixel(run, p.ctx().pixels_per_point()) {
+            if l.broken && on_one_pixel(run, p.ctx().pixels_per_point(), stroke(dline(1.0), l.color).width) {
                 p.circle_filled(run[0], dline(1.5), l.color);
             } else if run.len() >= 2 {
                 p.add(egui::Shape::line(std::mem::take(run), stroke(dline(1.0), l.color)));
