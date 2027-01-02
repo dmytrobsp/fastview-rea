@@ -497,3 +497,35 @@ fn an_angle_lost_by_missing_samples_at_1991_is_told_of() {
         }
     }
 }
+
+/// A merged curve may be far from its formula at some samples: there the channel has no angle, not that of another value.
+#[test]
+fn a_merged_curve_has_no_angle_where_its_formula_is_far() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = line(dir.path(), file(2013, DataFormat::Float32), 800, |k| (wave(k, 100.0, 10.0), wave(k, 5.0, -20.0)));
+    let mut app = new_app();
+    open(&mut app, &path);
+    app.append_computed(&[("Z".into(), "Mod:(U/I)[Ohm]".into())]).unwrap();
+    app.save_doc_to(0, &dir.path().join("first.cfg")).unwrap();
+    paste(&mut app, 3.0, 0.0);
+    let to = dir.path().join("merged.cfg");
+    app.save_doc_to(0, &to).unwrap();
+    let d = &app.docs[0];
+    let z = d.osc.analog.iter().position(|c| c.id == "Z").unwrap();
+    let (n, row) = (d.osc.time.len(), 8 + 4 * d.osc.analog.len());
+    let dat = to.with_extension("dat");
+    let mut bytes = std::fs::read(&dat).unwrap();
+    assert_eq!(bytes.len(), n * row);
+    // (0.1 Ohm on the channel's scale.)
+    let low = (d.osc.analog[z].number(0.1) as f32).to_le_bytes();
+    for k in 900..1050 {
+        bytes[k * row + 8 + 4 * z..][..4].copy_from_slice(&low);
+    }
+    std::fs::write(&dat, bytes).unwrap();
+    let app = again(&to);
+    let angle = app.docs[0].osc.analog[z].known_phasors().unwrap();
+    for (k, y) in angle.iter().enumerate().take(2000).skip(100) {
+        assert_eq!(y.is_nan(), (900..1050).contains(&k), "{k}: {y}");
+        assert!(y.is_nan() || (y.norm() - 20.0).abs() < 0.5, "{k}: {y}");
+    }
+}

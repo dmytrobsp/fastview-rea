@@ -465,7 +465,7 @@ pub(super) fn give_angles(t: &SetTree, osc: &mut Oscillogram, keys: &[String]) {
                 let c = &osc.analog[w.at];
                 if c.angle == Angle::Unknown && fits(&osc.format, c, &w, g.get_bool(MERGED, false), w.rounded) {
                     let at = w.at;
-                    osc.analog[at].angle = Angle::Series(Arc::new(complex_of(c, w, g.get_bool(MERGED, false))));
+                    osc.analog[at].angle = Angle::Series(Arc::new(complex_of(&osc.format, c, w, g.get_bool(MERGED, false), false)));
                 }
             }
         }
@@ -473,11 +473,21 @@ pub(super) fn give_angles(t: &SetTree, osc: &mut Oscillogram, keys: &[String]) {
 }
 
 /// The complex values of `w` for its channel `c`. In the time that a merge has added there is no signal, whatever the formula
-/// gives there (`Ua*0+5` gives 5).
-fn complex_of(c: &comtrade::AnalogChannel, mut w: Worked, merged: bool) -> Vec<Complex64> {
+/// gives there (`Ua*0+5` gives 5). And where a curve that only is near its formula is far from it for once, by more than a part
+/// ([`OTHER`]) of it and the middle one, the formula's value is not that of the curve, nor is its angle.
+fn complex_of(format: &str, c: &comtrade::AnalogChannel, mut w: Worked, merged: bool, settled: bool) -> Vec<Complex64> {
     let mut complex = std::mem::take(&mut w.complex);
     for (_, z) in complex.iter_mut().enumerate().filter(|(k, _)| merged && silent(c, &w, *k)) {
         *z = Complex64::default();
+    }
+    if merged || w.rounded.is_some() || settled {
+        let step = file_step(format, c);
+        let middle = middle_of(c, |k| !stands(c, &w, step, k));
+        let other = |k: usize| {
+            let (x, v) = (c.samples[k], w.values.get(k).copied().unwrap_or(f64::NAN));
+            !stands(c, &w, step, k) && !(merged && silent(c, &w, k)) && (x - v).abs() > step + OTHER * (x.abs() + middle)
+        };
+        (0..complex.len()).filter(|&k| other(k)).for_each(|k| complex[k] = Complex64::new(f64::NAN, f64::NAN));
     }
     complex
 }
@@ -598,7 +608,7 @@ pub(super) fn settle_angles(t: &mut SetTree, osc: &mut Oscillogram, keys: &[Stri
 /// The channel worked out as `w` by the group at `nth`, of a `merged` record or not, has its complex values, and the settings its distance, if any.
 fn settle(t: &mut SetTree, osc: &mut Oscillogram, keys: &[String], (nth, merged): (usize, bool), w: Worked, rounded: Option<Distance>) {
     let at = w.at;
-    osc.analog[at].angle = Angle::Series(Arc::new(complex_of(&osc.analog[at], w, merged)));
+    osc.analog[at].angle = Angle::Series(Arc::new(complex_of(&osc.format, &osc.analog[at], w, merged, rounded.is_some())));
     let node = t.sections.get_mut("Oscillogram").and_then(|o| o.children.get_mut(GROUPS)).and_then(|g| g.children.get_mut(&(nth + 1).to_string()));
     let formulas = node.into_iter().flat_map(|g| g.children.iter_mut()).filter(|(name, n)| name.starts_with("Formula") && place_of(n, keys) == Some(at));
     for (_, n) in formulas {
@@ -826,6 +836,8 @@ const FAR_ONES: usize = 20;
 const APART: f64 = 0.05;
 /// How far from a merged curve a formula's value may be, of its own value and the middle one.
 const NEAR: f64 = 0.02;
+/// Farther than this a value is another one.
+const OTHER: f64 = 0.25;
 
 /// The channels of group `g` over the record `osc` with the section keys `keys`, over its first samples only where `begin` says
 /// how many. What cannot be worked out is left out.
