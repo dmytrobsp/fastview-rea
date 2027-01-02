@@ -120,7 +120,7 @@ pub struct AnalogChannel {
     pub b: f64,
     /// The skew of the `.cfg` line, written back as it is, µs: how much later than the time of its row each sample was taken.
     /// What counts of it is [`Oscillogram::counted_skew`] (#467). A channel that is worked out at the record's times has the
-    /// record's [`Oscillogram::common_skew`].
+    /// record's [`Oscillogram::common_skew`]; one that a merge resamples keeps its own.
     pub skew: f64,
     pub primary: f64,
     pub secondary: f64,

@@ -192,32 +192,57 @@ fn worst(m: &fvb_core::merge::Merged, waves: &[usize], f: f64) -> f64 {
     most
 }
 
-/// A merge: where a channel keeps its samples it keeps its skew; one worked out at the grid's times is there without one.
+/// The record of `m` without its frequency channel; `seventh`: its waves are of the seventh harmonic alone.
+fn for_merge(m: &Made, seventh: bool) -> Oscillogram {
+    let mut r = record(&if seventh { Made { f: 7.0 * m.f, ..m.clone() } } else { m.clone() }, &m.skews);
+    r.freq_sel = 0;
+    r.analog.pop();
+    r
+}
+
+fn skews(m: &fvb_core::merge::Merged) -> Vec<f64> {
+    m.osc.analog.iter().map(|c| c.skew).collect()
+}
+
+/// A merge puts the rows of the records together: a sample whose row is a time of the grid is there as it was, and every channel,
+/// resampled or not, is later than the rows by what it was.
 #[test]
-fn a_resampled_channel_has_no_skew_left() {
-    let (slow, quick) = (Made { rate: 2000.0, hz: 50.0, f: 50.0, skews: vec![0.0, 200.0] }, Made { rate: 8000.0, hz: 50.0, f: 50.0, skews: vec![0.0, 0.0, 100.0] });
-    let record = |m: &Made| {
-        let mut r = record(m, &m.skews);
-        r.freq_sel = 0;
-        r.analog.pop();
-        r
-    };
-    let (a, b) = (record(&slow), record(&quick));
-    // At the record's times: the record's own stay, the pasted one has none.
-    let m = merge(&a, &[&pasted(&record(&Made { rate: 2000.0, ..quick.clone() }), 2)], 0.0, 0).unwrap();
-    assert!(!m.resampled());
-    assert_eq!(m.osc.analog.iter().map(|c| c.skew).collect::<Vec<_>>(), [0.0, 200.0, 0.0]);
-    assert_eq!(m.osc.analog[1].samples, a.analog[1].samples);
-    assert!(worst(&m, &[0, 1, 2], 50.0) < 0.05, "{}°", worst(&m, &[0, 1, 2], 50.0));
-    // At a higher rate: all go onto its times.
-    let more = merge(&b, &[&pasted(&a, 1)], 0.0, 0).unwrap();
-    assert_eq!((more.resampled(), more.osc.analog.last().unwrap().skew), (false, 0.0));
-    assert!(worst(&more, &[0, 1, 2, 1], 50.0) < 0.05);
-    let m = merge(&a, &[&pasted(&b, 1), &pasted(&b, 2)], 0.0, 0).unwrap();
-    let (waves, skews): (&[usize], _) = (&[0, 1, 1, 2], m.osc.analog.iter().map(|c| c.skew).collect::<Vec<_>>());
-    assert!(m.resampled(), "a higher rate");
-    assert_eq!(skews, [0.0; 4]);
-    assert!(worst(&m, waves, 50.0) < 0.05, "{}°", worst(&m, waves, 50.0));
+fn a_merged_channel_keeps_its_samples_and_its_skew() {
+    let of = |rate: f64, skews: &[f64]| Made { rate, hz: 50.0, f: 50.0, skews: skews.to_vec() };
+    // A copy of a record's channels into the same record: nothing to work out, whatever the wave.
+    for seventh in [false, true] {
+        for rate in [1000.0, 2000.0] {
+            let a = for_merge(&of(rate, &[0.0, 500.0, 250.0]), seventh);
+            let m = merge(&a, &[&pasted(&a, 1), &pasted(&a, 2)], 0.0, 0).unwrap();
+            assert_eq!(skews(&m), [0.0, 500.0, 250.0, 500.0, 250.0]);
+            for (got, from) in [(0, 0), (1, 1), (2, 2), (3, 1), (4, 2)] {
+                assert!(m.osc.analog[got].samples == a.analog[from].samples, "{rate} Hz, the seventh alone {seventh}: channel {got}");
+                assert!(m.osc.analog[got].missing.is_empty());
+            }
+        }
+    }
+    // Quicker records pasted: the record's channels are resampled, and hold every sample of theirs.
+    for (own, two, four) in [(1000.0, 2000.0, 4000.0), (2000.0, 4000.0, 8000.0)] {
+        for seventh in [false, true] {
+            let a = for_merge(&of(own, &[0.0, 500.0, -125.0]), seventh);
+            let (b, c) = (for_merge(&of(two, &[0.0, 200.0]), seventh), for_merge(&of(four, &[0.0, 0.0, 100.0]), seventh));
+            let m = merge(&a, &[&pasted(&b, 1), &pasted(&c, 2)], 0.0, 0).unwrap();
+            assert!(m.resampled());
+            assert_eq!(skews(&m), [0.0, 500.0, -125.0, 200.0, 100.0]);
+            for (got, x, each) in [(0, &a.analog[0], 4), (1, &a.analog[1], 4), (2, &a.analog[2], 4), (3, &b.analog[1], 2), (4, &c.analog[2], 1)] {
+                let held = m.osc.analog[got].samples.iter().step_by(each).zip(&x.samples).filter(|(a, b)| a == b).count();
+                assert_eq!(held, x.samples.len(), "{own} Hz, the seventh alone {seventh}: channel {got}");
+            }
+            if own == 2000.0 && !seventh {
+                assert!(worst(&m, &[0, 1, 2, 1, 2], 50.0) < 0.05, "{}°", worst(&m, &[0, 1, 2, 1, 2], 50.0));
+            }
+        }
+    }
+    // A slower one, and one that lies between the rows.
+    let b = for_merge(&of(8000.0, &[0.0, 0.0, 100.0]), false);
+    let m = merge(&b, &[&pasted(&for_merge(&of(2000.0, &[0.0, 200.0]), false), 1)], 0.0, 0).unwrap();
+    assert_eq!((m.resampled(), skews(&m)), (false, vec![0.0, 0.0, 100.0, 200.0]));
+    assert!(worst(&m, &[0, 1, 2, 1], 50.0) < 0.05);
 }
 
 /// Where all channels have one skew a merge is as it was, to the last bit, and its channels have that one.

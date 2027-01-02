@@ -82,9 +82,9 @@ between two channels 200 µs apart was 3.6° off. Now it is counted ([#467](http
   out from the phasors, and is right.
 - **A skew that all channels of the file have** says nothing of the angles between them: it is not counted, and not one bit is
   other than without it. Nor is one longer than both a sample period and a period of the network: it is no skew but a damaged number.
-- **A merge**: a channel whose samples stay keeps its skew. One that is resampled is taken at its samples' own moments and has
-  none left (in a record where all have one and the same, that one, which its times stand for). A skew under 1 µs is dropped
-  there, as an offset of that size is. A copied channel takes its skew along; the merge bar counts it.
+- **A merge** puts the rows of the records together, and each channel keeps its skew beside them, one that is resampled too: its
+  values are then of moments that much after the grid's times. So a sample that falls on a time of the grid is there as it was. A
+  copied channel takes its skew along; the merge bar counts it.
 - **A new record** has the skews of its own channels. A formula channel that is a wave over channels of one skew gets that one; over
   several, its formula goes into the `.set` for the angle, and it stays one channel. Without the
   `.set` its angle is that of its samples.
@@ -411,6 +411,7 @@ public: <https://cdn.standards.iteh.ai/samples/18630/bd064b107fa141a0b814bf73e8a
 
 Public sources for two fields that the preview does not reach. The skew: B. Cockerham, J. Town, "Understanding the Limitations of
 Replaying Relay-Created COMTRADE Event Files Through Microprocessor-Based Relays", a timing offset in microseconds for each
-analog channel, <https://selinc.com/api/download/119832>. The time quality and the leap second: the documentation of an open
+analog channel, <https://selinc.com/api/download/119832>. Its direction, later than the row: an open reader takes the times of each
+analog channel as the sample's time plus the skew, <https://github.com/dparrini/python-comtrade>. The time quality and the leap second: the documentation of an open
 reader of COMTRADE 2013, <https://docs.rs/crate/comtrade/0.2.1/source/src/lib.rs>; the same time quality codes in IEEE 1344,
 which IEEE C37.118 replaced: <https://en.wikipedia.org/wiki/IEEE_1344>.

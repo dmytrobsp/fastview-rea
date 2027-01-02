@@ -949,8 +949,9 @@ impl Lane<'_> {
 /// - One has: every channel goes onto an even grid at the highest rate, a multiple of the network frequency, on which the
 ///   record's first sample is one.
 ///
-/// The samples of a channel with a skew are taken at their own moments, that much after its record's times (one under 1 µs is
-/// dropped, as such an offset is), and what is resampled has no skew left. Own samples that stay keep theirs.
+/// A channel with a skew stands at the times of its record's rows, as any other, and keeps the skew, resampled or not: all its
+/// values, those worked out between its samples too, are of moments that much after the grid's times. So a sample on the grid is
+/// not worked out anew for it.
 ///
 /// A sample the grid has a time for keeps its value; between samples an analog channel is a parabola through three of them
 /// and a digital one the nearest, the earlier where its steps differ (a list of events). Outside a channel's record there is
@@ -997,7 +998,7 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
             }
         }
         let missing = if missing.contains(&true) { missing } else { Vec::new() };
-        AnalogChannel { samples, own_freq, own_freq_gen: crate::comtrade::next_freq_gen(), missing, own_rate, skew: base.common_skew, ..emptied(a) }
+        AnalogChannel { samples, own_freq, own_freq_gen: crate::comtrade::next_freq_gen(), missing, own_rate, ..emptied(a) }
     };
     let digital = |l: &Lane, d: &DigitalChannel| -> DigitalChannel {
         let samples = l
@@ -1015,12 +1016,10 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         let time = sorted.as_deref().unwrap_or(&base.time);
         let rough = rough(time);
         let lane = |r: f64, n: usize| Lane { t: &time[..n.min(time.len())], step: 1.0 / rate(r), shift: -g.begin, rough };
-        for (i, (dst, c)) in out.analog.iter_mut().zip(&base.analog).enumerate() {
+        for (dst, c) in out.analog.iter_mut().zip(&base.analog) {
             let ordered = order.as_ref().map(|o| analog_in_order(c, o));
             let c = ordered.as_ref().unwrap_or(c);
-            let l = lane(c.own_rate, c.samples.len());
-            // Its samples are at their own moments; the grid's times have no skew.
-            *dst = analog(&Lane { shift: l.shift + base.counted_skew(i), ..l }, c);
+            *dst = analog(&lane(c.own_rate, c.samples.len()), c);
         }
         for (dst, c) in out.digital.iter_mut().zip(&base.digital) {
             let ordered = order.as_ref().map(|o| digital_in_order(c, o));
@@ -1043,10 +1042,12 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         let order = order_of(times);
         let sorted = order.as_ref().map(|o| in_order(times, o));
         let t = sorted.as_deref().unwrap_or(times);
-        let l = Lane { t, step: 1.0 / rate_or_mean(p.rate, times).max(f64::MIN_POSITIVE), shift: offset - begin_of(times) + p.skew(), rough: rough(t) };
+        let l = Lane { t, step: 1.0 / rate_or_mean(p.rate, times).max(f64::MIN_POSITIVE), shift: offset - begin_of(times), rough: rough(t) };
+        // What a pasted channel's skew counts for in its own record it counts for here, beside the skew of this one's times.
+        let put = |a: AnalogChannel| AnalogChannel { skew: base.common_skew + a.skew, ..a };
         match (&p.channel, &order) {
-            (Ok(a), None) => out.analog.push(analog(&l, a)),
-            (Ok(a), Some(o)) => out.analog.push(analog(&l, &analog_in_order(a, o))),
+            (Ok(a), None) => out.analog.push(put(analog(&l, a))),
+            (Ok(a), Some(o)) => out.analog.push(put(analog(&l, &analog_in_order(a, o)))),
             (Err(d), None) => out.digital.push(digital(&l, d)),
             (Err(d), Some(o)) => out.digital.push(digital(&l, &digital_in_order(d, o))),
         }

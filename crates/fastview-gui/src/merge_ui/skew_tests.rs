@@ -55,8 +55,7 @@ fn a_pasted_channel_has_the_angle_of_its_wave() {
             app.merge_records();
             check(&app, &format!("{what}, merged"));
             let now: Vec<f64> = app.docs[0].osc.analog.iter().map(|c| c.skew).collect();
-            let own = if from.rate > base.rate { [0.0; 4] } else { base.skews };
-            assert_eq!(now, [&own[..], &[0.0, 0.0]].concat(), "{what}");
+            assert_eq!(now, [&base.skews[..], &from.skews[1..3]].concat(), "{what}");
         }
     }
 }
