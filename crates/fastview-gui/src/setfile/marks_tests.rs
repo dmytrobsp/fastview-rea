@@ -39,6 +39,11 @@ fn lists(t: &SetTree) -> Vec<(String, usize)> {
 
 /// One of every kind and look, the texts with everything that a file could trip over.
 pub(super) fn every_kind(app: &App) -> Vec<Mark> {
+    every_kind_on(app, "Ub")
+}
+
+/// [`every_kind`], the channel Ub called `ub`.
+fn every_kind_on(app: &App, ub: &str) -> Vec<Mark> {
     let d = &app.docs[0];
     let end = |n: &str, k| d.end_at(at(d, n), k);
     let big = Fmt { bold: true, italic: true, underline: true, size: 24, color: [1, 2, 255] };
@@ -49,7 +54,7 @@ pub(super) fn every_kind(app: &App) -> Vec<Mark> {
         Mark { text: Default::default(), locked: true, hidden: true, ..Mark::new(MarkKind::Time { at: end("X", 7) }) },
         Mark::new(MarkKind::Level { chan: at(d, "Ia"), mode: ValueMode::Rms, value: 1.0 / 3.0e9, span: None }),
         Mark::new(MarkKind::Level { chan: at(d, "X"), mode: ValueMode::FirstHarmonic, value: -1.234_567_890_123e12, span: Some((399, 2)) }),
-        Mark { text: text(vec![Piece::Live(Field::Shown, PLAIN), Piece::Live(Field::Instant(Which::Start), PLAIN), Piece::Live(Field::Rms(Which::Start), PLAIN), Piece::Live(Field::Harm(Which::Start, 0), PLAIN)]), ..Mark::new(MarkKind::Text { at: end("Ub", 20), frame: true, arrow: Some(0) }) },
+        Mark { text: text(vec![Piece::Live(Field::Shown, PLAIN), Piece::Live(Field::Instant(Which::Start), PLAIN), Piece::Live(Field::Rms(Which::Start), PLAIN), Piece::Live(Field::Harm(Which::Start, 0), PLAIN)]), ..Mark::new(MarkKind::Text { at: end(ub, 20), frame: true, arrow: Some(0) }) },
         Mark::new(MarkKind::Text { at: end("D2", 20), frame: false, arrow: None }).said("a\nb"),
     ]
 }
@@ -205,7 +210,8 @@ fn a_change_of_the_marks_is_one_step() {
     let all = every_kind(&app);
     let mut sides = vec![told(&app)];
     let y = at(&app.docs[0], "Y");
-    let changes: Vec<Box<dyn Fn(&mut Vec<Mark>)>> = vec![
+    type Change<'a> = Box<dyn Fn(&mut Vec<Mark>) + 'a>;
+    let changes: Vec<Change> = vec![
         Box::new(|m| m.extend(all.iter().cloned())),
         Box::new(|m| m[2].drag(4, 0, Some(crate::marks::Under { chan: y, mode: ValueMode::Instant, value: Some(3.0) }))),
         Box::new(|m| m[1].locked = false),
@@ -315,6 +321,27 @@ fn a_mark_is_on_its_channel_whatever_that_is_called() {
     assert_eq!(again(&cfg).docs[0].marks, marks);
 }
 
+/// An element of an older version whose channel has another name in the page shown is on it once the page is the right one, unless
+/// two are called so.
+#[test]
+fn a_kept_level_finds_its_channel_in_another_page() {
+    use fvb_core::comtrade::Encoding;
+    for (names, found) in [(["Напруга", "Струм"], true), (["Струм", "Струм"], false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = super::beside_tests::record_of(dir.path(), ["S", names[0], names[1], "D1"], Encoding::Cp1251);
+        let mut app = again(&cfg);
+        app.apply_codepage(0, Encoding::Cp866);
+        let level = CommentRec { kind: CommentKindRec::Level { channel: "Струм".into(), y: 2.0, from: 1, to: 5 }, text: "t".into(), locked: true, visible: true };
+        let d = &mut app.docs[0];
+        d.marks = vec![d.mark_of(&level)];
+        assert!(matches!(d.marks[0].kind, MarkKind::Kept(_)));
+        app.apply_codepage(0, Encoding::Cp1251);
+        let m = &app.docs[0].marks[0];
+        assert_eq!(m.kind == MarkKind::level(Analog(1), 2.0, 1, 5) && m.locked, found, "{m:?}");
+        assert_eq!(matches!(m.kind, MarkKind::Kept(_)), !found);
+    }
+}
+
 /// A settings file to load: two formula channels, names and heights of its own; `copies`: and a copy of Ub.
 fn other_set(dir: &Path, copies: bool) -> std::path::PathBuf {
     let own = tempfile::tempdir().unwrap();
@@ -375,4 +402,22 @@ fn a_settings_load_and_what_is_on_the_channels() {
             }
         }
     }
+}
+
+/// A file of this version that CASTOR 0.11.0 has saved since (the program itself wrote `from_0_11/marks.set.xml`): the marks are in
+/// it as they were, that of a channel renamed there too, and what was put there is among them.
+#[test]
+fn a_file_saved_by_an_older_version_has_the_marks() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = record(dir.path(), "own");
+    std::fs::write(dir.path().join("own.set"), fvb_core::settree::utf16le_crlf(include_str!("from_0_11/marks.set.xml"))).unwrap();
+    let app = again(&cfg);
+    let d = &app.docs[0];
+    assert!(app.dlg.alert().is_none() && d.chans[3].invert && d.chans[0].invert, "its own settings");
+    let mut want = every_kind_on(&app, "Renamed");
+    want.push(Mark::moment_at(at(d, "Ub (2)"), 17).said("копія"));
+    assert_eq!(d.marks[..7], want);
+    let rest: Vec<&MarkKind> = d.marks[7..].iter().map(|m| &m.kind).collect();
+    assert!(matches!(rest[..], [MarkKind::Interval { .. }, MarkKind::Kept(_), MarkKind::Time { at: End { k: 33, .. } }]), "{rest:?}");
+    assert_eq!(d.marks[9].says(), "з 0.11");
 }

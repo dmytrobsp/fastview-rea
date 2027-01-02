@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-16"?>
+<settings>
+	<category Channel0="X,Ua*2" name="CalculatedChannels"/>
+	<category ViewChannelType="2" name="Circle Chart">
+		<category name="Channels"/>
+		<category name="Selected Block"/>
+	</category>
+	<category name="Comments">
+		<category name="Areas">
+			<category channelFrom="Ua" channelTo="D1" locked="0" name="Area1" positionFrom="5" positionTo="9" text="" visible="1"/>
+		</category>
+		<category name="Levels">
+			<category channel="nobody" locked="0" name="Level1" positionFrom="3" positionTo="9" positionY="1.500000" text="kept" visible="1"/>
+		</category>
+		<category name="Marks">
+			<category Channel="Ua" ChannelTo="D1" Dashed="1" From="399" Kind="Interval" Line="0.12345679104328156" LineColor="AB000C" Locked="0" Mode="Instant" ModeTo="Instant" Opacity="0" Side="Second" TextX="-12.5" TextY="0.00000010000000116860974" To="0" View="Vertical" Visible="1" name="1">
+				<category Color="1B1F24" Size="13" Text="  &lt;b&gt;&amp;amp; &quot;ї&quot; 'ґ' 😀	tab
+
+другий рядок 
+" name="Run1"/>
+				<category Bold="1" Color="0102FF" Field="Time Diff" Italic="1" Size="24" Underline="1" name="Run2"/>
+				<category Color="1B1F24" Field="Harmonic 7 End" Size="13" name="Run3"/>
+				<category Bold="1" Color="0102FF" Italic="1" Size="24" Text="
+" Underline="1" name="Run4"/>
+			</category>
+			<category Channel="X" Dashed="0" From="7" Kind="Time" LineColor="1B1F24" Locked="1" Mode="Instant" Opacity="100" Side="First" TextX="0" TextY="0" Visible="0" name="2"/>
+			<category Channel="Ia" Dashed="1" Full="1" Kind="Level" LineColor="1B1F24" Locked="0" Mode="Rms" Opacity="50" Side="First" TextX="0" TextY="0" Value="0.0000000003333333333333333" Visible="1" name="3">
+				<category Color="1B1F24" Field="Level" Size="13" name="Run1"/>
+			</category>
+			<category Channel="X" Dashed="1" From="399" Full="0" Kind="Level" LineColor="1B1F24" Locked="0" Mode="Harmonic 1" Opacity="50" Side="First" TextX="0" TextY="0" To="2" Value="-1234567890123" Visible="1" name="4">
+				<category Color="1B1F24" Field="Level" Size="13" name="Run1"/>
+			</category>
+			<category Arrow="1" ArrowAt="0" Channel="Ub" Dashed="0" Frame="1" From="20" Kind="Text" LineColor="1B1F24" Locked="0" Mode="Instant" Opacity="100" Side="First" TextX="0" TextY="0" Visible="1" name="5">
+				<category Color="1B1F24" Field="Shown" Size="13" name="Run1"/>
+				<category Color="1B1F24" Field="Instant Start" Size="13" name="Run2"/>
+				<category Color="1B1F24" Field="Rms Start" Size="13" name="Run3"/>
+				<category Color="1B1F24" Field="Harmonic 0 Start" Size="13" name="Run4"/>
+			</category>
+			<category Arrow="0" Channel="D2" Dashed="0" Frame="0" From="20" Kind="Text" LineColor="1B1F24" Locked="0" Mode="Instant" Opacity="100" Side="First" TextX="0" TextY="0" Visible="1" name="6">
+				<category Color="1B1F24" Size="13" Text="a
+b" name="Run1"/>
+			</category>
+			<category Channel="Ub (2)" Dashed="0" From="17" Kind="Time" LineColor="1B1F24" Locked="0" Mode="Instant" Opacity="100" Side="First" TextX="0" TextY="0" Visible="1" name="7">
+				<category Color="1B1F24" Size="13" Text="копія" name="Run1"/>
+			</category>
+		</category>
+		<category name="Moments">
+			<category locked="0" name="Moment1" position="33" text="з 0.11" visible="1"/>
+		</category>
+	</category>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="1.000000" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="D0"/>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="1.000000" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="D1"/>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="1.000000" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="D2"/>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="1.000000" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="D3"/>
+	<category name="Diff Chart">
+		<category name="Channels"/>
+		<category name="Selected Block"/>
+	</category>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="1.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="F"/>
+	<category name="Frequency Chart"/>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="1.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="Ia"/>
+	<category Codepage="0" DiscretisationFrequensy="1000" FrequencyChannel="F" SavedFor="own.cfg" name="Oscillogram"/>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="1.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="2273" colorCustom="0" name="Ua"/>
+	<category AliasName="Renamed" CustomColorSet="0" PrimaryMul="1.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="Ub"/>
+	<category AliasName="" CustomColorSet="1" PrimaryMul="1.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="225" colorCustom="2716160" name="Ub (2)"/>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="1.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="2273" colorCustom="0" name="Uc"/>
+	<category ShowAnglesValue="1" name="Vector Chart"/>
+	<category LaneGroups="0" name="View">
+		<category name="Copies">
+			<category File="Ub" Name="Ub (2)" name="1"/>
+		</category>
+		<category Band="1" Placed="0" Sample1="0" Sample2="0" Sample3="0" Shown1="0" Shown2="0" Shown3="0" name="Visors"/>
+	</category>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="1.000000" SecondaryMul="1.000000" ShowFlags="8417" colorCustom="0" name="X"/>
+</settings>

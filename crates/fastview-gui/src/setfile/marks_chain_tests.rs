@@ -126,14 +126,20 @@ fn later(d: &Doc) -> f64 {
     d.front - d.own_grid.as_ref().map_or(0.0, |g| g.shift)
 }
 
-/// [`Doc::front`] when what is pasted has been put in, as a new record of it has it.
-fn front_merged(d: &Doc) -> f64 {
-    if d.pending.is_empty() {
-        return d.front;
-    }
+/// The document with what is pasted put in, as a new record of it has it: its beginning may be an earlier one, and a channel that
+/// has got samples has another DC part, which a level over it without DC follows.
+fn merged(d: &Doc) -> Doc {
     let mut c = d.clone();
-    c.merge_pending().unwrap();
-    c.front
+    if !c.pending.is_empty() {
+        c.merge_pending().unwrap();
+    }
+    c
+}
+
+/// A formula names a channel that is not there: an opening says so, and has it not.
+fn unread(d: &Doc) -> bool {
+    let names = d.channel_names();
+    d.definition_pairs().iter().any(|(_, f)| super::formula_refs(f).iter().any(|r| super::found(&names, r).is_none()))
 }
 
 /// A program that reads `page` where the file does not say it.
@@ -210,19 +216,20 @@ fn in_file(path: &Path, page: Encoding, d: &Doc, now: &Lines, want: &BTreeSet<[u
                 return Err(format!("at {a}, not {t}: {l:?}\nTAB {w:?}"));
             }
         }
-        // A level by what is shown, which the file may have in another unit.
-        let of = |d: &Doc| d.marks.iter().find(|m| key_of(m) == *k).and_then(|m| if let MarkKind::Level { chan, value, .. } = m.kind { Some(d.shown_level(chan, value) * d.quantity_scale(chan)) } else { None });
-        if let (Some(a), Some(b)) = (of(e), of(d)) {
-            if (a - b).abs() > 1e-6 * b.abs().max(1e-6) {
-                return Err(format!("level {a}, in the tab {b}: {l:?}"));
-            }
+    }
+    // A level by what is shown, which the file may have in another unit.
+    let of_file = levels(e);
+    for (k, b) in levels(d) {
+        let Some(a) = of_file.get(&k) else { continue };
+        if (a - b).abs() > 1e-6 * b.abs().max(1e-6) {
+            return Err(format!("level {a}, in the tab {b}: {:?}", now[&k]));
         }
     }
     let lost: Vec<_> = want.iter().filter(|k| !there.contains_key(*k)).map(|k| &now[k]).collect();
     if lost.is_empty() { Ok(()) } else { Err(format!("LOST in the file: {lost:?}")) }
 }
 
-fn chain(seed: u64, steps: usize) -> Result<(), String> {
+fn chain(seed: u64, steps: usize, done: &mut BTreeMap<String, usize>) -> Result<(), String> {
     let mut r = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x3523_53AA);
     let types = [("ASCII", 1991), ("BINARY", 1991), ("ASCII", 1999), ("BINARY", 1999), ("ASCII", 2013), ("BINARY", 2013), ("BINARY32", 2013), ("FLOAT32", 2013)];
     let (format, rev) = types[r.to(types.len())];
@@ -247,6 +254,8 @@ fn chain(seed: u64, steps: usize) -> Result<(), String> {
     let mut file = of_file(&app.docs[0]);
     let mut log = vec![format!("{format} {rev} {page:?} {u} {}", rec.display())];
     let (mut made, mut tags) = (0u32, 0u32);
+    // Settings of the document at some time, to load.
+    let mut sets: Vec<PathBuf> = Vec::new();
     // The marks at every depth of the history.
     let mut sides: Vec<Lines> = vec![Lines::new()];
     macro_rules! fail { ($($a:tt)*) => { return Err(format!("{}\n--- log\n{}", format!($($a)*), log.join("\n"))) } }
@@ -267,7 +276,8 @@ fn chain(seed: u64, steps: usize) -> Result<(), String> {
         let mut gone: BTreeSet<[u8; 3]> = BTreeSet::new();
         let mut times = false;
         let on = |tags: &BTreeSet<String>| -> BTreeSet<[u8; 3]> { was.iter().filter(|(_, l)| l.on.iter().any(|t| tags.contains(t))).map(|(k, _)| *k).collect() };
-        let what = match r.to(34) {
+        if let Some(l) = log.last() { *done.entry(l.split([' ', '=']).next().unwrap().to_string()).or_default() += 1 }
+        let what = match r.to(37) {
             0..=5 => {
                 made += 1;
                 let color = [1 + (made >> 16) as u8, (made >> 8) as u8, made as u8];
@@ -425,7 +435,7 @@ fn chain(seed: u64, steps: usize) -> Result<(), String> {
                 log.push(format!("undo {} redo {back}", down.min(depth)));
                 continue;
             }
-            30 => {
+            30 if !unread(d) => {
                 let (target, x) = (app.docs[0].rec_path.clone().unwrap(), app.save_settings(0).is_ok());
                 log.push(format!("save {x}"));
                 let d = &app.docs[0];
@@ -441,13 +451,14 @@ fn chain(seed: u64, steps: usize) -> Result<(), String> {
                 if own { must!(in_file(&target, page, d, &now, &want, true, 0.0), "SAVED") } else { must!(in_own_file(&target, page, &file, &now, &want, later(d)), "SAVED PARAMETERS") }
                 continue;
             }
-            31 => {
+            31 if !unread(d) => {
                 made += 1;
                 let types: Vec<DataFormat> = match rev { 2013 => vec![DataFormat::Ascii, DataFormat::Int16, DataFormat::Int32, DataFormat::Float32], _ => vec![DataFormat::Ascii, DataFormat::Int16] };
                 let to = dir.path().join(format!("as{made}.{}", if rev == 2013 && r.to(2) == 0 { "cff" } else { "cfg" }));
                 let mut kind = d.osc.file_type();
                 if r.to(2) == 0 { kind.data = types[r.to(types.len())] }
-                let (level, front) = (levels(d), front_merged(d));
+                let new = merged(d);
+                let (level, front) = (levels(&new), new.front);
                 let x = app.save_doc_with(0, &to, SaveHow { file: kind, complex: Default::default() });
                 if let Err(e) = x { fail!("save as: {e}") }
                 log.push(format!("save as {}", to.display()));
@@ -473,7 +484,7 @@ fn chain(seed: u64, steps: usize) -> Result<(), String> {
                 };
                 continue;
             }
-            32 => {
+            32 if !unread(d) => {
                 // Packed and opened elsewhere.
                 let out = tempfile::tempdir().unwrap();
                 let zip = super::archive_tests::archived(&mut app, &out.path().join("the.zip"));
@@ -485,10 +496,11 @@ fn chain(seed: u64, steps: usize) -> Result<(), String> {
                 must!(same(&now, &was, &but), "ARCHIVE of the tab");
                 let want = now.keys().copied().collect();
                 // (KOI8-R is the program's setting here as there.)
-                must!(in_file(&out.path().join(file), page, d, &now, &want, d.pending.is_empty(), front_merged(d)), "ARCHIVE");
+                let new = merged(d);
+                must!(in_file(&out.path().join(file), page, &new, &now, &want, d.pending.is_empty(), new.front), "ARCHIVE");
                 continue;
             }
-            33 if !d.unlike_file().any() && d.pending.is_empty() => {
+            33 if !unread(d) && !d.unlike_file().any() && d.pending.is_empty() => {
                 if app.save_settings(0).is_err() { continue }
                 let path = app.docs[0].rec_path.clone().unwrap();
                 log.push("reopen".into());
@@ -501,6 +513,32 @@ fn chain(seed: u64, steps: usize) -> Result<(), String> {
                 app = b;
                 sides = vec![real];
                 continue;
+            }
+            34 => {
+                made += 1;
+                let mut t = d.set.tree.clone();
+                d.store_settings(&mut t, false);
+                let to = dir.path().join(format!("set{made}.set"));
+                std::fs::write(&to, t.to_file_bytes()).unwrap();
+                sets.push(to);
+                format!("note settings {made}")
+            }
+            35 | 36 if !sets.is_empty() => {
+                let set = &sets[r.to(sets.len())];
+                let keys: Vec<(String, String)> = of_file(d);
+                app.load_settings_from(0, set);
+                // (The copies of the file come in the place of those there were: one of the same key is the same one.)
+                let d = &mut app.docs[0];
+                let now: Vec<ChanKey> = channels(d).into_iter().map(|c| c.0).filter(|k| !matches!(k, Computed(_))).collect();
+                for (i, &k) in now.iter().enumerate() {
+                    if !d.copied(k) || d.lane_of_merged(k).is_some() { continue }
+                    let key = d.file_key(i);
+                    let t = keys.iter().find(|o| o.0 == key).map_or_else(|| { tags += 1; format!("c{tags}") }, |o| o.1.clone());
+                    set_tag(d, k, &t);
+                }
+                let there: BTreeSet<String> = channels(d).into_iter().map(|c| c.2).collect();
+                gone = on(&had.iter().map(|c| c.2.clone()).filter(|t| !there.contains(t)).collect());
+                format!("load {}", set.file_name().unwrap().to_string_lossy())
             }
             _ => continue,
         };
@@ -540,9 +578,12 @@ fn tag_in(had: &[(ChanKey, String, String)], k: ChanKey) -> String {
     had.iter().find(|c| c.0 == k).unwrap().2.clone()
 }
 
-/// The levels as they are shown, in the unit without a prefix.
+/// The levels as they are shown, in the unit without a prefix. Not over a channel without its DC part in a record with the time
+/// another one has added: there it has 0, and in the file the nearest number that its scale has, so that its mean is another one.
 fn levels(d: &Doc) -> BTreeMap<[u8; 3], f64> {
-    d.marks.iter().filter_map(|m| if let MarkKind::Level { chan, value, .. } = m.kind { Some((key_of(m), d.shown_level(chan, value) * d.quantity_scale(chan))) } else { None }).collect()
+    let no_dc = |k: ChanKey| match k { Analog(i) => d.chans[i].remove_dc, Computed(j) => d.computed[j].remove_dc, _ => false };
+    let more = d.unlike_file().any();
+    d.marks.iter().filter(|m| !more || !m.chans().any(no_dc)).filter_map(|m| if let MarkKind::Level { chan, value, .. } = m.kind { Some((key_of(m), d.shown_level(chan, value) * d.quantity_scale(chan))) } else { None }).collect()
 }
 
 /// [`in_file`] for a file that is not the document's record: its channels have the names of the file.
@@ -588,11 +629,12 @@ impl App {
 fn random_chains_of_marks() {
     let number = |n: &str| std::env::var(n).ok().and_then(|v| v.parse::<u64>().ok());
     let seeds: Vec<u64> = number("FV_MARKS_SEED").map_or_else(|| (0..number("FV_MARKS_RUNS").unwrap_or(40)).map(|s| s + number("FV_MARKS_FIRST").unwrap_or(0)).collect(), |s| vec![s]);
-    let mut failed = Vec::new();
+    let (mut failed, mut count) = (Vec::new(), BTreeMap::new());
     for &s in &seeds {
-        let done = std::panic::catch_unwind(|| chain(s, 40)).unwrap_or_else(|e| Err(format!("PANIC {:?}", e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())))));
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| chain(s, 40, &mut count))).unwrap_or_else(|e| Err(format!("PANIC {:?}", e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())))));
         if let Err(e) = done { failed.push((e.lines().count(), format!("seed {s}: {e}"))) }
     }
+    println!("{count:?}");
     failed.sort();
     let told: Vec<String> = failed.iter().take(6).map(|f| f.1.chars().take(6000).collect()).collect();
     assert!(failed.is_empty(), "{} of {} failed\n{}", failed.len(), seeds.len(), told.join("\n=======\n"));

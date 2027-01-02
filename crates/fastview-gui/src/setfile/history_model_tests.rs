@@ -5,7 +5,7 @@
 //!
 //! Hiding, showing again and renaming are steps (#655). Half of the new names are some the document has had before, in any
 //! letter case: names the history holds (#674). Every other record has Cyrillic names in UTF-8 or KOI8-R, which «Кодування», no
-//! step, shows in another page.
+//! step, shows in another page. So are the marks' changes (#352, #353).
 //!
 //! A run of some seconds is part of the suite. A long one: `FV_HISTORY_RUNS=1000 cargo test -p fastview-gui history_model`,
 //! each kind in `FV_HISTORY_PARTS` side by side (one without it); `FV_HISTORY_SEED=33` repeats one run.
@@ -93,7 +93,7 @@ fn without_channel(d: &Doc) -> Option<String> {
 /// A computed channel that gave way to one of the record keeps its new name.
 fn by_old_names(v: &[String]) -> Vec<String> {
     let told = TOLD.with_borrow(|t| t.clone());
-    let of_formulas = |l: &String| UNREAD.get() && ["C ", "rows", "drawn", "groups", "set"].iter().any(|s| l.starts_with(s));
+    let of_formulas = |l: &String| UNREAD.get() && ["C ", "rows", "drawn", "groups", "loose", "set"].iter().any(|s| l.starts_with(s));
     v.iter()
         .filter(|l| !of_formulas(l) && !(PAGED.get() && l.starts_with("set") && l.contains("<category channel")))
         .map(|l| {
@@ -335,7 +335,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
         let serial = d.serial;
         let mut nonstep = false;
         if !n.contains('"') && !had.contains(&n) { had.push(n.clone()) }
-        let what = match r.n(45) {
+        let what = match r.n(47) {
             0..=2 => {
                 let rs = crate::lanes::lane_layout(d);
                 if rs.is_empty() { continue }
@@ -522,12 +522,28 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
                 continue;
             }
             33 => { app.active = Some(1 - di); app.track_settings(); log.push("  tab".into()); continue }
-            34 | 35 if o.nonsteps => {
-                nonstep = true;
+            34 | 35 if d.takes_marks(k) => {
                 let (a, b) = (chans[r.n(chans.len())], r.n(300));
-                let c = if matches!(k, Digital(_)) || r.n(2) == 0 { MarkKind::area(k, a, b, b + 9) } else { MarkKind::level(k, 1.0, b, b + 9) };
-                app.docs[di].marks.push(Mark::new(c));
-                format!("comment on {n}")
+                let c = match r.n(4) {
+                    0 if !matches!(k, Digital(_)) => MarkKind::level(k, 1.0, b, b + 9),
+                    1 => MarkKind::moment(k, b),
+                    2 => MarkKind::Text { at: d.end_at(k, b), frame: true, arrow: Some(b + 3) },
+                    _ => MarkKind::area(k, if d.takes_marks(a) { a } else { k }, b, b + 9),
+                };
+                let txt = format!("mark {c:?} on {n}");
+                app.docs[di].mark_step(|m| m.push(Mark::new(c)));
+                txt
+            }
+            45 | 46 if !d.marks.is_empty() => {
+                let (i, to, how, level) = (r.n(d.marks.len()), r.n(300), r.n(4), d.takes_marks(k) && !matches!(k, Digital(_)));
+                let under = crate::marks::Under { chan: k, mode: ValueMode::Instant, value: Some(7.0) };
+                app.docs[di].mark_step(|m| match how {
+                    0 => _ = m.remove(i),
+                    1 => m[i].text = m[i].with_words(&format!("words {to}")),
+                    2 if level => m[i].drag(4, to, Some(under)),
+                    _ => m[i].drag(3, to, None),
+                });
+                format!("mark {i} changed: {how} {to}")
             }
             36 if o.nonsteps && !matches!(k, Digital(_)) && !matches!(k, Computed(j) if d.pending_digital(j)) => {
                 nonstep = true;

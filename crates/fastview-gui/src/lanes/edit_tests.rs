@@ -542,7 +542,6 @@ fn an_inline_rename_leaves_a_level_and_feeds_the_formulas() {
 /// channel's too — and is saved by that channel's name.
 #[test]
 fn a_level_line_on_a_formula_channel() {
-    use MarkKind;
     let mut h = Harness::new();
     h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
     for c in h.app.active_doc_mut().unwrap().chans.iter_mut().skip(1) {
@@ -575,7 +574,6 @@ fn group_with_formula() -> Harness {
 /// record channel's, so the upper and the lower part of the lane lie outside the first member's own range).
 #[test]
 fn a_level_line_on_a_group_lane_with_a_formula_channel_is_placed_and_dragged() {
-    use MarkKind;
     for dy in [-35.0f32, -20.0, 0.0, 20.0, 35.0] {
         let mut h = group_with_formula();
         let y = h.row(0).y + dy;
@@ -626,7 +624,6 @@ fn a_level_line_on_a_group_lane_is_placed_on_the_lane_scale() {
 
 #[test]
 fn comment_tools_are_one_shot_and_drag_out_levels_and_areas() {
-    use MarkKind;
     let mut h = Harness::new();
     let (y0, y1) = (h.row(0).y, h.row(1).y);
     h.app.dispatch(Command::CommentMode(1));
@@ -664,6 +661,63 @@ fn comment_tools_are_one_shot_and_drag_out_levels_and_areas() {
     // The comment menu is relabelled by kind.
     h.button(Pos2::new(x, y1 + 20.0), egui::PointerButton::Secondary);
     assert_eq!(h.app.lane_menu.map(|m| m.kind), Some(LaneMenuKind::Comment(0)));
+}
+
+/// Every change of a mark on the lanes is one step of the history: put, dragged out, moved, by each command of its menu. Nothing
+/// of a drag is in the document before the release, and a drag to where it began is no step. A `.cff` record has marks too.
+#[test]
+fn every_change_of_a_mark_is_one_step() {
+    let mut h = Harness::new();
+    h.app.active_doc_mut().unwrap().path = Some("/r/rec.cff".into());
+    h.frame(vec![]);
+    let (y0, y1) = (h.row(0).y, h.row(1).y);
+    let mut sides = vec![h.doc().marks.clone()];
+    let step = |h: &Harness, sides: &mut Vec<Vec<crate::marks::Mark>>, what: &str| {
+        assert_eq!(h.doc().undo.len(), sides.len(), "{what}");
+        assert_ne!(&h.doc().marks, sides.last().unwrap(), "{what}");
+        sides.push(h.doc().marks.clone());
+    };
+    h.app.dispatch(Command::CommentMode(1));
+    h.button(Pos2::new(500.0, y1), egui::PointerButton::Primary);
+    assert_eq!(h.doc().marks[0].chans().collect::<Vec<_>>(), [ChanKey::Analog(1)], "on the lane under the pointer");
+    step(&h, &mut sides, "a moment");
+    h.app.dispatch(Command::CommentMode(2));
+    drag(&mut h, Pos2::new(700.0, y0), Pos2::new(600.0, y0));
+    step(&h, &mut sides, "a level");
+    h.app.dispatch(Command::CommentMode(3));
+    drag(&mut h, Pos2::new(900.0, y1), Pos2::new(800.0, y0));
+    assert!(matches!(h.doc().marks[2].kind, MarkKind::Interval { a, b, .. } if a.chan == ChanKey::Analog(0) && b.chan == ChanKey::Analog(1) && a.k < b.k), "the earlier end is the first, on its lane");
+    step(&h, &mut sides, "an area");
+    // A drag: seen at once, in the document at the release.
+    let (from, to) = (Pos2::new(500.0, y1 + 20.0), Pos2::new(560.0, y1 + 20.0));
+    h.frame(vec![egui::Event::PointerMoved(from), event::primary(from, true)]);
+    h.frame(vec![egui::Event::PointerMoved(to)]);
+    h.frame(vec![]);
+    assert_eq!(&h.doc().marks, sides.last().unwrap());
+    assert!(h.app.drags.comment_drag.as_ref().is_some_and(|d| d.0.moment() > sides[3][0].moment()));
+    // (No undo comes into it.)
+    h.app.undo();
+    assert_eq!((h.doc().undo.len(), &h.doc().marks), (3, sides.last().unwrap()));
+    h.frame(vec![event::primary(to, false)]);
+    h.frame(vec![]);
+    step(&h, &mut sides, "a drag");
+    drag(&mut h, to, to);
+    assert_eq!(h.doc().undo.len(), 4, "to where it began");
+    for cmd in [MenuCmd::LockComment(0), MenuCmd::HideComment(1), MenuCmd::DeleteComment(2), MenuCmd::DeleteComment(0)] {
+        let what = match cmd { MenuCmd::LockComment(_) => "lock", MenuCmd::HideComment(_) => "hide", _ => "delete" };
+        h.app.run_menu_cmd(0, cmd);
+        step(&h, &mut sides, what);
+    }
+    for _ in 0..2 {
+        for s in sides.iter().rev().skip(1) {
+            h.app.undo();
+            assert_eq!(&h.doc().marks, s);
+        }
+        for s in &sides[1..] {
+            h.app.redo();
+            assert_eq!(&h.doc().marks, s);
+        }
+    }
 }
 
 /// #405 (review): a horizontal visor on a channel renamed after the last record step stays on that channel through
