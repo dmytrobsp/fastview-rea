@@ -821,6 +821,53 @@ pub fn ellipse_points_fine(center: Pt, rx: f64, ry: f64, angle_deg: f64, view: V
     out
 }
 
+/// How far what is painted of `ch` reaches, its reset region too when that is shown (`reset`): `(minx, miny, maxx, maxy)`.
+/// `None` when nothing is painted of it.
+///
+/// An open polypoint is painted without an end ([`close_open_polypoint`]). It counts up to its own points, and up to the
+/// point where its end segments meet: of a region with one in it, the part in the box of the figures' own points.
+pub fn painted_bounds(ch: &Characteristic, figs: &[Option<FigureValues>], reset: bool) -> Option<View> {
+    let modes = if reset { &[Mode::On, Mode::Off][..] } else { &[Mode::On] };
+    modes.iter().filter_map(|m| mode_bounds(ch, figs, *m)).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
+fn mode_bounds(ch: &Characteristic, figs: &[Option<FigureValues>], mode: Mode) -> Option<View> {
+    let bounds_of = |shapes: &[Shape]| points_bounds(shapes.iter().flat_map(|Shape::Region(r)| r).flatten().copied());
+    let of_mode = || ch.primitives.iter().zip(figs).filter(|(p, _)| p.mode() == mode);
+    let is_open = |p: &Primitive| matches!(p, Primitive::PolyPoint { closed: false, .. });
+    if !of_mode().any(|(p, _)| is_open(p)) {
+        return bounds_of(&build_mode(ch, figs, mode, None, None).shapes);
+    }
+    let own = points_bounds(of_mode().filter_map(|(p, v)| Some((p, v.as_ref()?))).flat_map(|(p, v)| match v {
+        FigureValues::PolyPoint(pts) => {
+            let mut pts = pts.clone();
+            // One point more is where the ends meet, whatever the view.
+            let met = if is_open(p) { close_open_polypoint(&pts, (0.0, 0.0, 1.0, 1.0)) } else { Vec::new() };
+            if met.len() == pts.len() + 1 {
+                pts = met;
+            }
+            pts
+        }
+        _ => figure_region(p, v, None, None).into_iter().flatten().flatten().collect(),
+    }))?;
+    let (w, h) = (own.2 - own.0, own.3 - own.1);
+    let room = if w.max(h) > 0.0 { w.max(h) } else { 1.0 };
+    let painted = build_mode(ch, figs, mode, Some((own.0 - room, own.1 - room, own.2 + room, own.3 + room)), None).shapes;
+    if painted.is_empty() {
+        return None;
+    }
+    let corners = vec![vec![[own.0, own.1], [own.2, own.1], [own.2, own.3], [own.0, own.3]]];
+    let regions = painted.into_iter().map(|Shape::Region(r)| r).collect();
+    let inside: Vec<Shape> = combine(regions, &vec![corners], Combine::And).into_iter().map(Shape::Region).collect();
+    // (A single straight line has no area in its own box.)
+    bounds_of(&inside).or(Some(own))
+}
+
+/// The box of the finite ones of `pts`.
+fn points_bounds(pts: impl Iterator<Item = Pt>) -> Option<View> {
+    pts.filter(|p| p[0].is_finite() && p[1].is_finite()).map(|p| (p[0], p[1], p[0], p[1])).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
 fn compute_bounds(geo: &CharGeometry) -> Option<(f64, f64, f64, f64)> {
     let mut b: Option<(f64, f64, f64, f64)> = None;
     let mut acc = |p: &Pt| {

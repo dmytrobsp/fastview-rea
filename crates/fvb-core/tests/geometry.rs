@@ -548,3 +548,49 @@ fn a_fine_circle_is_exact_in_the_view_only() {
     // With the view elsewhere, the ring is the 180 points.
     assert_eq!(ellipse_points_fine([0.0, 0.0], r, r, 0.0, (100.0, 100.0, 101.0, 101.0), tol).len(), 180);
 }
+
+/// What [`fvb_core::geom::painted_bounds`] gives for the figures `body`.
+fn reach(body: &str, reset: bool) -> Option<fvb_core::geom::View> {
+    let ch = one_char(body);
+    let mut figs = Vec::new();
+    fvb_core::geom::evaluate_figures(&ch, &ch.context(&HashMap::new()).unwrap(), &mut figs).unwrap();
+    fvb_core::geom::painted_bounds(&ch, &figs, reset)
+}
+
+fn near(got: Option<fvb_core::geom::View>, want: fvb_core::geom::View) -> bool {
+    got.is_some_and(|g| [g.0 - want.0, g.1 - want.1, g.2 - want.2, g.3 - want.3].iter().all(|d| d.abs() < 1e-4))
+}
+
+/// A zone reaches as far as it is painted: cut by another figure it is the rest of it; the reset zone counts while it is
+/// shown. Figures that leave nothing have no reach.
+#[test]
+fn a_zone_reaches_as_far_as_it_is_painted() {
+    let one = square(-1.5, -0.2, 4.2, 3.1, "");
+    assert!(near(reach(&one, false), (-1.5, -0.2, 4.2, 3.1)));
+    let cut = one.clone() + &square(2.0, 1.0, 9.0, 9.0, r#"type="and""#);
+    assert!(near(reach(&cut, false), (2.0, 1.0, 4.2, 3.1)), "{:?}", reach(&cut, false));
+    let with_reset = one.clone() + &square(-2.0, -1.0, 5.0, 4.0, "").replace(r#"mode="on""#, r#"mode="off""#);
+    assert!(near(reach(&with_reset, false), (-1.5, -0.2, 4.2, 3.1)));
+    assert!(near(reach(&with_reset, true), (-2.0, -1.0, 5.0, 4.0)));
+    assert_eq!(reach(&(one + &square(20.0, 20.0, 21.0, 21.0, r#"type="and""#)), true), None);
+    let circle = reach(r#"<circle mode="on" radius="2" xcenter="5" ycenter="-1"/>"#, false);
+    assert!(near(circle, (3.0, -3.0, 7.0, 1.0)), "{circle:?}");
+}
+
+/// A characteristic that goes on without an end reaches as far as its own points, whatever is painted past them; two ends
+/// that meet reach as far as they do. A straight line alone has its points too.
+#[test]
+fn an_open_line_reaches_up_to_its_own_points() {
+    let open = |pts: &[(f64, f64)], more: &str| format!(r#"<polypoint mode="on" closed="off" {more}>{}</polypoint>"#, pts.iter().map(|(x, y)| format!(r#"<line x="{x}" y="{y}"/>"#)).collect::<String>());
+    let slope = [(0.0, 1.3), (0.0001, 0.3), (1.0, 0.3), (3.0, 1.1), (9.0, 4.4)];
+    assert!(near(reach(&open(&slope, ""), false), (0.0, 0.3, 9.0, 4.4)), "{:?}", reach(&open(&slope, ""), false));
+    assert!(near(reach(&open(&[(0.0, 5.0), (1.0, 5.0)], ""), false), (0.0, 5.0, 1.0, 5.0)));
+    // The two ends go on to (2, 4).
+    let wedge = reach(&open(&[(1.0, 2.0), (0.0, 0.0), (4.0, 0.0), (3.0, 2.0)], ""), false);
+    assert!(near(wedge, (0.0, 0.0, 4.0, 4.0)), "{wedge:?}");
+    // A circle of which the part over an endless line is painted.
+    let part = r#"<circle mode="on" radius="2" xcenter="0" ycenter="0"/>"#.to_string() + &open(&[(-1.0, 1.0), (1.0, 1.0)], r#"type="and""#);
+    let r = reach(&part, false);
+    let half = 3f64.sqrt();
+    assert!(r.is_some_and(|r| (r.0 + half).abs() < 1e-3 && (r.1 - 1.0).abs() < 1e-6 && (r.2 - half).abs() < 1e-3 && (r.3 - 2.0).abs() < 1e-3), "{r:?}");
+}
