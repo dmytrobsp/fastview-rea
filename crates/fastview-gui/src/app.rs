@@ -295,7 +295,7 @@ pub struct ChanView {
     /// follows the channel's place.
     pub custom_color: bool,
     /// The lane's own height as a factor of the document's height (`YAnalogSize`; `None`: follows it): set by the vertical zoom
-    /// buttons on selected lanes, cleared by «Повернути до початкового розміру» (design §2.1, 33 / 36).
+    /// buttons on selected lanes, cleared by «Повернути до початкового стану» (design §2.1, 33 / 36).
     pub height: Option<f32>,
     /// The lane's place in the order the mouse gave the lanes (`None`: the record's own order; see `lanesize`).
     pub order: Option<i32>,
@@ -682,6 +682,13 @@ impl Computed {
         } else {
             &self.display
         }
+    }
+
+    /// The channel as the formulas read it: one showing an alias is there under its definition's name too, so that the
+    /// definitions that say it still resolve, and no second channel of that name is made.
+    pub(crate) fn as_read(&self) -> impl Iterator<Item = fvb_core::quick::ComputedChannel> {
+        let key = self.key.clone().map(|name| fvb_core::quick::ComputedChannel { name, ..self.as_core() });
+        std::iter::once(self.as_core()).chain(key)
     }
 
     pub fn as_core(&self) -> fvb_core::quick::ComputedChannel {
@@ -1676,11 +1683,16 @@ impl Doc {
         self.pairs_of(self.definitions_of(|c| c.formula != crate::merge_ui::PENDING))
     }
 
+    /// Each formula names the others by their definitions: an alias is known only once its channel has been made.
     fn pairs_of(&self, defs: Vec<Def>) -> Vec<(String, String)> {
+        let aliased = self.computed.iter().any(|c| c.key.is_some());
+        let names = if aliased { self.channel_names() } else { Vec::new() };
         defs.into_iter()
             .map(|d| match d {
-                Def::Chan(j) => (self.computed[j].def_name().to_string(), self.computed[j].formula.clone()),
-                Def::Loose(i) => self.loose_defs[i].clone(),
+                // (A formula that is not evaluated any more says the names it was left with.)
+                Def::Chan(j) if self.computed[j].kept => (self.computed[j].def_name().to_string(), self.computed[j].formula.clone()),
+                Def::Chan(j) => (self.computed[j].def_name().to_string(), self.by_definitions(&names, &self.computed[j].formula)),
+                Def::Loose(i) => (self.loose_defs[i].0.clone(), self.by_definitions(&names, &self.loose_defs[i].1)),
             })
             .collect()
     }
@@ -1711,7 +1723,7 @@ impl Doc {
         for j in 0..self.computed.len() {
             if !is_def(&self.computed[j]) {
                 self.reflag_computed(j);
-                done.push(self.computed[j].as_core());
+                done.extend(self.computed[j].as_read());
             }
         }
         let (len0, loose0) = (self.computed.len(), self.loose_defs.clone());
@@ -1733,8 +1745,7 @@ impl Doc {
                         }
                         // A later formula reads this one through the accessor and the phasor cache: flagged.
                         self.reflag_computed(*j);
-                        done.push(self.computed[*j].as_core());
-                        self.push_key_alias(&mut done, *j);
+                        done.extend(self.computed[*j].as_read());
                     }
                     Def::Loose(i) if create_loose => {
                         let (name, formula) = self.loose_defs[*i].clone();
@@ -1751,8 +1762,7 @@ impl Doc {
                         created.push(self.loose_defs[*i].0.clone());
                         let j = self.computed.len() - 1;
                         self.reflag_computed(j);
-                        done.push(self.computed[j].as_core());
-                        self.push_key_alias(&mut done, j);
+                        done.extend(self.computed[j].as_read());
                     }
                     Def::Loose(_) => {}
                 }
@@ -1788,15 +1798,6 @@ impl Doc {
         self.note_names(rows.iter().zip(&names).map(|(a, b)| (a.as_str(), b.as_str())));
     }
 
-    /// A formula channel showing an AliasName is also there to the later definitions under its definition's name, so
-    /// they still resolve while the batch updates the channel in place (no second channel of that name is made).
-    fn push_key_alias(&self, done: &mut Vec<fvb_core::quick::ComputedChannel>, j: usize) {
-        if let Some(k) = self.computed[j].key.clone() {
-            let mut c = self.computed[j].as_core();
-            c.name = k;
-            done.push(c);
-        }
-    }
 
     /// The formula batch over the record's channels as the sample accessor returns them
     /// ([`Doc::shown_samples`]: x·k − dc·k, not `(x − dc)·k`, #105).
@@ -2560,7 +2561,7 @@ pub enum Command {
     StatsRow(usize),
     /// «Lim.»: the window «Границі відображення» for the selected channels.
     Limits,
-    /// «Повернути до початкового розміру»: drop the selected channels' window
+    /// «Повернути до початкового стану»: drop the selected channels' window
     /// zoom (with their groups).
     #[cfg_attr(not(test), allow(dead_code))] // the channel menu's own entry clears the zoom; kept as a command for the tests
     ResetZoom,
@@ -2768,7 +2769,7 @@ impl Doc {
         if let Err(e) = d.try_reevaluate_formulas_before(show_primary, &new_names) {
             return Err(e.text(&crate::i18n::tr_with));
         }
-        let existing: Vec<_> = d.computed.iter().map(Computed::as_core).collect();
+        let existing: Vec<_> = d.computed.iter().flat_map(Computed::as_read).collect();
         match d.eval_formulas(&existing, batch, show_primary) {
             Ok(mut added) => {
                 let n0 = d.computed.len();

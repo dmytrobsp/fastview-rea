@@ -635,7 +635,13 @@ impl Doc {
     /// (the place is read at every call): the phase /
     /// name class for an analog-kind record, else the table by place mod
     /// 10 — a pasted digital lane is kind 1, never classed.
+    /// The list of the channels to correct by, which has the computed ones' names, follows them too.
     pub fn recolor(&mut self) {
+        for e in &mut self.osc.extra_freq {
+            if let Some(c) = self.computed.get(e.id).filter(|c| c.name != e.name) {
+                e.name.clone_from(&c.name);
+            }
+        }
         for (place, k) in self.colour_rows().enumerate().collect::<Vec<_>>() {
             match k {
                 ChanKey::Analog(i) if !self.chans[i].custom_color => {

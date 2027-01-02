@@ -222,7 +222,7 @@ fn elsewhere_the_keys_keep_their_meaning() {
         untouched(&mut w, &format!("{focus:?}"));
     }
     w.app.chrome.copy_focus = CopyFocus::View;
-    w.app.drags.rename_edit = Some((0, "Ua".into()));
+    w.app.drags.rename_edit = Some((crate::app::ChanKey::Analog(0), "Ua".into()));
     w.app.drags.rename_doc = Some(doc(&mut w).serial);
     w.app.drags.rename_seen = w.ctx.cumulative_pass_nr();
     w.idle(2);

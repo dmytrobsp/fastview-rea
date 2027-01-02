@@ -772,7 +772,8 @@ impl App {
     /// The layers of the boxes open in the view: a lane's name and a level line's value being typed.
     fn inline_edit_layers(&self) -> [Option<egui::LayerId>; 2] {
         let at = |name: &str, i: usize| egui::LayerId::new(egui::Order::Foreground, egui::Id::new(name).with(i));
-        [self.drags.rename_edit.as_ref().map(|e| at("fv_rename", e.0)), self.drags.level_edit.as_ref().map(|e| at("fv_level_edit", e.0))]
+        let rename = egui::LayerId::new(egui::Order::Foreground, crate::lanes::rename_area(self.drags.rename_serial));
+        [self.drags.rename_edit.as_ref().map(|_| rename), self.drags.level_edit.as_ref().map(|e| at("fv_level_edit", e.0))]
     }
 
     /// The menus, popups and lists of `ctx`'s window shown in this pass or the last: its foreground layers that are no

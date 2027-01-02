@@ -335,7 +335,7 @@ fn a_formula_follows_the_new_name_of_its_channel() {
         app.append_computed(&[("S".into(), "U1*2 + I1".into()), ("T".into(), "S - \"U1\"".into())]).unwrap();
         app.docs[0].loose_defs.push(("Later".into(), "u1+1".into()));
         if on_the_lane {
-            app.finish_rename(0, 0, "Напруга 1", true);
+            app.finish_rename(0, ChanKey::Analog(0), "Напруга 1", true);
         } else {
             crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "Напруга 1").unwrap();
         }
@@ -413,7 +413,7 @@ fn a_name_no_formula_can_say_is_refused_while_one_uses_the_channel() {
     let said = crate::i18n::tr(MSG_NAME_IN_FORMULA);
     for bad in ["U\"b\"c", "\"", "U [kV"] {
         assert_eq!(rename(&mut app.docs[0], ChanKey::Analog(0), bad), Err(MSG_NAME_IN_FORMULA), "{bad}");
-        app.finish_rename(0, 0, bad, true);
+        app.finish_rename(0, ChanKey::Analog(0), bad, true);
         assert_eq!(app.dlg.alert(), Some(said.as_str()), "{bad}");
         app.dlg.alerts.clear();
         assert_eq!((app.docs[0].osc.analog[0].id.as_str(), app.docs[0].computed[0].formula.as_str()), ("U1", "U1*2"), "{bad}");

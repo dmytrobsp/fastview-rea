@@ -639,7 +639,7 @@ fn scrolling_and_renaming_end_in_the_refresh_all() {
     let mut h = Harness::new();
     h.app.active_doc_mut().unwrap().init_set_keys();
     crate::app::stale_flags::make(&mut h.app);
-    h.app.drags.rename_edit = Some((1, "Zz9".to_string()));
+    h.app.drags.rename_edit = Some((crate::app::ChanKey::Analog(1), "Zz9".to_string()));
     h.frame(vec![]);
     h.frame(vec![event::key(egui::Key::Enter)]);
     h.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
@@ -654,7 +654,7 @@ fn scrolling_and_renaming_end_in_the_refresh_all() {
 fn rename_escape_and_a_selecting_click_refresh() {
     let mut h = Harness::new();
     crate::app::stale_flags::make(&mut h.app);
-    h.app.drags.rename_edit = Some((1, "Zz9".to_string()));
+    h.app.drags.rename_edit = Some((crate::app::ChanKey::Analog(1), "Zz9".to_string()));
     h.frame(vec![]);
     h.frame(vec![event::key(egui::Key::Escape)]);
     h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);

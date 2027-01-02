@@ -215,7 +215,7 @@ pub(super) enum Act {
     MergeOffset(f64),
     EditComment(usize),
     Hot(Option<usize>),
-    Rename(usize),
+    Rename(ChanKey),
     Select(ChanKey, SelClick),
     /// A plain press on one of several selected rows; `None`: it is over.
     PressRow(Option<(ChanKey, Pos2)>),
@@ -517,14 +517,9 @@ impl App {
                 }
             }
             Act::EditComment(idx) => self.open_comment_editor(ai, idx),
-            Act::Rename(i) => {
-                // A fresh edit: the earlier one's state (an edit closed from outside leaves it) must not stay.
-                let opened = egui::Id::new(("fv_rename_opened", i));
-                ui.data_mut(|dd| dd.remove::<bool>(opened));
-                edit_keys_disarm(ui, opened);
-                self.drags.rename_doc = Some(d.serial);
+            Act::Rename(k) => {
+                self.open_rename(ai, k);
                 self.drags.rename_seen = ui.ctx().cumulative_pass_nr();
-                self.drags.rename_edit = Some((i, d.osc.analog[i].id.clone()));
             }
             Act::Select(k, how) => {
                 let (mut sel, mut anchor) = (std::mem::take(&mut d.selection), d.sel_anchor);
@@ -803,7 +798,7 @@ impl App {
     }
 
     /// The pointer drags of the plot: a pasted lane in time, a comment, a visor.
-    pub(super) fn drag_input(&self, ui: &egui::Ui, painter: &egui::Painter, inp: &LaneInput, actions: &mut Vec<Act>) {
+    pub(super) fn drag_input(&self, ui: &egui::Ui, inp: &LaneInput, actions: &mut Vec<Act>) {
         let LaneInput { lv, own, .. } = *inp;
         let client = lv.client;
         let LaneFrame { doc, f, left, right: plot_right, plot_bottom, ref rows, ref tops, ref ranges, .. } = lv.fr;
@@ -856,7 +851,7 @@ impl App {
     }
 
     /// The double click (a grip's reset, a comment's editor, a name's rename) and the right click (the menus).
-    pub(super) fn click_input(&self, inp: &LaneInput, name_rects: &[(usize, Rect)], actions: &mut Vec<Act>) {
+    pub(super) fn click_input(&self, inp: &LaneInput, name_rects: &[(ChanKey, Rect)], actions: &mut Vec<Act>) {
         let LaneInput { lv, resp, menu_busy, hot, now_t, dbl_delay, .. } = *inp;
         let LaneFrame { doc, left, ref rows, .. } = lv.fr;
         let geo = lv.fr.geo();
@@ -883,9 +878,9 @@ impl App {
                 match hit_test(pos, &geo) {
                     // The selected element, right of the stats.
                     Hit::Plot | Hit::Axis if pos.x >= left && hot.is_some() && !on_grip => actions.push(Act::EditComment(hot.unwrap_or_default())),
-                    // Double-click on an analog name badge: inline rename.
+                    // Double-click on a channel's name, each one's in a combined lane: inline rename.
                     // Only on the painted name (not on the value or the panel's edge in the same row).
-                    Hit::Stats(Some(Lane::Analog(i))) if !on_grip && name_rects.iter().any(|(k, r)| *k == i && r.contains(pos)) => actions.push(Act::Rename(i)),
+                    Hit::Stats(Some(_)) if !on_grip => actions.extend(name_rects.iter().find(|(_, r)| r.contains(pos)).map(|(k, _)| Act::Rename(*k))),
                     _ => {}
                 }
             }
@@ -1153,36 +1148,74 @@ impl App {
         }
     }
 
+    /// Opens the inline rename of channel `k` of document `ai`, in the view of that document.
+    pub(crate) fn open_rename(&mut self, ai: usize, k: ChanKey) {
+        let Some(d) = self.docs.get(ai) else { return };
+        self.drags.rename_serial += 1;
+        self.drags.rename_seq = if let ChanKey::Computed(j) = k { d.computed.get(j).map(|c| c.seq) } else { None };
+        self.drags.rename_doc = Some(d.serial);
+        // The first frame counts as seen.
+        self.drags.rename_seen = u64::MAX;
+        self.drags.rename_scroll = false;
+        self.drags.rename_edit = Some((k, crate::chandlg::row_name(d, k)));
+    }
+
+    /// The open rename is of the channel that it was opened for, wherever that is in the list of document `ai` now; one that is
+    /// gone takes it along.
+    pub(super) fn track_rename(&mut self, ai: usize) {
+        let Some((k, _)) = &mut self.drags.rename_edit else { return };
+        let d = &self.docs[ai];
+        if let (ChanKey::Computed(j), Some(seq)) = (&mut *k, self.drags.rename_seq) {
+            *j = d.computed.iter().position(|c| c.seq == seq).unwrap_or(usize::MAX);
+        }
+        if !d.key_resolves(*k) {
+            self.drags.rename_edit = None;
+        }
+    }
+
+    /// The name that the menu's rename is of, out of the view: the lanes scroll by as much as brings it in.
+    pub(super) fn rename_into_view(&mut self, ctx: &egui::Context, ai: usize, at: &ActFrame, view: std::ops::Range<f32>) {
+        self.drags.rename_scroll = false;
+        let Some(&(k, _)) = self.drags.rename_edit.as_ref() else { return };
+        let Some(li) = at.rows.iter().position(|r| r.has(k)) else { return };
+        let (d, r, top) = (&mut self.docs[ai], &at.rows[li], at.tops[li]);
+        let (from, to) = crate::laneheader::name_row(d, r, k, top);
+        let edge = crate::dpi::zs(2.0);
+        let by = if from < view.start { view.start - from + edge } else { (view.end - to - edge).min(0.0) };
+        d.vscroll = (d.vscroll + by).round().clamp(at.vmin, 0.0);
+        d.vbar_pos = None;
+        ctx.request_repaint();
+    }
+
     /// The inline channel-rename edit over the name badge:
     /// Enter commits and Esc cancels; a left, right or middle
     /// press anywhere in the view outside the edit commits (as the view's
     /// PreTranslateMessage would) — losing the focus otherwise (the
     /// ribbon, another window) leaves it open; a
-    /// name in use is refused with [`crate::chandlg::MSG_NAME_TAKEN`].
+    /// name in use is refused ([`App::rename_channel`]).
     pub(super) fn rename_ui(&mut self, ui: &mut egui::Ui, ai: usize, at: Option<Rect>) {
-        let Some((i, mut text)) = self.drags.rename_edit.take() else { return };
+        let Some((k, mut text)) = self.drags.rename_edit.take() else { return };
         self.drags.rename_seen = ui.ctx().cumulative_pass_nr();
         let mut done: Option<bool> = None;
         let view = ui.max_rect();
-        let opened = egui::Id::new(("fv_rename_opened", i));
+        let opened = egui::Id::new(("fv_rename_opened", self.drags.rename_serial));
         // The name has left the view (scrolled out, or the lane gone): the edit is committed, as by a press elsewhere.
         let Some(at) = at else {
             self.drags.rename_doc = None;
             ui.data_mut(|d| d.remove::<bool>(opened));
             edit_keys_disarm(ui, opened);
-            self.finish_rename(ai, i, &text, true);
+            self.finish_rename(ai, k, &text, true);
             return;
         };
         let mut edit_rect = at;
-        egui::Area::new(egui::Id::new("fv_rename").with(i)).order(egui::Order::Foreground).fixed_pos(at.min).show(ui.ctx(), |ui| {
-            let out = egui::TextEdit::singleline(&mut text).font(crate::laneheader::metrics().font).desired_width(at.width().max(crate::dpi::zs(120.0))).show(ui);
+        egui::Area::new(rename_area(self.drags.rename_serial)).order(egui::Order::Foreground).fixed_pos(at.min).show(ui.ctx(), |ui| {
+            let out = egui::TextEdit::singleline(&mut text).font(crate::laneheader::name_font(crate::chandlg::digital_row(&self.docs[ai], k))).desired_width(at.width().max(crate::dpi::zs(120.0))).show(ui);
             let r = out.response.clone();
             edit_rect = r.rect;
             // The edit takes the focus when it opens, not again, with the whole name selected (as Explorer's F2):
             // typing replaces it.
             if ui.data(|d| d.get_temp::<bool>(opened).is_none()) {
                 r.request_focus();
-                // A fresh state (no undo history of an earlier rename of this channel number, in any record).
                 let mut state = egui::text_edit::TextEditState::default();
                 state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()))));
                 state.store(ui.ctx(), r.id);
@@ -1204,10 +1237,10 @@ impl App {
             edit_keys_disarm(ui, opened);
         }
         match done {
-            None => self.drags.rename_edit = Some((i, text)),
+            None => self.drags.rename_edit = Some((k, text)),
             Some(commit) => {
                 self.drags.rename_doc = None;
-                self.finish_rename(ai, i, &text, commit);
+                self.finish_rename(ai, k, &text, commit);
             }
         }
     }
@@ -1222,13 +1255,18 @@ impl App {
             // Just opened from a menu: the first frame counts as seen.
             self.drags.level_seen = now;
         }
+        if self.drags.rename_seen == u64::MAX {
+            self.drags.rename_seen = now;
+        }
         if let (Some(owner), true) = (self.drags.rename_doc, self.drags.rename_edit.is_some()) {
             if owner != serial && now > self.drags.rename_seen + 1 {
-                let (i, text) = self.drags.rename_edit.take().unwrap_or_default();
+                let ai = self.docs.iter().position(|d| d.serial == owner);
+                if let Some(ai) = ai {
+                    self.track_rename(ai);
+                }
                 self.drags.rename_doc = None;
-                ctx.data_mut(|d| d.remove::<bool>(egui::Id::new(("fv_rename_opened", i))));
-                if let Some(ai) = self.docs.iter().position(|d| d.serial == owner) {
-                    self.finish_rename(ai, i, &text, true);
+                if let (Some((k, text)), Some(ai)) = (self.drags.rename_edit.take(), ai) {
+                    self.finish_rename(ai, k, &text, true);
                 }
             }
         }
@@ -1244,20 +1282,19 @@ impl App {
     }
 
     /// The end of an inline rename: Esc (`commit` false) or the commit.
-    pub(crate) fn finish_rename(&mut self, ai: usize, i: usize, text: &str, commit: bool) {
+    pub(crate) fn finish_rename(&mut self, ai: usize, key: ChanKey, text: &str, commit: bool) {
         if !commit {
             // Esc reaches the rename's common tail: the refresh, no modified mark.
             self.refresh_blocks();
             return;
         }
         // The text as typed (no trim) is the alias,
-        // refused when another channel has it as its name or its
-        // file's (case-sensitive) with the `chan-name-taken` box
-        // (MB_OK); an empty one shows the file's name again;
+        // refused with a box when another channel has it as its name or its
+        // file's; an empty one shows the file's name, or the definition's, again;
         // the document is marked modified
         // either way.
-        if let Err(why) = self.rename_channel(ai, ChanKey::Analog(i), text) {
-            self.dlg.push_alert(tr(why));
+        if let Err(why) = self.rename_channel(ai, key, text) {
+            self.dlg.push_alert(crate::chandlg::refusal_text(&self.docs[ai], key, text, why));
         }
         self.docs[ai].set.modified = true;
         // The rename ends in the refresh-all.
@@ -1361,6 +1398,11 @@ pub fn visor_key_presses(ctx: &egui::Context) -> Vec<(egui::Key, egui::Modifiers
             })
             .collect()
     })
+}
+
+/// The area of the rename's field, by which opening it is of.
+pub(crate) fn rename_area(serial: u64) -> egui::Id {
+    egui::Id::new("fv_rename").with(serial)
 }
 
 /// The edit `id` closed: its keys no longer wait for a release.

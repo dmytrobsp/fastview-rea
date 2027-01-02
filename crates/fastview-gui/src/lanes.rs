@@ -36,6 +36,7 @@ pub use menu::{LaneMenu, LaneMenuKind};
 pub(crate) use menu::{count_label, name_part_key};
 #[cfg(test)]
 pub(crate) use menu::lane_menu_id;
+pub(crate) use input::rename_area;
 #[cfg(test)]
 pub(crate) use menu::{AxisCmd, MenuCmd};
 pub use paint::OscView;
@@ -728,7 +729,7 @@ impl App {
         let inp = LaneInput::new(self, ui, &paint, &resp, hot, hrows);
         let grip_pressed = self.grip_input(ui, &inp, &mut actions);
         self.press_input(&inp, grip_pressed, &mut actions);
-        self.drag_input(ui, &paint.painter, &inp, &mut actions);
+        self.drag_input(ui, &inp, &mut actions);
         self.click_input(&inp, &name_rects, &mut actions);
         let (mut arm, mut drag_doc) = (self.drags.stats_drag_arm.take(), self.drags.drag_doc);
         self.stats_drag_input(ui, &inp, grip_pressed, &mut arm, &mut drag_doc);
@@ -773,8 +774,13 @@ impl App {
         // (Worked out again: an edit opened by this frame's input runs from this frame on.)
         let rename_own = self.drags.rename_edit.is_some() && self.drags.rename_doc.map_or(self.active == Some(ai), |s| s == self.docs[ai].serial);
         if rename_own {
+            self.track_rename(ai);
             let rename_rect = self.drags.rename_edit.as_ref().and_then(|(ri, _)| name_rects.iter().find(|(i, _)| i == ri).map(|(_, r)| *r));
-            self.rename_ui(ui, ai, rename_rect);
+            if rename_rect.is_none() && self.drags.rename_scroll {
+                self.rename_into_view(ui.ctx(), ai, &at, client.top()..plot_bottom);
+            } else {
+                self.rename_ui(ui, ai, rename_rect);
+            }
         }
         if level_own {
             self.level_edit_ui(ui, ai, level_rect);

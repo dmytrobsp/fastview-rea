@@ -565,7 +565,7 @@ fn a_press_in_an_editor_over_the_view_gives_the_view_the_focus() {
         w.press(Primary, canvas.center(), canvas.center());
         assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         if edit == "fv_rename" {
-            w.app.drags.rename_edit = Some((0, "Ia".into()));
+            w.app.drags.rename_edit = Some((crate::app::ChanKey::Analog(0), "Ia".into()));
         } else {
             w.app.drags.rename_edit = None;
             w.app.drags.level_edit = Some((0, "1.00".into()));

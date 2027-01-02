@@ -755,7 +755,7 @@ fn the_other_presses_on_selected_rows_act_at_once() {
     pick_rows(&mut h, &[0, 2]);
     open_rename(&mut h, 2);
     h.idle(2);
-    assert!(h.app.drags.rename_edit.as_ref().is_some_and(|r| ChanKey::Analog(r.0) == k2));
+    assert!(h.app.drags.rename_edit.as_ref().is_some_and(|r| r.0 == k2));
     assert_eq!(h.doc().selection, [k2].into());
 }
 

@@ -726,7 +726,7 @@ fn what_a_copy_does_beside() {
     copy(&mut app, &["Ub"]);
     app.undo();
     assert_eq!(app.docs[0].redo.len(), 1);
-    app.drags.rename_edit = Some((3, "typed".into()));
+    app.drags.rename_edit = Some((crate::app::ChanKey::Analog(3), "typed".into()));
     assert!(!app.docs[0].is_new_record());
     app.docs[0].loose_defs = vec![("Ua (2)".into(), "Ub".into())];
     copy(&mut app, &["Ua"]);

@@ -206,10 +206,10 @@ fn a_hiding_undone_is_no_change_to_be_saved() {
 
 // ---- a rename
 
-/// Channel `n` renamed in the channels' window, or an analog one (`lane`) in its lane.
+/// Channel `n` renamed in the channels' window, or (`lane`) in its lane.
 fn rename(app: &mut App, n: &str, to: &str, lane: bool) {
     match at(&app.docs[0], n) {
-        Analog(i) if lane => app.finish_rename(0, i, to, true),
+        k if lane => app.finish_rename(0, k, to, true),
         k => app.rename_channel(0, k, to).unwrap(),
     }
     assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
@@ -238,7 +238,7 @@ fn named() -> (App, tempfile::TempDir) {
     d.loose_defs = vec![("Row".into(), "Ub*3+X".into())];
     d.set.tree.section_mut(PAGE_KEYS[0]).child_mut("IA").set_str("channelName", "Ub");
     d.rx_pairs = vec![ChanPair::new("Ub", "Ua")];
-    d.comments = [Analog(1), Digital(1), lane, Analog(0)].map(|k| Comment::new(CommentKind::Level { chan: k, value: 1.0, from: 3, to: 9 })).to_vec();
+    d.comments = [Analog(1), Digital(1), lane, Computed(1), Analog(0)].map(|k| Comment::new(CommentKind::Level { chan: k, value: 1.0, from: 3, to: 9 })).to_vec();
     d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(Analog(1)), value: 3.0 };
     d.undo.clear();
     let serial = d.serial;
@@ -251,7 +251,7 @@ fn named() -> (App, tempfile::TempDir) {
 /// since too.
 #[test]
 fn a_rename_is_one_step_with_all_that_follows_it() {
-    for (n, lane) in [("Ub", false), ("Ub", true), ("D1", false), ("pasted", false)] {
+    for (n, lane) in [("Ub", false), ("Ub", true), ("D1", false), ("D1", true), ("pasted", false), ("X", false), ("X", true)] {
         let (mut app, _dir) = named();
         let n = if n == "pasted" { app.docs[0].computed[0].name.clone() } else { n.to_string() };
         let k = at(&app.docs[0], &n);
@@ -259,6 +259,8 @@ fn a_rename_is_one_step_with_all_that_follows_it() {
         rename(&mut app, &n, "Ib new", lane);
         assert_eq!((app.docs[0].undo.len(), app.docs[0].key_name(k).as_str()), (1, "Ib new"), "{n}");
         let renamed = naming(&app);
+        // (What is over X says its definition.)
+        let x = n == "X";
         assert!(!computed(&app)[1].contains(&n) && computed(&app)[1].contains("Ib new"), "{n}: {:?}", computed(&app));
         for _ in 0..2 {
             app.undo();
@@ -277,12 +279,96 @@ fn a_rename_is_one_step_with_all_that_follows_it() {
         for (back, name, marks) in [(true, n.as_str(), 2), (false, "Ib new", 1), (true, n.as_str(), 2)] {
             if back { app.undo() } else { app.redo() }
             assert_eq!((app.docs[0].key_name(k).as_str(), on(&app)), (name, marks), "{n} {back}");
-            assert!(computed(&app).last().unwrap().ends_with(&format!("\"{name}\"*5")), "{:?}", computed(&app));
+            let says = |n: &str| computed(&app).last().unwrap().ends_with(&format!("\"{n}\"*5"));
+            assert!(says(name) || x && says("X"), "{:?}", computed(&app));
             assert_eq!((app.docs[0].chans[1].invert, app.docs[0].osc.analog[1].primary), (true, 200.0));
             fresh(&mut app, &n);
             assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
         }
     }
+}
+
+/// A computed channel's new name is an alias of its definition, which keeps its name (#633): the formulas over it read it on, the
+/// formula editor lists the definition, a formula may say either, and the settings bring it all back. No name given shows the
+/// definition's again. The combined lane it is in stays whole.
+#[test]
+fn a_computed_channels_new_name_is_an_alias() {
+    let (mut app, dir) = opened();
+    make(&mut app, "X", "Ua*2");
+    make(&mut app, "Y", "X*3");
+    let unit = app.docs[0].osc.analog[1].unit.clone();
+    app.docs[0].computed.iter_mut().for_each(|c| c.unit.clone_from(&unit));
+    select(&mut app, &["Ub", "X"]);
+    app.run_menu_cmd(0, MenuCmd::Combine);
+    let copy = app.add_copy(crate::app::Pane::Vector);
+    select(&mut app, &["X"]);
+    app.toggle_copy_flag(0, copy);
+    let sum = |app: &App, n: &str| app.docs[0].computed.iter().find(|c| c.name == n).unwrap_or_else(|| panic!("{n}")).samples.iter().sum::<f64>();
+    let y = sum(&app, "Y");
+    rename(&mut app, "X", "Phase, sum", true);
+    let check = |app: &mut App, what: &str| {
+        assert_eq!(computed(app), ["Phase, sum=Ua*2", "Y=X*3"], "{what}");
+        assert_eq!(app.docs[0].original_name(Computed(0)).as_deref(), Some("X"), "{what}");
+        app.recompute_doc(0);
+        app.docs[0].prune_groups();
+        let d = &app.docs[0];
+        assert!(d.group_of(Computed(0)).is_some() && d.group_of(Computed(0)) == d.group_of(Analog(1)), "{what}: the combined lane");
+        assert_eq!(sum(app, "Y"), y, "{what}");
+        app.formula_page_open();
+        assert_eq!(app.formula_page.rows, [("X", "Ua*2"), ("Y", "X*3")].map(|(a, b)| (a.to_string(), b.to_string())), "{what}");
+    };
+    check(&mut app, "renamed");
+    assert!(app.insts[copy].chans[&app.docs[0].serial].on["Phase, sum"], "the copy of the diagram shows it");
+    // Its definition's name is still a name of it; another channel cannot have it. A formula may say either, and is saved with
+    // the definition's: an alias is known only once the channel is there.
+    make(&mut app, "Z", "X*3");
+    make(&mut app, "Z2", "\"Phase, sum\"*3");
+    assert_eq!((sum(&app, "Z"), sum(&app, "Z2")), (y, y));
+    assert_eq!(app.docs[0].definition_pairs()[3], ("Z2".to_string(), "\"X\"*3".to_string()));
+    assert_eq!(app.rename_channel(0, Analog(0), "X"), Err(crate::chandlg::MSG_NAME_TAKEN));
+    app.docs[0].removing_channels(|d| d.computed.truncate(2));
+    app.save_settings(0).unwrap();
+    let mut again = App::new();
+    again.persist = false;
+    open(&mut again, &dir.path().join("own.cfg"));
+    check(&mut again, "opened again");
+    for name in ["", "X"] {
+        rename(&mut app, "Phase, sum", name, false);
+        assert_eq!((computed(&app), app.docs[0].computed[0].key.clone()), (vec!["X=Ua*2".to_string(), "Y=X*3".into()], None), "{name:?}");
+        app.undo();
+        check(&mut app, "undone");
+    }
+}
+
+/// A computed channel is not called as a channel deleted from the document, which the file has still.
+#[test]
+fn a_computed_channel_is_not_renamed_to_a_name_in_the_file() {
+    let (mut app, _dir) = opened();
+    make(&mut app, "X", "Ua*2");
+    delete(&mut app, &["Uc"], false);
+    for name in ["Uc", "uc"] {
+        assert_eq!(app.rename_channel(0, Computed(0), name), Err(crate::setfile::MSG_NAME_IN_FILE));
+    }
+    assert_eq!(app.docs[0].computed[0].name, "X");
+}
+
+/// A computed channel in Hz that the values are corrected by stays the one, whatever it is called, over a save and an open.
+#[test]
+fn the_correction_follows_a_computed_channels_alias() {
+    let (mut app, dir) = opened();
+    make(&mut app, "F1", "Ua*0+49 [Hz]");
+    make(&mut app, "F2", "Ua*0+51 [Hz]");
+    let d = &mut *app.docs[0];
+    d.osc.freq_sel = 1 + d.corrections().iter().position(|&k| k == Computed(1)).expect("a candidate") as i32;
+    rename(&mut app, "F2", "Частота", true);
+    assert_eq!(app.docs[0].correction_name().as_deref(), Some("Частота"));
+    let listed = fvb_core::freqcorr::candidate_names(&app.docs[0].osc);
+    assert!(listed.contains(&"Частота".to_string()) && !listed.contains(&"F2".to_string()), "{listed:?}");
+    app.save_settings(0).unwrap();
+    let mut again = App::new();
+    again.persist = false;
+    open(&mut again, &dir.path().join("own.cfg"));
+    assert_eq!(again.docs[0].correction_name().as_deref(), Some("Частота"));
 }
 
 /// The same name given, a refused one, and a rename given up are no steps, and leave the redo history.
@@ -292,7 +378,7 @@ fn a_rename_that_changes_nothing_is_no_step() {
     rename(&mut app, "Ia", "X", false);
     app.undo();
     for (i, text, commit) in [(3, "Ia", true), (3, "", true), (3, "Ub", true), (3, "Y", false)] {
-        app.finish_rename(0, i, text, commit);
+        app.finish_rename(0, Analog(i), text, commit);
         app.dlg.alerts.clear();
         assert_eq!((app.docs[0].undo.len(), app.docs[0].redo.len(), app.docs[0].osc.analog[i].id.as_str()), (0, 1, "Ia"), "{text}");
     }
@@ -330,7 +416,8 @@ fn an_alias_given_away_since() {
 #[test]
 fn a_rename_refuses_names_alike() {
     let (mut app, _dir) = opened();
-    assert_eq!(app.rename_channel(0, Analog(1), "ua"), Err(crate::chandlg::MSG_NAME_TAKEN));
+    assert_eq!(app.rename_channel(0, Analog(1), "ua"), Err(crate::setfile::MSG_NAME_ALIKE));
+    assert!(crate::chandlg::refusal_text(&app.docs[0], Analog(1), "ua", crate::setfile::MSG_NAME_ALIKE).contains("«Ua»"), "it says which (#717)");
     assert_eq!(app.rename_channel(0, Analog(1), "ub"), Ok(()), "the other case of its own name");
     let (mut app, _dir) = cyrillic();
     let mut read = Vec::new();

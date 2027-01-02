@@ -696,7 +696,7 @@ impl Doc {
         self.hviz.map(|h| h.chan.filter(|&k| self.key_resolves(k)).map(|k| self.key_name(k)))
     }
 
-    fn key_resolves(&self, k: ChanKey) -> bool {
+    pub(crate) fn key_resolves(&self, k: ChanKey) -> bool {
         match k {
             ChanKey::Analog(i) => i < self.osc.analog.len() && i < self.chans.len(),
             ChanKey::Computed(j) => j < self.computed.len(),

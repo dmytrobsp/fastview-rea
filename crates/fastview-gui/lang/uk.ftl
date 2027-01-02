@@ -684,8 +684,6 @@ chan-name-taken = Таке ім’я каналу вже використову�
 # A rename refused: the channel is used in formulas, which could not say the new name.
 chan-name-in-formula = Цей канал є у формулах, тож його назва не може містити лапок (") чи незакритої дужки ([).
 
-chan-no-rename-computed = Перейменовувати розрахункові канали заборонено.
-
 # Title of the channel display window.
 chan-title = Відображення каналів
 

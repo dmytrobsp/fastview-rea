@@ -73,13 +73,13 @@ impl Doc {
                 }
             }
         }
-        let names = freqcorr::candidate_names(&self.osc);
+        let any = !self.corrections().is_empty();
+        let chosen = self.correction_channel().map(|k| self.definition_of(k));
         let o = t.section_mut("Oscillogram");
-        if names.is_empty() {
-            o.attrs.remove(CORRECTION);
+        if any {
+            o.set_str(CORRECTION, &chosen.unwrap_or_default());
         } else {
-            let chosen = usize::try_from(self.osc.freq_sel).ok().and_then(|s| names.get(s.checked_sub(1)?));
-            o.set_str(CORRECTION, chosen.map_or("", |n| n));
+            o.attrs.remove(CORRECTION);
         }
         let view = t.section_mut("View");
         view.set_int(GROUPS, numbers.len() as i32);
@@ -128,12 +128,19 @@ impl Doc {
         late
     }
 
+    /// What the settings call channel `k`: a computed one by its definition, another as shown.
+    fn definition_of(&self, k: ChanKey) -> String {
+        if let ChanKey::Computed(j) = k { self.computed[j].def_name().to_string() } else { self.key_name(k) }
+    }
+
     /// Chooses the correction's channel the settings name; whether that changed anything. A name no candidate has
     /// changes nothing.
     fn choose_correction(&mut self, late: &LateState) -> bool {
         let Some(name) = &late.correction else { return false };
         let names = freqcorr::candidate_names(&self.osc);
-        let at = if name.is_empty() { Some(0) } else { names.iter().position(|n| n == name).map(|i| i + 1) };
+        // (A computed channel by its definition: it may not have its alias yet.)
+        let by_definition = || self.corrections().into_iter().position(|k| self.definition_of(k) == *name);
+        let at = if name.is_empty() { Some(0) } else { names.iter().position(|n| n == name).or_else(by_definition).map(|i| i + 1) };
         let Some(sel) = at.filter(|_| !names.is_empty()).and_then(|s| i32::try_from(s).ok()) else { return false };
         std::mem::replace(&mut self.osc.freq_sel, sel) != sel
     }

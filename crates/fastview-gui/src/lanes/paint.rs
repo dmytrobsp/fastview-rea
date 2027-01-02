@@ -99,31 +99,30 @@ impl<'a> LanePaint<'a> {
         }
     }
 
-    /// The stats panel and the waveforms. Returns the analog lanes' name rectangles and the full text of the cut one
-    /// under the pointer.
-    pub(super) fn paint_lanes(&self) -> (Vec<(usize, Rect)>, Option<String>) {
+    /// The stats panel and the waveforms. Returns the rectangles of the channels' names, each of a combined lane's too,
+    /// and the full text of the cut one under the pointer.
+    pub(super) fn paint_lanes(&self) -> (Vec<(ChanKey, Rect)>, Option<String>) {
         let LaneView { ref fr, client, left_w, .. } = *self.lv;
         let LaneFrame { doc, left, plot_bottom, ref rows, ref tops, ref ranges, .. } = *fr;
         let (hover, menu_busy, ctx) = (self.hover, self.menu_busy, self.painter.ctx());
-        // Every analog lane's name rectangle: a rename opened by this frame's input (a double click) needs its lane's.
-        let mut name_rects: Vec<(usize, Rect)> = Vec::new();
+        // A rename opened by this frame's input (a double click) needs its channel's.
+        let mut name_rects: Vec<(ChanKey, Rect)> = Vec::new();
         let mut cut_hover: Option<String> = None;
         for (li, r) in rows.iter().enumerate() {
             let (top, h) = (tops[li], r.h);
             if top > plot_bottom || top + h < client.top() {
                 continue;
             }
-            let name_rect = self.ov.row(&self.lp, &self.pp, r, top, ranges[li]);
-            let lane = &r.key;
+            let names = self.ov.row(&self.lp, &self.pp, r, top, ranges[li]);
             // The hovered lane's unit column, worked out at most once (one `lane_stats` per member) for the tips below.
             let unit_w = std::cell::OnceCell::new();
             let unit_w = || *unit_w.get_or_init(|| if !has_curves(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) });
             // A name cut to nothing has no text to hover: its whole row in the panel takes the tooltip (#386).
-            let on_name = |p: Pos2| on_name_row(name_rect, p, client.left(), left);
-            if !menu_busy && hover.is_some_and(|p| on_name(p) && p.y >= top && p.y < top + h) {
+            let on_name = |p: Pos2| names.iter().find(|n| on_name_row(n.1, p, client.left(), left)).map(|n| n.0);
+            if let Some(k) = hover.filter(|p| !menu_busy && p.y >= top && p.y < top + h).and_then(on_name) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
-                let name = lane_stats(doc, lane, doc.main_cursor).0;
-                if crate::laneheader::shown_name(ctx, doc, *lane, !has_curves(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
+                let name = lane_stats(doc, &k, doc.main_cursor).0;
+                if crate::laneheader::shown_name(ctx, doc, k, !has_curves(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
                     cut_hover = Some(name);
                 }
             }
@@ -142,9 +141,8 @@ impl<'a> LanePaint<'a> {
                 cut_hover = Some(t.tip());
             }
             // Only a name wholly in the view takes a rename (a double click, or the field that follows its lane).
-            if let (Lane::Analog(i), true) = (lane, name_rect.top() >= client.top() && name_rect.bottom() <= plot_bottom) {
-                name_rects.push((*i, name_rect.expand2(Vec2::new(crate::dpi::zs(2.0), crate::dpi::zs(1.0)))));
-            }
+            let whole = |n: &&(ChanKey, Rect)| n.0.is_channel() && n.1.top() >= client.top() && n.1.bottom() <= plot_bottom;
+            name_rects.extend(names.iter().filter(whole).map(|n| (n.0, n.1.expand2(Vec2::new(crate::dpi::zs(2.0), crate::dpi::zs(1.0))))));
         }
         (name_rects, cut_hover)
     }
@@ -225,8 +223,8 @@ impl OscView<'_> {
     }
 
     /// One lane's stats text and waveforms;
-    /// returns the name badge rectangle.
-    pub fn row(&self, lp: &egui::Painter, pp: &egui::Painter, r: &Row, top: f32, (lo, hi): (f64, f64)) -> Rect {
+    /// returns the rectangle of each of its channels' names.
+    pub fn row(&self, lp: &egui::Painter, pp: &egui::Painter, r: &Row, top: f32, (lo, hi): (f64, f64)) -> Vec<(ChanKey, Rect)> {
         let (doc, left, plot_right) = (self.doc, self.left, self.right);
         let (first, n, f) = (self.first, self.n, self.f);
         let h = r.h;
@@ -237,8 +235,8 @@ impl OscView<'_> {
         // The header (design §3.1 / §3.2): the name and value rows, the toggles and chips; a discrete row's name,
         // «−» and its 0 / 1 at visor 1.
         let hp = crate::laneheader::Paint { doc, x0: self.x0, panel_w: left - self.x0, k_main, print: self.print, hover: self.hover };
-        let name_rect = if !has_curves(doc, r) {
-            hp.discrete(lp, *lane, top, h, &lane_stats(doc, lane, k_main).0, matches!(lane, Lane::Digital(_)))
+        let names = if !has_curves(doc, r) {
+            vec![(*lane, hp.discrete(lp, *lane, top, h, &lane_stats(doc, lane, k_main).0, matches!(lane, Lane::Digital(_))))]
         } else {
             hp.analog(lp, r, top, h)
         };
@@ -326,7 +324,7 @@ impl OscView<'_> {
                 }
             }
         }
-        name_rect
+        names
     }
 
     /// Where the samples of analog channel `i` are drawn for its skew, when of those in view, `first..=last`, one is half a pixel or

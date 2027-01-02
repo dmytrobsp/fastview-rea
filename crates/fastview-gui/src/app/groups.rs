@@ -160,8 +160,14 @@ pub struct ViewDrags {
     pub drag_scroll: Option<(u16, f64)>,
     /// The last grip click, for the double click after it.
     pub last_grip: Option<crate::lanesize::LastGrip>,
-    /// Inline rename of an analog channel (double-click on its name badge).
-    pub rename_edit: Option<(usize, String)>,
+    /// Inline rename of a channel (a double click on its name, the channel menu's «Перейменувати…»).
+    pub rename_edit: Option<(ChanKey, String)>,
+    /// Which opening of the rename it is: each has a field of its own, which takes the focus when it is first shown.
+    pub rename_serial: u64,
+    /// Its channel's own number, when it is a computed one ([`super::Computed::seq`]): the list of these may change meanwhile.
+    pub rename_seq: Option<u64>,
+    /// The rename was opened by the menu and its name is not in view yet.
+    pub rename_scroll: bool,
     /// The serial of the document whose view opened `rename_edit` (only that view shows and commits it); `None` for an
     /// edit not opened by a view, which belongs to the active document's.
     pub rename_doc: Option<u64>,
@@ -206,6 +212,9 @@ impl ViewDrags {
             drag_scroll: _,
             last_grip: _,
             rename_edit: _,
+            rename_serial: _,
+            rename_seq: _,
+            rename_scroll: _,
             rename_doc: _,
             rename_seen: _,
             level_edit: _,

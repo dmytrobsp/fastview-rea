@@ -39,15 +39,7 @@ impl App {
         // The definitions: the formula channels' own, then the rows kill-active kept without a channel.
         let rows = self
             .active_doc()
-            .map(|d| {
-                let mut rows: Vec<(String, String)> = d.computed.iter().filter(|c| crate::setfile::is_formula(c)).map(|c| (c.def_name().to_string(), c.formula.clone())).collect();
-                let loose = d.loose_defs.iter().filter(|(n, _)| !rows.iter().any(|r| r.0 == *n)).cloned().collect::<Vec<_>>();
-                rows.extend(loose);
-                // In the order the list was last written in (rows it does not know keep theirs, after).
-                let pos = |n: &String| d.def_order.iter().position(|o| o == n).unwrap_or(usize::MAX);
-                rows.sort_by_key(|r| pos(&r.0));
-                rows
-            })
+            .map(crate::app::Doc::definition_pairs)
             .unwrap_or_default();
         self.formula_page = FormulaPage { rows, ..Default::default() };
     }
@@ -222,11 +214,7 @@ impl App {
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| Some(*i) != found)
-                .flat_map(|(_, c)| {
-                    let core = c.as_core();
-                    let key = c.key.clone().map(|k| fvb_core::quick::ComputedChannel { name: k, ..core.clone() });
-                    std::iter::once(core).chain(key)
-                })
+                .flat_map(|(_, c)| c.as_read())
                 .collect();
             let batch = [(name.clone(), formula.clone())];
             // The list's later rows follow this definition (#30).
@@ -394,7 +382,13 @@ impl App {
             let dlg = crate::dialogs::file_dialog().add_filter(frm_filter(), &["frm"]).add_filter(tr("formula-filter-all"), &["*"]).set_file_name("*.frm");
             self.pick(crate::sysdlg::Job::Save(dlg), |app, _, picked| {
                 if let Some((path, _)) = picked {
-                    let text = fvb_core::quick::write_frm(&app.formula_page.rows);
+                    let mut rows = app.formula_page.rows.clone();
+                    if let Some(d) = app.active_doc() {
+                        // The file is read where no channel has an alias.
+                        let names = d.channel_names();
+                        rows.iter_mut().for_each(|r| r.1 = d.by_definitions(&names, &r.1));
+                    }
+                    let text = fvb_core::quick::write_frm(&rows);
                     let _ = std::fs::write(path, fvb_core::comtrade::encode_text(&text, fvb_core::comtrade::Encoding::Cp1251));
                 }
             });

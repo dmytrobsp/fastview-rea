@@ -1129,7 +1129,7 @@ mod tests {
             let mut app = demo_app();
             app.persist = false;
             app.active_doc_mut().unwrap().vscroll = -200.0;
-            app.drags.rename_edit = Some((0, "x".into()));
+            app.drags.rename_edit = Some((crate::app::ChanKey::Analog(0), "x".into()));
             app.drags.level_edit = Some((0, "1".into()));
             app.drags.comment_drag = Some((0, 1));
             app.drags.vizir_drag = Some(crate::lanes::VizDrag::V(0));
