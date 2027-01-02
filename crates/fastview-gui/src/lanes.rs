@@ -773,23 +773,6 @@ pub struct OscView<'a> {
     pub hover: Option<Pos2>,
 }
 
-/// What a channel's skew does to its curve ([`OscView::skewed`]): each sample is drawn `skew` seconds after its row's time.
-struct Skewed<'a> {
-    times: &'a [f64],
-    skew: f64,
-    /// The samples to draw.
-    span: (usize, usize),
-}
-
-impl Skewed<'_> {
-    /// How many samples to the right of its place sample `k` is, by the step there.
-    fn by(&self, k: usize) -> f64 {
-        let k = k.min(self.times.len().saturating_sub(2));
-        let step = self.times.get(k + 1).map_or(0.0, |t| t - self.times[k]);
-        if step > 0.0 { self.skew / step } else { 0.0 }
-    }
-}
-
 impl OscView<'_> {
     pub fn x_of(&self, k: f64) -> f32 {
         g::x_of(k, self.first, self.f, self.left)
@@ -892,10 +875,10 @@ impl OscView<'_> {
                                 let finite = doc.shown_samples(i).iter().any(|v| v.is_finite());
                                 let draw = |p: &egui::Painter, span, x_of: &dyn Fn(f64) -> f32| draw_series(p, span, &|k| mode_disp(doc, i, k), x_of, top, h, (lo, hi), c, f, finite, (doc.shown_gaps(m), n));
                                 match self.skewed(i, (first, last)) {
-                                    Some(skewed) => {
-                                        // From the samples that it brings into the view, cut at the plot's left edge.
+                                    Some((from, places)) => {
+                                        // With the samples that it brings into the view, cut at the plot's left edge.
                                         let p = series_painter.with_clip_rect(Rect::from_min_max(Pos2::new(left, f32::NEG_INFINITY), Pos2::new(f32::INFINITY, f32::INFINITY)).intersect(series_painter.clip_rect()));
-                                        draw(&p, skewed.span, &|k| x_of(k + skewed.by(k as usize)));
+                                        draw(&p, (from, from + places.len() - 1), &|k| x_of(places[k as usize - from]));
                                     }
                                     None => draw(series_painter, (first, last), &x_of),
                                 }
@@ -918,22 +901,11 @@ impl OscView<'_> {
         name_rect
     }
 
-    /// Where the curve of analog channel `i` is drawn for its skew, when of the samples `first..=last` in view one is half a pixel or more
-    /// from its place by it; the numbers at the visor are its samples' all the same (#467).
-    fn skewed(&self, i: usize, (first, last): (usize, usize)) -> Option<Skewed<'_>> {
-        let skew = self.doc.osc.counted_skew(i);
-        if skew == 0.0 || last < first {
-            return None;
-        }
-        let mut s = Skewed { times: &self.doc.osc.time, skew, span: (first, last) };
-        let ends = [s.by(first), s.by(last)];
-        let (least, most) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
-        if most.max(-least) * g::px_per_sample() * self.f < 0.5 {
-            return None;
-        }
-        let whole = |x: f64| x.max(0.0).ceil() as usize;
-        s.span = (first.saturating_sub(whole(most)), (last + whole(-least)).min(s.times.len().saturating_sub(1)));
-        Some(s)
+    /// Where the samples of analog channel `i` are drawn for its skew, when of those in view, `first..=last`, one is half a pixel or
+    /// more from its row by it ([`g::skewed_places`]); the numbers at the visor are its rows' all the same (#467).
+    fn skewed(&self, i: usize, span: (usize, usize)) -> Option<(usize, Vec<f64>)> {
+        let osc = &self.doc.osc;
+        g::skewed_places(&osc.time, 1.0 / osc.int_rate_hz(), osc.counted_skew(i), span, 0.5 / (g::px_per_sample() * self.f))
     }
 
     /// The times of pending lane `j` against the record.
@@ -948,9 +920,13 @@ impl OscView<'_> {
         let Some((mut t, p)) = self.pasted_times(j) else { return };
         let Ok(a) = &p.pasted.channel else { return };
         // At the times of its samples, as a channel of the record ([`OscView::skewed`]).
-        let skewed = Skewed { times: &self.doc.osc.time, skew: p.pasted.skew(), span: (0, 0) };
-        if (skewed.by(self.first) * g::px_per_sample() * self.f).abs() >= 0.5 {
-            t.offset += skewed.skew;
+        if p.pasted.skew() != 0.0 {
+            let moved = g::PastedTimes { offset: t.offset + p.pasted.skew(), ..t };
+            let k = moved.first(self.first, a.samples.len());
+            let end = moved.analog_end(a.samples.len(), k, self.f, self.right - self.left).max(k);
+            if t.places(k, end).iter().zip(moved.places(k, end)).any(|(a, b)| (b - a).abs() * g::px_per_sample() * self.f >= 0.5) {
+                t = moved;
+            }
         }
         paste_icon(pp, Pos2::new(self.left + crate::dpi::zs(2.0), top + h - crate::dpi::zs(21.0)), true);
         let n = a.samples.len();
