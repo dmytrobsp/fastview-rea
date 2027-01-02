@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Store {
-    /// The program-wide view settings, under `Section/Key` names: `View/AreaScale`, the recent files (`MRU/<n>`), the
-    /// workspace (`Workspace/…`), the print setup (`Print Parameters/…`), the file finder's (`FileFinder/…`), the
+    /// The program-wide view settings, under `Section/Key` names: `View/AreaScale`, `View/BindVisors`, the recent files
+    /// (`MRU/<n>`), the workspace (`Workspace/…`), the print setup (`Print Parameters/…`), the file finder's (`FileFinder/…`), the
     /// planes' characteristics shown or not (`Diagrams/CharacteristicsShown`) and `ChannelsDialog/Formatting`. A record's own
     /// view (XScale, YAnalogSize, RulerState, Sells, PanelWidth) is in its `.set`, not here.
     pub view: HashMap<String, String>,

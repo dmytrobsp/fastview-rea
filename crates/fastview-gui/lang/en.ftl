@@ -263,7 +263,7 @@ tip-visor-h2-desc = Show or hide horizontal visor 2 (Shift + right mouse button 
 tip-bind-title = Bind visors
 
 # Tooltip sentence: Bind visors.
-tip-bind-desc = Bind the horizontal visors to a channel.
+tip-bind-desc = The horizontal visors stand on the nearest peak of a channel, a maximum or a minimum (Alt: freely).
 
 # Tooltip title: Interval mark.
 tip-interval-title = Interval mark

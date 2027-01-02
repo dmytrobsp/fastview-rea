@@ -5,7 +5,7 @@ use super::*;
 /// What the input phases read of one frame: its layout, what the paint phases found, and the pointer and the keys. The
 /// phases run in the order `lanes_ui` calls them, and each adds its acts to the one list: they are applied in that order.
 pub(super) struct LaneInput<'a> {
-    lv: &'a LaneView<'a>,
+    pub(super) lv: &'a LaneView<'a>,
     resp: &'a egui::Response,
     hover: Option<Pos2>,
     menu_busy: bool,
@@ -15,7 +15,7 @@ pub(super) struct LaneInput<'a> {
     viz: [(usize, bool); 3],
     shift: bool,
     ctrl: bool,
-    alt: bool,
+    pub(super) alt: bool,
     pressed_l: bool,
     pressed_r: bool,
     press_pos: Option<Pos2>,
@@ -193,6 +193,10 @@ pub(super) enum Act {
     PlaceV(usize, usize),
     MoveV(usize, usize),
     SetH(usize, ChanKey, f64),
+    /// What the visor just put by the mouse stands on.
+    Snapped(Option<Snapped>),
+    /// The pointer has left the place where the visor was taken.
+    VizirLeft,
     Drag(VizDrag),
     EndDrag,
     /// A drag whose record was closed ends at the release without being applied to any record.
@@ -444,8 +448,11 @@ impl App {
             Act::SetH(j, ch, v) => {
                 d.hviz[j] = crate::app::HVizir { shown: true, chan: Some(ch), value: v };
             }
+            Act::Snapped(s) => self.drags.snapped = s,
+            Act::VizirLeft => self.drags.vizir_from = None,
             Act::Drag(k) => {
                 self.drags.vizir_drag = Some(k);
+                self.drags.vizir_from = ui.input(|i| i.pointer.press_origin());
                 self.drags.drag_doc = Some(d.serial);
             }
             Act::EndDrag => self.drags.vizir_drag = None,
@@ -722,7 +729,7 @@ impl App {
     /// a pasted lane, a placement tool, the rectangle zoom, a visor's new place.
     pub(super) fn press_input(&self, inp: &LaneInput, grip_pressed: bool, actions: &mut Vec<Act>) {
         let LaneInput { lv, resp, menu_busy, hot, shift, ctrl, pressed_l, pressed_r, press_pos, .. } = *inp;
-        let LaneFrame { doc, ref rows, ref tops, ref ranges, ref vranges, .. } = lv.fr;
+        let LaneFrame { doc, ref rows, ref tops, ref ranges, .. } = lv.fr;
         let geo = lv.fr.geo();
         if !menu_busy && (pressed_l || pressed_r) && !grip_pressed {
             if let Some(pos) = press_pos.filter(|p| inp.in_view(*p) && resp.hovered()) {
@@ -796,8 +803,9 @@ impl App {
                                 }
                             }
                         } else if shift {
-                            if let Some((ch, v)) = hviz_at(doc, pos.y, &geo, vranges) {
-                                actions.push(Act::SetH(usize::from(pressed_r), ch, v));
+                            let j = usize::from(pressed_r);
+                            if let Some((ch, v, on)) = inp.h_place(j, pos, self.bind_visors) {
+                                actions.extend([Act::SetH(j, ch, v), Act::Snapped(on)]);
                             }
                         } else if pressed_l && self.drags.rect_zoom == RectZoom::Armed {
                             // The rectangle zoom armed: the press on an analog lane starts the
@@ -807,7 +815,9 @@ impl App {
                             }
                         } else if hot.is_none() {
                             // No visor under a selected element.
-                            actions.push(Act::PlaceV(usize::from(pressed_r), k));
+                            let v = usize::from(pressed_r);
+                            let (k, on) = inp.v_place(v, pos.x);
+                            actions.extend([Act::PlaceV(v, k), Act::Snapped(on)]);
                         }
                     }
                 }
@@ -820,8 +830,8 @@ impl App {
     pub(super) fn drag_input(&self, ui: &egui::Ui, painter: &egui::Painter, inp: &LaneInput, actions: &mut Vec<Act>) {
         let LaneInput { lv, own, .. } = *inp;
         let client = lv.client;
-        let LaneFrame { doc, f, left, right: plot_right, plot_bottom, ref rows, ref tops, ref ranges, ref vranges, .. } = lv.fr;
-        let (geo, lw) = (lv.fr.geo(), g::line_w());
+        let LaneFrame { doc, f, left, right: plot_right, plot_bottom, ref rows, ref tops, ref ranges, .. } = lv.fr;
+        let lw = g::line_w();
         if let (RectZoom::Dragging { chan, x, y0, .. }, Some(pos), true) = (self.drags.rect_zoom, ui.input(|i| i.pointer.interact_pos()), own) {
             if let Some(li) = rows.iter().position(|r| r.has(Lane::Analog(chan))) {
                 let (top, h) = (tops[li], rows[li].h);
@@ -863,11 +873,23 @@ impl App {
         }
         if let (Some(drag), Some(pos), true) = (self.drags.vizir_drag, ui.input(|i| i.pointer.interact_pos()), own) {
             if ui.input(|i| i.pointer.primary_down()) {
+                // A visor taken and not moved does not jump: it may have been put beside a change or a peak on purpose.
+                let still = self.drags.vizir_from.is_some_and(|at| within_click(pos, at));
+                if !still && self.drags.vizir_from.is_some() {
+                    actions.push(Act::VizirLeft);
+                }
                 match drag {
-                    VizDrag::V(k) => actions.push(Act::MoveV(k, lv.sample_at(pos.x.clamp(left, plot_right.max(left))))),
+                    VizDrag::V(v) => {
+                        let (k, on) = inp.v_place(v, pos.x.clamp(left, plot_right.max(left)));
+                        if !(still && on.is_some()) {
+                            actions.extend([Act::MoveV(v, k), Act::Snapped(on)]);
+                        }
+                    }
+                    VizDrag::H(_) if still && self.bind_visors => {}
                     VizDrag::H(j) => {
-                        if let Some((ch, v)) = hviz_at(doc, pos.y.clamp(client.top(), (plot_bottom - 1.0).max(client.top())), &geo, vranges) {
-                            actions.push(Act::SetH(j, ch, v));
+                        let at = Pos2::new(pos.x, pos.y.clamp(client.top(), (plot_bottom - 1.0).max(client.top())));
+                        if let Some((ch, v, on)) = inp.h_place(j, at, self.bind_visors) {
+                            actions.extend([Act::SetH(j, ch, v), Act::Snapped(on)]);
                         }
                     }
                 }
