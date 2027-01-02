@@ -124,7 +124,19 @@ Drawings: [ribbon and tabs](2027-01-01-marks-menus-ribbon/ribbon-and-tabs.png), 
 
 ## 8. The zoom (#358)
 
-The maintainer, 2027-01-01: «прямокутне збільшення прибирай я розкажу як хочу зробити зум». The rectangle zoom of the lanes goes with the new menu; what comes instead is theirs to describe. The diagrams' zoom by a right drag is not meant **(C)**.
+Drawing: [the time by Ctrl + the right button](2027-01-01-marks-menus-ribbon/zoom-time.svg). Described by the maintainer on 2027-01-02, after the lanes' rectangle zoom was dropped (2027-01-01).
+
+- **Ctrl held, the right button pressed in the plot and dragged sideways** selects a stretch of time, either way: a light blue band with two edges over all lanes, stronger on the lane where the button was pressed. No arrows, no duration.
+- **Released**, the stretch fills the whole width of the plot, in all channels; heights and visors stay as they are. Any scale can come out of it, not only today's powers of two; Ctrl + wheel goes on from there, and it is saved as the scale is today.
+- Nothing more: no way back by a click, no Esc (the maintainer). A press without a drag does nothing, and with Ctrl the right button no longer places В2 **(C)**. A closest limit, so that a few samples always stay in view **(C)**.
+- The diagrams' zoom by a right drag is not meant.
+
+## 9. Everything in view on the planes (#699)
+
+Drawing: [the button, before and after](2027-01-01-marks-menus-ribbon/fit-locus.png). The maintainer, 2027-01-02.
+
+- **A button** under the circle and the differential diagram, the first one, before «−» and «+»: the whole locus and, when they are shown, the whole characteristics come into the visible plane, with a small margin. It makes the plane smaller as well as larger.
+- What is drawn counts: with «Між візирами» the part between the visors. Points where the impedance is not defined do not count **(C)**, or one of them would shrink the locus to a dot.
 
 ## Constraints
 
@@ -138,7 +150,7 @@ UNIT: each rule above, with the `.set` round trips and undo; a model test for ma
 
 ## Open
 
-1. **The zoom** (section 8): waits for the maintainer's description.
+Nothing.
 
 ## Answers for the builder
 
