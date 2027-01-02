@@ -212,6 +212,10 @@ fn a_file_menu_higher_than_the_window_scrolls() {
         let menu = file_menu(&w);
         assert!(menu.top() > 100.0 && menu.bottom() <= 800.0, "{menu:?}");
         assert!(shown_at(&w, first).is_some() && shown_at(&w, last).is_none(), "{:?}", shown_at(&w, last));
+        // A row that is scrolled away has its keytip's letter, and no tip drawn somewhere else.
+        let tips: Vec<(keytips::Target, Rect)> = w.app.geo.kt_rects.iter().map(|t| (t.0, t.1)).collect();
+        assert!(tips.iter().all(|(t, r)| !r.is_positive() || *t == keytips::Target::AppButton || menu.contains_rect(*r)), "{tips:?}");
+        assert!(tips.iter().any(|(t, r)| *t == keytips::Target::Extras && !r.is_positive()));
         // The wheel over the left column.
         let over = Pos2::new(menu.left() + 100.0, menu.center().y);
         w.run(vec![egui::Event::PointerMoved(over)]);
