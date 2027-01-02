@@ -108,8 +108,15 @@ pub(super) fn key(h: &mut Harness, key: egui::Key) {
     h.frame(vec![]);
 }
 
-pub(super) fn keys(h: &Harness) -> MenuKeys {
-    h.ctx.data(|d| d.get_temp::<MenuKeys>(menu_keys_id())).expect("the menu's keys")
+/// Where the keys are in the open menu.
+pub(super) fn keys(h: &Harness) -> crate::widgets::panel::keys::Keys {
+    let id = lane_menu_id(h.app.lane_menu.expect("a menu is open").serial);
+    h.ctx.data(|d| d.get_temp::<crate::widgets::panel::Open>(id)).expect("the menu's keys").keys
+}
+
+/// The middles of the ticks and dots of the open menu's checked rows that have no image.
+pub(super) fn marks(h: &Harness) -> Vec<Pos2> {
+    crate::widgets::panel::marks(&h.ctx, lane_menu_id(h.app.lane_menu.expect("a menu is open").serial), &h.shapes)
 }
 
 /// The analog channel the open menu is about.

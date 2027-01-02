@@ -4,10 +4,10 @@ use super::*;
 use super::harness::*;
 use crate::app::Command;
 use crate::testkit::{demo_app, event};
+use crate::widgets::panel::{keys::Spot, Act, PanelRow};
 
-/// The menu rows: a checked item's `checked` box in the column (its
-/// image in it, or a tick / bullet without one), none for an unchecked
-/// one.
+/// The menu rows: a checked item without an image has its tick or dot, one with an image that image in the `checked` box;
+/// an unchecked one neither.
 #[test]
 fn menu_rows_tick_only_checked_items() {
     let mut h = Harness::new();
@@ -15,15 +15,13 @@ fn menu_rows_tick_only_checked_items() {
     h.app.active_doc_mut().unwrap().chans[0].on_vector = true;
     let top = h.row(0);
     h.button(top, egui::PointerButton::Secondary);
-    assert!(h.app.lane_menu.is_some());
-    let texts: Vec<String> = h.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
-    assert!(texts.iter().any(|t| *t == tr("cmenu-invert")));
-    let before = |mark: &str, label: &str| texts.windows(2).any(|w| w[0] == mark && w[1] == label);
-    assert!(before("•", &tr("cmenu-on-vector")), "SetRadio: a bullet");
-    assert_eq!(texts.iter().filter(|t| *t == "✓").count(), 0, "items with an image show it, not a tick");
-    // The menu's own boxes (the header's selected fill and checked toggle face lie inside the lane panel's clip).
-    let boxes = h.shapes.iter().filter(|c| c.clip_rect.min == Pos2::ZERO && crate::outline::read(&c.shape).is_some_and(|b| b.1 == crate::theme::CHECKED)).count();
-    assert_eq!(boxes, 3, "Invert, Instantaneous values and the vector flag");
+    assert!(text_at(&h, &tr("cmenu-invert")).is_some());
+    let vector = text_at(&h, &tr("cmenu-on-vector")).unwrap();
+    let marks = marks(&h);
+    assert!(marks.len() == 1 && (marks[0].y - vector.y).abs() < 3.0, "the vector flag's dot: {marks:?}");
+    // The menu's own boxes (the header's selected fill and checked toggle face lie outside it).
+    let boxes = h.shapes.iter().filter_map(|c| crate::outline::read(&c.shape)).filter(|b| b.1 == crate::theme::CHECKED && h.menu_rect().contains_rect(b.0)).count();
+    assert_eq!(boxes, 2, "Invert and Instantaneous values");
 }
 
 /// The view's menus follow the keyboard as a Win32 popup: ↓ lands on
@@ -211,7 +209,6 @@ fn several_diagrams_make_the_show_on_item_a_submenu() {
         // The other two types have one diagram: still one item.
         assert!(text_at(&h, &tr("cmenu-on-circle")).is_some() && text_at(&h, &first).is_none(), "{lang}: the list is closed");
         let parent = text_at(&h, &label).unwrap_or_else(|| panic!("{lang}: the item"));
-        let shown = |h: &Harness| h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Text(t) if t.galley.text() == "•" || t.galley.text() == "✓")).count();
         // Hovering the item opens the list: both diagrams by name, none checked yet.
         for _ in 0..3 {
             h.frame(vec![egui::Event::PointerMoved(parent)]);
@@ -219,7 +216,7 @@ fn several_diagrams_make_the_show_on_item_a_submenu() {
         let (a, b) = (text_at(&h, &first).unwrap_or_else(|| panic!("{lang}: {first} listed")), text_at(&h, &second).unwrap_or_else(|| panic!("{lang}: {second} listed")));
         assert!(b.y > a.y, "{lang}: in order");
         let flag0 = h.doc().chans[match h.app.active_doc().unwrap().selected_analog()[..] { [i] => i, _ => unreachable!() }].on_vector;
-        assert_eq!(shown(&h), usize::from(flag0), "{lang}: the first's check is the record's flag, the copy's is clear");
+        assert_eq!(marks(&h).len(), usize::from(flag0), "{lang}: the first's check is the record's flag, the copy's is clear");
         let modified = h.doc().set.modified;
         // Pick the copy: only its own choice, the record's flag and modified mark stay.
         h.frame(vec![egui::Event::PointerMoved(b)]);
@@ -236,7 +233,7 @@ fn several_diagrams_make_the_show_on_item_a_submenu() {
             h.frame(vec![egui::Event::PointerMoved(parent)]);
         }
         let b = text_at(&h, &second).unwrap();
-        let checks: Vec<Pos2> = h.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == "✓").then_some(t.pos) } else { None }).collect();
+        let checks = marks(&h);
         assert!(checks.iter().any(|p| (p.y - b.y).abs() < 12.0), "{lang}: the copy's row has its check");
         // Pick the first: the record's flag flips, the copy keeps its choice.
         let a = text_at(&h, &first).unwrap();
@@ -298,7 +295,7 @@ fn the_name_submenu_formats_every_selected_channel() {
             h.frame(vec![egui::Event::PointerMoved(parent)]);
         }
         let bold = text_at(&h, &tr("cmenu-name-bold")).unwrap();
-        let checks: Vec<Pos2> = h.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == "✓").then_some(t.pos) } else { None }).collect();
+        let checks = marks(&h);
         assert!(checks.iter().any(|p| (p.y - bold.y).abs() < 12.0), "{lang}: bold checked");
         h.frame(vec![egui::Event::PointerMoved(bold)]);
         h.button(bold, egui::PointerButton::Primary);
@@ -338,27 +335,25 @@ fn the_submenu_takes_the_popup_keys() {
     open_channel_menu(&mut h);
     let (i, serial) = (selected(&h), h.doc().serial);
     let name = h.doc().osc.analog[i].id.clone();
-    let rows = keys(&h).enabled.len();
     // ↓ ↓: the vector item, the menu's second row; its list stays closed until a key opens it.
     key(&mut h, ArrowDown);
     key(&mut h, ArrowDown);
-    assert_eq!((keys(&h).hot, keys(&h).in_sub), (Some(1), false));
+    assert_eq!((keys(&h).hot, keys(&h).in_sub), (Some(Spot::row(1)), false));
     assert!(text_at(&h, &second).is_none());
     key(&mut h, ArrowRight);
-    assert_eq!((keys(&h).in_sub, keys(&h).sub_hot), (true, Some(0)), "→: in, the first row hot");
+    assert_eq!((keys(&h).in_sub, keys(&h).sub_hot), (true, Some(Spot::row(0))), "→: in, the first row hot");
     assert!(text_at(&h, &second).is_some(), "the list shows");
-    assert_eq!(keys(&h).enabled.len(), rows, "its rows are not the menu's");
     key(&mut h, ArrowDown);
-    assert_eq!((keys(&h).sub_hot, keys(&h).hot), (Some(1), Some(1)), "↓ in the list; the item stays hot");
+    assert_eq!((keys(&h).sub_hot, keys(&h).hot), (Some(Spot::row(1)), Some(Spot::row(1))), "↓ in the list; the item stays hot");
     key(&mut h, ArrowLeft);
     assert!(!keys(&h).in_sub && text_at(&h, &second).is_none(), "←: out, closed");
     key(&mut h, ArrowDown);
-    assert_eq!(keys(&h).hot, Some(2), "the menu's rows as before");
+    assert_eq!(keys(&h).hot, Some(Spot::row(2)), "the menu's rows as before");
     key(&mut h, ArrowUp);
     key(&mut h, Enter);
-    assert_eq!((keys(&h).in_sub, keys(&h).sub_hot), (true, Some(0)), "Enter on the item: in");
+    assert_eq!((keys(&h).in_sub, keys(&h).sub_hot), (true, Some(Spot::row(0))), "Enter on the item: in");
     key(&mut h, Escape);
-    assert!(!keys(&h).in_sub && h.app.lane_menu.is_some(), "Esc: out of the list, the menu stays");
+    assert!(!keys(&h).in_sub && text_at(&h, &second).is_none() && h.app.lane_menu.is_some(), "Esc: out of the list, the menu stays");
     key(&mut h, Escape);
     assert!(h.app.lane_menu.is_none(), "a second Esc closes the menu");
     // Picked by the keys: the copy's row.
@@ -372,8 +367,8 @@ fn the_submenu_takes_the_popup_keys() {
     assert_eq!(h.doc().chans[i].on_vector, flag, "not the record's");
 }
 
-/// Review of #426, Minor 3: the submenu's window is forgotten when its menu closes by a press outside, and a menu
-/// never reads another menu's: a press where an old submenu was closes the new menu.
+/// Review of #426, Minor 3: the submenu is forgotten when its menu closes by a press outside: a press where it was closes
+/// the next menu.
 #[test]
 fn a_closed_menus_submenu_is_forgotten() {
     let _g = crate::i18n::isolate();
@@ -386,19 +381,16 @@ fn a_closed_menus_submenu_is_forgotten() {
     for k in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowRight] {
         key(&mut h, k);
     }
-    let (old, sub) = h.ctx.data(|d| d.get_temp::<(u64, Rect)>(sub_rect_id())).expect("the open list's window");
-    // A press there closes the menu and forgets the list.
+    let area = crate::widgets::panel::sub_area(lane_menu_id(h.app.lane_menu.unwrap().serial));
+    let sub = h.ctx.memory(|m| m.area_rect(area)).expect("the open list");
+    // A press outside both closes them.
     let ev = |pressed| event::primary(far, pressed);
     h.frame(vec![ev(true)]);
     h.frame(vec![ev(false)]);
     h.frame(vec![]);
     assert!(h.app.lane_menu.is_none());
-    assert!(h.ctx.data(|d| d.get_temp::<(u64, Rect)>(sub_rect_id())).is_none(), "forgotten");
-    // An old menu's list left behind: the next menu does not take it for its own.
-    h.ctx.data_mut(|d| d.insert_temp(sub_rect_id(), (old, sub)));
     h.button(h.row(li), egui::PointerButton::Secondary);
-    assert!(h.app.lane_menu.is_some_and(|m| m.serial != old));
-    assert!(!h.menu_rect().contains(sub.center()));
+    assert!(h.app.lane_menu.is_some() && !h.menu_rect().contains(sub.center()));
     h.button(sub.center(), egui::PointerButton::Primary);
     assert!(h.app.lane_menu.is_none(), "a press where the old list was is outside the new menu");
 }
@@ -433,7 +425,7 @@ fn the_submenu_follows_a_renumber() {
         let (one, two) = (crate::views::pane_name(PaneId::VECTOR), crate::views::pane_name(v2));
         assert!(text_at(&h, &crate::views::pane_name(v3)).is_none(), "{lang}: two rows, no «… 3»");
         let (a, b) = (text_at(&h, &one).expect("№1 listed"), text_at(&h, &two).expect("№2 listed"));
-        let checks: Vec<Pos2> = h.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == "✓").then_some(t.pos) } else { None }).collect();
+        let checks = marks(&h);
         assert!(checks.len() == 1 && (checks[0].y - a.y).abs() < 12.0, "{lang}: only №1's row checked");
         h.frame(vec![egui::Event::PointerMoved(b)]);
         h.button(b, egui::PointerButton::Primary);
@@ -535,15 +527,18 @@ fn the_menus_hide_takes_every_selected_channel_of_any_kind() {
     assert!(failed.is_empty(), "(selected, still there, still selected): {failed:#?}");
 }
 
-/// #628: an item of the channel menu that does nothing to what is selected is off. (By the keyboard's list of the
-/// menu's rows.)
+/// #628: an item of the channel menu that does nothing to what is selected is off.
 #[test]
 fn the_channel_menus_items_are_off_where_they_do_nothing() {
+    let item = |h: &Harness, key: &str| -> (bool, bool) {
+        let rows = h.app.lane_menu_rows(h.app.active.unwrap(), LaneMenuKind::Channels);
+        let row = rows.iter().find_map(|r| if let PanelRow::Item(i) = r { (i.label == tr(key)).then_some((i.on, matches!(i.act, Act::Open(_)))) } else { None });
+        row.unwrap_or_else(|| panic!("{key} is in the menu"))
+    };
     let on = |h: &Harness, first: &str, n: usize| -> Vec<bool> {
-        let k: MenuKeys = h.ctx.data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
         let of = ["cmenu-on-freq", "cmenu-on-vector", "cmenu-on-circle", "cmenu-adc", "cmenu-hide", "cmenu-instant", "cmenu-rms", "cmenu-h1", "cmenu-invert", "cmenu-remove-dc", "cmenu-reset-zoom"];
         let at = of.iter().position(|&r| r == first).unwrap();
-        k.enabled[at..at + n].to_vec()
+        of[at..at + n].iter().map(|key| item(h, key).0).collect()
     };
     let open_with = |kind: &str, copies: usize| {
         let mut h = Harness::new();
@@ -574,8 +569,7 @@ fn the_channel_menus_items_are_off_where_they_do_nothing() {
         }
         // The list of several diagrams of a type.
         let h = open_with(kind, 1);
-        let k: MenuKeys = h.ctx.data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
-        assert_eq!(k.subs.iter().find(|s| s.1 == 1).map(|s| s.2), Some(curves), "{kind}: the vector diagrams");
+        assert_eq!(item(&h, "cmenu-on-vector"), (curves, true), "{kind}: the vector diagrams");
     }
 }
 

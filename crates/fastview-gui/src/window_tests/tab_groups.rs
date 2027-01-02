@@ -442,9 +442,10 @@ fn the_time_axis_menu_ticks_its_own_documents_unit_and_grid() {
                     _ => None,
                 })
                 .collect();
+            let marks = crate::widgets::panel::marks(&w.ctx, lanes::lane_menu_id(w.app.lane_menu.expect("open").serial), &shapes);
             let ticked = |label: &str| {
                 let row = texts.iter().find(|t| t.0 == crate::i18n::tr(label)).unwrap_or_else(|| panic!("{case}: the row {label}")).1;
-                texts.iter().any(|t| (t.0 == "•" || t.0 == "✓") && (t.1.center().y - row.center().y).abs() < 4.0)
+                marks.iter().any(|m| (m.y - row.center().y).abs() < 4.0)
             };
             for u in ["rmenu-microseconds", "rmenu-milliseconds", "rmenu-seconds", "rmenu-absolute", "rmenu-samples"] {
                 assert_eq!(ticked(u), u == unit, "{case}: document {i}, {u}");
