@@ -31,8 +31,6 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
 - **A merge of more than about 4 GiB is refused**, whatever the computer has: about four and a half million samples with 8
   analog and 16 discrete channels, a million with 32 and 128 ([#527](https://github.com/dmytrobsp/fastview-rea/issues/527)). A computed channel with an angle
   counts as three channels in it.
-- **Save As of a long record** takes some seconds without showing its progress and holds several copies of the record in memory
-  ([#596](https://github.com/dmytrobsp/fastview-rea/issues/596)).
 - **Impedances in a new oscillogram.** Written as one channel, an impedance has its curve in the file and its formula in the `.set`:
   without the `.set`, and in other programs, the circle diagram cannot show it rightly. In a file of
   BINARY or ASCII data an impedance is kept up to a limit that the program finds for each channel, never under 100 Ohm: larger
@@ -40,6 +38,10 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
   Save As offers FLOAT32 for such a record, which keeps them all ([#616](https://github.com/dmytrobsp/fastview-rea/issues/616)).
   Copied into another record such a
   channel has no angle there ([#574](https://github.com/dmytrobsp/fastview-rea/issues/574)).
+- **The angle of a vector channel in a merged record** is worked out by its formula at the new times, where the curve is taken from
+  the samples. At some samples, where the value changes fast or is hardly more than rounding, it can be another angle than before the
+  save; where the formula is more than a quarter off the curve there is none
+  ([#710](https://github.com/dmytrobsp/fastview-rea/issues/710)).
 - **Save As in another standard or data format** ([#624](https://github.com/dmytrobsp/fastview-rea/issues/624)). FLOAT32 has about 7
   significant digits, so an ASCII sample with more is rounded. Revision 1991 has no transformer ratios, no mark for missing samples
   and no time zone. Where the currents and voltages of a vector channel are rounded by more than about 5 %, its angle is not kept;
@@ -53,7 +55,9 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
   not know `rec.cfg.set` and `rec.cff.set`, where the second of the two has its settings; what they save into `rec.set` still
   says that it is the first one's. A record they save under the same name in another folder as the other type (`rec.cfg` as
   `rec.cff`) carries that note too, and a newer version opens it without its settings
-  ([#650](https://github.com/dmytrobsp/fastview-rea/issues/650)).
+  ([#650](https://github.com/dmytrobsp/fastview-rea/issues/650)). So does one saved under another name: where `b.cfg` and `b.cff`
+  are both in the folder, a newer version goes by the kind of file that the note names, and may take the settings of the one for
+  the other's ([#689](https://github.com/dmytrobsp/fastview-rea/issues/689)).
 - **Very long records and other readers.** A reader that keeps time stamps in 32 bits may not read an ASCII record past 71
   minutes (4.3 s in nanoseconds): CASTOR raises `timemult` only past the standard's 10 characters. Revision 1991 has no
   `timemult`, and a BINARY record has the low 32 bits of each stamp: without a whole rate CASTOR counts them on, but cannot
