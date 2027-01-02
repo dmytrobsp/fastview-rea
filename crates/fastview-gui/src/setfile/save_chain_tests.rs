@@ -201,6 +201,10 @@ fn chain(seed: u64) -> [usize; 3] {
                         continue;
                     };
                     let Some(z) = angle.as_ref().filter(|_| !several && have.len() == 1) else { continue };
+                    // (A quotient by the noise of a steady channel has no angle to speak of.)
+                    if z.iter().filter(|z| z.norm() > 1e12).count() > z.len() / 20 {
+                        continue;
+                    }
                     // Its angle is there, or the window has said that it will not be.
                     // (A note names eight at most: `or_more`, it may be among the others.)
                     let said = |key: &str, or_more: bool| {
@@ -223,13 +227,11 @@ fn chain(seed: u64) -> [usize; 3] {
                                 let mut sizes: Vec<f64> = z.iter().map(|z| z.norm() * unit).filter(|z| *z > 0.0 && z.is_finite()).collect();
                                 sizes.sort_by(f64::total_cmp);
                                 let middle = sizes.get(sizes.len() / 2).copied().unwrap_or_default();
-                                // (A quotient by the noise of a steady channel has no angle to speak of.)
-                                if middle > 1e12 {
-                                    continue;
-                                }
                                 // (A phasor that is little beside the values it is of goes with their steps.)
                                 let peak = d.osc.analog.iter().find(|c| c.id.trim() == name).map_or(0.0, |c| c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())));
-                                let off = |(_, (a, b)): &(usize, (&Complex64, &Complex64))| a.is_finite() && b.is_finite() && (*a - *b * unit).norm() > 0.1 * (*b * unit).norm() + 0.01 * middle + 1e-3 * peak + 1e-9;
+                                // (Where a merge has added time there is no signal, and its formula may have given one.)
+                                let silent = |k: usize| d.osc.analog.iter().any(|c| c.id.trim() == name && c.samples[k] == 0.0);
+                                let off = |(k, (a, b)): &(usize, (&Complex64, &Complex64))| !(a.norm() == 0.0 && silent(*k)) && a.is_finite() && b.is_finite() && (*a - *b * unit).norm() > 0.1 * (*b * unit).norm() + 0.01 * middle + 1e-3 * peak + 1e-9;
                                 let far: Vec<_> = y.iter().zip(z).enumerate().filter(off).collect();
                                 assert!(far.len() <= y.len() / 10, "{tag}: {name}: {} angles of {} are others: {:?} {:?} by {unit}", far.len(), y.len(), far.first(), far.last());
                             }

@@ -44,7 +44,7 @@ impl Ohms {
     /// The least and the largest value of each window of a period in which it is steady, with the window's first sample.
     fn steady(&self) -> impl Iterator<Item = (usize, f64, f64)> + '_ {
         let ends = |w: &[f64]| w.iter().fold((f64::INFINITY, 0.0f64), |(a, b), &v| if v.is_finite() { (a.min(v), b.max(v)) } else { (0.0, 0.0) });
-        self.levels.windows(self.period).enumerate().map(move |(k, w)| (k, ends(w))).filter(|(_, (a, b))| *a > 0.0 && *b <= 1.2 * a).map(|(k, (a, b))| (k, a, b))
+        self.levels.windows(self.period).enumerate().map(move |(k, w)| (k, ends(w))).filter(|(_, (a, b))| *a > 1e-12 && *b <= 1.2 * a).map(|(k, (a, b))| (k, a, b))
     }
 
     /// The smallest level that lasts a period.
