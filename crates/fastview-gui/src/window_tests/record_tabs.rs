@@ -112,23 +112,34 @@ fn record_tabs_are_28_high_and_as_wide_as_their_names() {
     }
 }
 
-/// The names of all tabs, those with numbers and those without, the front one in its semibold too, stand on one line to the
-/// pixel, about 18.5 down as drawn: a name does not move up or down when its tab comes to the front.
+/// The names of all tabs, those with numbers and those without, the front one in its semibold, the ones shrunk or cut where more
+/// are open than fit, stand on one line to the pixel, about 18.5 down as drawn: a name does not move up or down when its tab
+/// comes to the front or the row fills.
 #[test]
 fn all_names_stand_on_one_line() {
+    let few = ["rec_07.cfg", "front.cfg", "demo_fault.cfg", "Т-1 диф.cfg", "запис.cff"];
+    // Names of every length from whole to cut: in a full row each is shrunk by another part.
+    let many: Vec<String> = (0..14).map(|k| format!("{}{}.cfg", "запис".chars().cycle().take(k % 7).collect::<String>(), if k % 2 == 0 { k.to_string() } else { "Л".into() })).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
     for d in [96, 120, 144, 168, 192] {
         dpi::with_dpi(d, || {
             let mut line = None;
-            for front in 0..5 {
-                let mut w = named(&["rec_07.cfg", "front.cfg", "demo_fault.cfg", "Т-1 диф.cfg", "запис.cff"], front);
-                let tabs = w.app.geo.doc_tab_rects.clone();
-                let feet: Vec<f32> = tabs.into_iter().map(|r| {
-                    let t = drawn_name(&mut w, r);
-                    t.pos.y + crate::widgets::text::baseline(&w.ctx, &t.galley) - r.top()
-                }).collect();
-                let line = *line.get_or_insert(feet[0]);
-                assert!((line - 18.5 * dpi::k()).abs() < 1.5 && feet.iter().all(|f| *f == line), "{d} dpi, {front} in front: {feet:?}, {line}");
+            let mut sizes = std::collections::BTreeSet::new();
+            for (names, fronts) in [(&few[..], 0..few.len()), (&many[..], 0..many.len())] {
+                for front in fronts {
+                    let mut w = named(names, front);
+                    let tabs: Vec<Rect> = w.app.geo.doc_tab_rects.iter().copied().filter(|r| r.width() > 0.0).collect();
+                    for r in tabs {
+                        let t = drawn_name(&mut w, r);
+                        sizes.insert(t.galley.job.sections[0].format.font_id.size.to_bits());
+                        let foot = t.pos.y + crate::widgets::text::baseline(&w.ctx, &t.galley) - r.top();
+                        let line = *line.get_or_insert(foot);
+                        assert!((line - 18.5 * dpi::k()).abs() < 1.5, "{d} dpi: {line}");
+                        assert_eq!(foot, line, "{d} dpi, {} names, {front} in front: {}", names.len(), t.galley.text());
+                    }
+                }
             }
+            assert!(sizes.len() > 2, "{d} dpi: shrunk names among them");
         });
     }
 }

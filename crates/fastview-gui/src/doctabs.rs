@@ -171,7 +171,8 @@ impl App {
             let room = (w - if crossed { dpi::s(TAB_PAD) } else { dpi::s(NAME_LEFT) + dpi::s(NAME_RIGHT) }).max(0.0);
             let fitted = i18n::fit_with(|t, s| name_line(&ctx, t, s, front, pal.text).size().x, title, size, room);
             let name = name_line(&ctx, &fitted.text, fitted.size, front, if front { pal.text } else { pal.icon });
-            let name_up = text::baseline(&ctx, &name) - text::line_under_middle(&ctx, fitted.size);
+            // (On the line of a whole name, a shrunk one too.)
+            let name_up = text::baseline(&ctx, &name) - text::line_under_middle(&ctx, size);
             let cross = crossed.then(|| {
                 let mid = egui::pos2(rect.right() - dpi::s(CROSS_RIGHT), strip.top() + dpi::s(TAB_MID));
                 let hit = egui::Rect::from_center_size(mid, egui::Vec2::splat(dpi::s(CROSS_BOX)));
