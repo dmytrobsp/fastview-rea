@@ -1315,6 +1315,15 @@ leap-second-deleted = Вилучено в цьому записі
 
 leap-second-unknown = Джерело часу про неї не повідомляє
 
+# How much later than its row each channel is sampled: from $least to $most µs (-signed where $least is below 0, -one where they are
+# the same), $value where all channels have that; then, after a semicolon, $count channels whose number is too large to be one.
+fileparams-skew = Зсув часу каналів:
+fileparams-skew-range = { $least }–{ $most } мкс
+fileparams-skew-signed = від { $least } до { $most } мкс
+fileparams-skew-one = { $most } мкс
+fileparams-skew-alike = { $value } мкс у всіх каналах, кутів не змінює
+fileparams-skew-left = не враховано: { $count } (понад період мережі)
+
 fileparams-duration = Тривалість:
 
 fileparams-duration-value = { $duration } с

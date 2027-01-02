@@ -187,6 +187,26 @@ pub fn duration_text(osc: &comtrade::Oscillogram) -> String {
     tr_args("fileparams-duration-value", &[("duration", fvb_core::views::fmt_g(osc.duration()).into())])
 }
 
+/// «Зсув часу каналів»: the skews of the analog channels, from the least to the largest, and how many of them are damaged numbers,
+/// which do not count ([`comtrade::Oscillogram::counted_skew_us`]); `None` where no channel has one.
+pub fn skew_text(osc: &comtrade::Oscillogram) -> Option<String> {
+    let skews = || osc.analog.iter().map(|c| c.skew);
+    if skews().all(|s| s == 0.0) {
+        return None;
+    }
+    let text = |v: f64| crate::i18n::Arg::from(fvb_core::views::fmt_gp(v, 6).replace('-', "−"));
+    if skews().all(|s| s == osc.common_skew) {
+        return Some(tr_args("fileparams-skew-alike", &[("value", text(osc.common_skew))]));
+    }
+    let left = |i: usize| osc.analog[i].skew != osc.common_skew && osc.counted_skew_us(i) == 0.0;
+    let (least, most) = skews().enumerate().filter(|(i, _)| !left(*i)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (_, s)| (a.min(s), b.max(s)));
+    let key = if least < 0.0 && most != least { "fileparams-skew-signed" } else if most != least { "fileparams-skew-range" } else { "fileparams-skew-one" };
+    let range = (least.is_finite() && (least, most) != (0.0, 0.0)).then(|| tr_args(key, &[("least", text(least)), ("most", text(most))]));
+    let count = (0..osc.analog.len()).filter(|i| left(*i)).count();
+    let not = (count > 0).then(|| tr_args("fileparams-skew-left", &[("count", count.into())]));
+    Some(range.into_iter().chain(not).collect::<Vec<_>>().join("; "))
+}
+
 /// The bar's / dialog's start and trigger texts.
 pub fn stamp_texts(osc: &comtrade::Oscillogram, utc: bool) -> (String, String) {
     let s = &osc.stamps;
@@ -987,10 +1007,12 @@ impl App {
                 let d = &self.docs[ai];
                 let o = &d.osc;
                 let (start, trig) = stamp_texts(o, utc);
-                // What the file says of its clock: a row each, where it says something, between the trigger and the duration.
+                // What the file says of its clock and of the channels' skew: a row each, where it says something, between the trigger
+                // and the duration.
                 let clock = [
                     ("fileparams-time-quality", comtrade::time_quality_text(&o.stamps.tmq_code, &crate::i18n::tr_with)),
                     ("fileparams-leap-second", comtrade::leap_second_text(&o.stamps.leapsec, &crate::i18n::tr_with)),
+                    ("fileparams-skew", skew_text(o)),
                 ];
                 let clock: Vec<_> = clock.into_iter().filter_map(|(key, text)| Some((key, text?))).collect();
                 let more = 18 * clock.len() as i32;

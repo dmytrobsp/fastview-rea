@@ -77,6 +77,7 @@ between two channels 200 µs apart was 3.6° off. Now it is counted ([#467](http
 - **What has no angle stays**: the samples, RMS, the size of a harmonic, the mean, `fault:`, the numbers at the visor, the CSV.
 - **The curve** is drawn at the times the samples were taken, where that is half a pixel or more at the zoom; the numbers at the
   visor are those of the row all the same. So is a pasted channel's.
+- **«Параметри файлу»** says the skews, from the least to the largest, where a channel has one, and which do not count.
 - **An instantaneous formula** (`Ua-Ub`) is over the samples of a row as they are, and its curve stands at the time of the row:
   where its channels have other skews its samples, and the RMS over them, are of moments that much apart. Its phasor is worked
   out from the phasors, and is right.

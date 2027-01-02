@@ -1317,6 +1317,15 @@ leap-second-deleted = Deleted in this record
 
 leap-second-unknown = The time source does not report it
 
+# How much later than its row each channel is sampled: from $least to $most µs (-signed where $least is below 0, -one where they are
+# the same), $value where all channels have that; then, after a semicolon, $count channels whose number is too large to be one.
+fileparams-skew = Channels' time skew:
+fileparams-skew-range = { $least }–{ $most } µs
+fileparams-skew-signed = from { $least } to { $most } µs
+fileparams-skew-one = { $most } µs
+fileparams-skew-alike = { $value } µs in all channels, no angle changes
+fileparams-skew-left = not counted: { $count } (over a network period)
+
 fileparams-duration = Duration:
 
 fileparams-duration-value = { $duration } s

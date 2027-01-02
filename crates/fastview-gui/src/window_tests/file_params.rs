@@ -107,3 +107,42 @@ fn the_correction_is_off_for_several_rates() {
         assert_eq!((w.app.docs[0].osc.freq_sel, w.app.docs[0].set.modified), (1, false), "{lines:?}: what is stored stays");
     }
 }
+
+/// The skews of the channels, where there are some: from the least to the largest, and what of them does not count, and why.
+#[test]
+fn the_skew_of_the_channels_is_said() {
+    let doc = |skews: &[f64]| {
+        let mut cfg = format!("S,D,1999\n{0},{0}A,0D\n", skews.len());
+        for (i, s) in skews.iter().enumerate() {
+            cfg += &format!("{},U{i},,,V,1,0,{s},-99999,99999,1,1,S\n", i + 1);
+        }
+        cfg += "50\n1\n1000,100\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n";
+        let dat: String = (0..100).map(|k| format!("{},{}{}\n", k + 1, k * 1000, ",5".repeat(skews.len()))).collect();
+        Doc::new(parse(&cfg, dat.as_bytes()).unwrap(), "rec".into())
+    };
+    let say = |skews: &[f64]| value(&texts(&mut opened(doc(skews))), "fileparams-skew");
+    for (skews, uk, en) in [
+        (&[0.0, 0.0][..], None, None),
+        (&[0.0, 200.0, 500.0], Some("0–500 мкс"), Some("0–500 µs")),
+        (&[-40.5, 200.0], Some("від −40.5 до 200 мкс"), Some("from −40.5 to 200 µs")),
+        (&[125.0, 125.0], Some("125 мкс у всіх каналах, кутів не змінює"), Some("125 µs in all channels, no angle changes")),
+        (&[0.0, 50.0, 2e6, 1e300], Some("0–50 мкс; не враховано: 2 (понад період мережі)"), Some("0–50 µs; not counted: 2 (over a network period)")),
+        (&[0.0, 2e6], Some("не враховано: 1 (понад період мережі)"), Some("not counted: 1 (over a network period)")),
+    ] {
+        assert_eq!(say(skews).as_deref(), uk, "{skews:?}");
+        let _own = i18n::isolate();
+        assert!(i18n::set_language("en"));
+        assert_eq!(say(skews).as_deref(), en, "{skews:?}");
+    }
+    // With the rows of the clock each has its place, and the longest text ends within the window.
+    let mut d = doc(&[-1234.567, 50.0, 2e6]);
+    (d.osc.stamps.tmq_code, d.osc.stamps.leapsec) = ("5".into(), "3".into());
+    let mut w = opened(d);
+    let all = texts(&mut w);
+    let rows = ["fileparams-trigger", "fileparams-time-quality", "fileparams-leap-second", "fileparams-skew", "fileparams-duration", "fileparams-encoding", "btn-close"];
+    let at = |k: &str| all.iter().find(|t| t.1 == i18n::tr(k)).unwrap_or_else(|| panic!("{k}")).0;
+    assert!(rows.windows(2).all(|w| at(w[1]).center().y - at(w[0]).center().y > 15.0));
+    let long = all.iter().find(|t| t.1.contains("не враховано")).unwrap();
+    // (The values have 216 dialog units, 324 px.)
+    assert!(long.0.width() <= 324.0, "{long:?}");
+}
