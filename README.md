@@ -146,6 +146,7 @@ crates/
     views/dock_ui.rs        docking of the diagram panes
     views/outside.rs        diagram windows outside the main window
     widgets/       toolkit without the application: dialog window, controls, property grid, scroll bar, tree, text
+    widgets/panel/ menus and panels of rows, a submenu as the continuation of its menu, the keys in every menu
     dialogs.rs chandlg.rs recdlg.rs finder.rs quick_ui.rs merge_ui.rs
     persist.rs     settings (characteristics, View, MRU, language)
     window_tests/  tests of the whole window, by area

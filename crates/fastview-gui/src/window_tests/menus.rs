@@ -175,6 +175,137 @@ fn app_menu_is_two_columns_and_shows_print_items_on_the_right() {
     assert!(w.app.page_setup_is_up(), "page setup opened from the right column");
 }
 
+/// The File menu open in a window of 1280 × 800 pixels at 150 %, which is lower than the menu (#716).
+fn low_window_with_the_file_menu() -> Win {
+    let mut app = demo(&[]);
+    app.mru = (0..10).map(|k| format!("/data/r{k}.cfg").into()).collect();
+    let mut w = Win::over(app);
+    w.size = Vec2::new(1280.0, 800.0);
+    w.idle(3);
+    let ctx = w.ctx.clone();
+    w.app.kt_menu(&ctx, true);
+    w.idle(3);
+    w
+}
+
+fn file_menu(w: &Win) -> Rect {
+    let of = |m: &egui::Memory| {
+        let ids = m.areas().visible_layer_ids();
+        ids.iter().filter(|l| l.order == egui::Order::Foreground).filter_map(|l| m.area_rect(l.id)).max_by(|a, b| a.area().total_cmp(&b.area()))
+    };
+    w.ctx.memory(of).expect("the menu is open")
+}
+
+/// Where `label` stands, when it is drawn whole inside its clip.
+fn shown_at(w: &Win, label: &str) -> Option<Pos2> {
+    w.shapes.iter().find_map(|c| if let egui::Shape::Text(t) = &c.shape { (t.galley.text() == label && c.clip_rect.contains_rect(Rect::from_min_size(t.pos, t.galley.size()))).then(|| t.pos + t.galley.size() / 2.0) } else { None })
+}
+
+/// #716: a File menu higher than the window is cut to it, and every row of both columns is in reach by the wheel, by the
+/// arrows at its ends and by the keys.
+#[test]
+fn a_file_menu_higher_than_the_window_scrolls() {
+    let _lang = i18n::isolate();
+    dpi::with_dpi(144, || {
+        let (first, last) = ("Відкрити…", "Додатково");
+        let mut w = low_window_with_the_file_menu();
+        let menu = file_menu(&w);
+        assert!(menu.top() > 100.0 && menu.bottom() <= 800.0, "{menu:?}");
+        assert!(shown_at(&w, first).is_some() && shown_at(&w, last).is_none(), "{:?}", shown_at(&w, last));
+        // The wheel over the left column.
+        let over = Pos2::new(menu.left() + 100.0, menu.center().y);
+        w.run(vec![egui::Event::PointerMoved(over)]);
+        for _ in 0..12 {
+            w.run(vec![event::wheel(-1.0, egui::Modifiers::NONE)]);
+        }
+        w.idle(1);
+        let extras = shown_at(&w, last).expect("the wheel brings the last row");
+        assert!(menu.contains(extras) && shown_at(&w, first).is_none());
+        // Its page; the last of it by the keys later. The upper arrow brings the first row back.
+        w.run(vec![egui::Event::PointerMoved(extras)]);
+        w.idle(1);
+        assert!(shown_at(&w, "Архів осцилограми (.zip)…").is_some(), "{:?}", w.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>());
+        w.run(vec![egui::Event::PointerMoved(Pos2::new(over.x, menu.top() + 12.0))]);
+        w.idle(60);
+        assert!(shown_at(&w, first).is_some());
+        // The keys: ↓ over every row, each in view; then into the page and to its end.
+        let mut w = low_window_with_the_file_menu();
+        for (key, ..) in w.app.main_items() {
+            w.key(egui::Key::ArrowDown);
+            w.idle(1);
+            assert!(shown_at(&w, &i18n::tr(key)).is_some(), "{key}");
+        }
+        w.key(egui::Key::ArrowDown);
+        w.idle(1);
+        assert!(shown_at(&w, last).is_some());
+        w.key(egui::Key::ArrowRight);
+        w.key(egui::Key::End);
+        w.idle(1);
+        assert!(shown_at(&w, "Про програму…").is_some());
+        w.key(egui::Key::Enter);
+        w.idle(2);
+        assert!(w.app.slots.show_about, "Enter runs the row");
+    });
+}
+
+/// The keys in the File menu at 100 %: ↑ ↓ over the left column and round, → into the right one, ← back, Esc a level at a
+/// time; the keys do not turn the record's visors meanwhile.
+#[test]
+fn the_file_menu_follows_the_keyboard() {
+    use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Enter, Escape};
+    let _lang = i18n::isolate();
+    let open = |w: &Win| w.app.ribbon_menu_open(&w.ctx);
+    let start = || {
+        let mut app = demo(&[]);
+        app.mru = vec!["/data/first.cfg".into(), "/data/second.cfg".into()];
+        let mut w = Win::over(app);
+        w.idle(2);
+        let ctx = w.ctx.clone();
+        w.app.kt_menu(&ctx, true);
+        w.idle(2);
+        w
+    };
+    let mut w = start();
+    let visor = w.app.active_doc().unwrap().main_cursor;
+    // ↑ from nothing: the last row, its page on the right.
+    w.key(ArrowUp);
+    w.idle(1);
+    assert!(shown_at(&w, "Про програму…").is_some());
+    w.key(ArrowRight);
+    w.key(ArrowLeft);
+    w.key(ArrowRight);
+    w.key(Escape);
+    w.idle(1);
+    assert!(open(&w), "Esc: back in the left column");
+    w.key(Escape);
+    w.idle(2);
+    assert!(!open(&w));
+    assert_eq!(w.app.active_doc().unwrap().main_cursor, visor);
+    // A row without a page goes to the recent documents; Enter on a row runs it.
+    let mut w = start();
+    w.key(ArrowDown);
+    w.key(ArrowRight);
+    w.key(ArrowDown);
+    w.key(Enter);
+    w.idle(1);
+    assert!(!open(&w) && !w.app.slots.show_settings);
+    for _ in crate::testkit::patience() {
+        if w.app.dlg.alert().is_some() {
+            break;
+        }
+        w.idle(1);
+    }
+    let alert = w.app.dlg.alert().expect("the second recent document was asked for, and is not there");
+    assert!(alert.contains("second"), "{alert}");
+    let mut w = start();
+    for _ in 0..9 {
+        w.key(ArrowDown);
+    }
+    w.key(Enter);
+    w.idle(1);
+    assert!(w.app.slots.show_settings && !open(&w), "«Налаштування»");
+}
+
 /// The accelerators as egui-winit delivers them: Ctrl+C arrives as `Event::Copy`
 /// and Ctrl+V as `Event::Paste` (only with text on the OS clipboard) or
 /// nothing but its key-up; Ctrl+Shift does not match; a disabled

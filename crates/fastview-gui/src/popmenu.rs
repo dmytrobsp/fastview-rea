@@ -178,19 +178,31 @@ pub fn title_band(ui: &mut egui::Ui, title: &str) {
     ui.painter().px_hline(w, band.bottom(), Stroke::new(1.0f32, MENU_RULE));
 }
 
+/// A [`large_item`]'s description in a menu `width` wide, and the item's height.
+fn large_text(ctx: &egui::Context, desc: &str, width: f32) -> (std::sync::Arc<egui::Galley>, f32) {
+    let side = crate::dpi::img(32.0);
+    let font = egui::FontId::proportional(crate::dpi::font(12.0));
+    let gal = ctx.fonts(|f| f.layout(desc.to_string(), font, MENU_TEXT, width - side - 21.0));
+    let h = (crate::dpi::s(22.0) + gal.size().y + 6.0).max(side + 16.0);
+    (gal, h)
+}
+
+/// The height of a [`large_item`] with that description in a menu `width` wide.
+pub fn large_item_h(ctx: &egui::Context, desc: &str, width: f32) -> f32 {
+    large_text(ctx, desc, width).1
+}
+
 /// A large item: its 32 px image, a bold title and the description under
-/// it (a ribbon menu's entries).
-pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, icon: RowIcon) -> egui::Response {
+/// it (a ribbon menu's entries); `hot`: the keys are on it.
+pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, hot: bool, icon: RowIcon) -> egui::Response {
     use crate::dpi::{img, s};
     let side = img(32.0);
     let font = egui::FontId::proportional(crate::dpi::font(12.0));
-    let wrap = ui.max_rect().width() - side - 21.0;
-    let gal = ui.painter().layout(desc.to_string(), font.clone(), MENU_TEXT, wrap);
-    let h = (s(22.0) + gal.size().y + 6.0).max(side + 16.0);
+    let (gal, h) = large_text(ui.ctx(), desc, ui.max_rect().width());
     let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, h), egui::Sense::hover());
     let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), rect.y_range());
     let resp = ui.interact(row, ui.id().with(("fv_large_item", label)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-    if enabled && ui.rect_contains_pointer(row) {
+    if hot || enabled && ui.rect_contains_pointer(row) {
         hot_bar(ui.painter(), row);
     }
     icon(ui.painter(), Rect::from_min_size(Pos2::new(row.left() + 6.0, row.top() + 3.0), Vec2::splat(side)), if enabled { ROW_ICON } else { crate::theme::palette().disabled() });
