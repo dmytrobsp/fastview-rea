@@ -221,7 +221,9 @@ fn in_file(path: &Path, page: Encoding, d: &Doc, now: &Lines, want: &BTreeSet<[u
     let of_file = levels(e);
     for (k, b) in levels(d) {
         let Some(a) = of_file.get(&k) else { continue };
-        if (a - b).abs() > 1e-6 * b.abs().max(1e-6) {
+        // (As it is kept it is the same but for a formula channel that is one of the record there.)
+        let kept = there[&k].level.zip(now[&k].level).is_some_and(|(a, b)| (a - b).abs() <= 1e-9 * b.abs());
+        if !kept && (a - b).abs() > 1e-6 * b.abs().max(1e-6) {
             return Err(format!("level {a}, in the tab {b}: {:?}", now[&k]));
         }
     }

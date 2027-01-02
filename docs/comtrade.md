@@ -441,6 +441,9 @@ record's channel keeps its alias and ratios, whether it shows primary values, it
 no angle; the rest of it is lost and is as for a channel without settings. Without the bit all of the section is the record's channel's. The formulas, pairs, marks and diagrams that
 say the name mean the channel that was shown by it: the record's when that was not renamed, else the computed one.
 
+A settings load (not an open) gives no channel of the record the name that another one has, in any letter case: it gets the first free
+name after that, and the status line says so (#704). The formulas and pairs of the loaded file mean the other one.
+
 ### The marks
 
 `Comments/Marks` has the marks of the oscillogram (#352, #353), each a node with its number from 1, in their order:

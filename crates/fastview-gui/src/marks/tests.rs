@@ -60,6 +60,34 @@ fn a_value_is_the_headers_and_a_difference_has_no_sign() {
     }
 }
 
+/// With the measured frequency and without it, of a channel of the record and of a formula one, in any mode: what the lane's header
+/// says at that sample.
+#[test]
+fn a_value_goes_by_the_correction_as_the_header_does() {
+    for corrected in [false, true] {
+        let mut app = gap_app(400, &|_, _| false);
+        app.append_computed(&[("X".into(), "Ua+Ia*3".into())]).unwrap();
+        app.docs[0].osc.freq_sel = i32::from(corrected) * 2 - 1;
+        app.recompute_doc(0);
+        let mut thirds = Vec::new();
+        for k in [Analog(0), Analog(1), Computed(0)] {
+            for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::FirstHarmonic] {
+                if let Analog(i) = k { app.docs[0].chans[i].mode = mode } else { app.docs[0].computed[0].mode = mode }
+                app.recompute_doc(0);
+                let (.., rms, a1, val) = crate::lanes::lane_stats(&app.docs[0], &k, 233);
+                let m = time(&app, k, 233);
+                for (f, want) in [(Field::Shown, val), (Field::Rms(Which::Start), rms), (Field::Harm(Which::Start, 1), a1)] {
+                    let t = app.docs[0].field_text(&m, f);
+                    assert!((number(&t) - want).abs() <= 1e-3 * want.abs(), "{k:?} {mode:?} corrected {corrected}, {f:?}: {t} for {want}");
+                }
+            }
+            thirds.push(number(&app.docs[0].field_text(&time(&app, k, 233), Field::Harm(Which::Start, 3))));
+        }
+        // The third harmonic of the record, 4 V in Ua, is there in both (with the measured 49.5 Hz about so much).
+        assert!((thirds[0] - 4.0 / 2f64.sqrt()).abs() < 0.5 && (thirds[2] - thirds[0]).abs() < 0.5, "{corrected}: {thirds:?}");
+    }
+}
+
 #[test]
 fn between_two_channels() {
     let mut app = gap_app(400, &|_, _| false);
