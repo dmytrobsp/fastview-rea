@@ -9,6 +9,7 @@ use super::{ComplexAs, SaveHow};
 use crate::app::{App, ChanKey, Doc, ValueMode};
 use crate::i18n::tr_args;
 use fvb_core::comtrade::{self, Encoding};
+use fvb_core::gaps::Gaps;
 use num_complex::Complex64;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -183,9 +184,24 @@ fn chain(seed: u64) -> [usize; 3] {
                 let waits = !d.pending.is_empty() || d.rec_diff.retimed;
                 let keys: Vec<ChanKey> = (0..na).map(ChanKey::Analog).chain((0..nc).map(ChanKey::Computed)).chain((0..17).map(ChanKey::Digital).filter(|k| matches!(k, ChanKey::Digital(i) if *i < d.osc.digital.len()))).collect();
                 let was: Vec<(String, Option<Vec<Complex64>>)> = keys.iter().map(|&k| (d.key_name(k), angle(d, &of_own, k))).collect();
+                // (In counts the time that a merge adds may be so large a number that a curve is its samples' wave beside it.)
+                let waves_then: Vec<String> = if d.pending.is_empty() {
+                    Vec::new()
+                } else {
+                    let mut m = d.copy_for_save(&Default::default());
+                    m.merge_pending().unwrap();
+                    let own = m.complex_formulas();
+                    (0..m.computed.len()).filter(|j| !own.contains(j)).map(|j| m.computed[j].name.clone()).collect()
+                };
                 // The phasors of the waves among the computed ones.
                 let wave = |j: &usize| !of_own.contains(j) && d.computed[*j].formula != crate::merge_ui::PENDING;
-                let waves: Vec<(String, Vec<Complex64>)> = (0..nc).filter(wave).filter_map(|j| Some((d.key_name(ChanKey::Computed(j)), d.computed[j].phasors.as_ref()?.to_vec()))).collect();
+                let of_wave = |j: usize| {
+                    let c = &d.computed[j];
+                    // (Ohms have the limit where they lack a value at 1991, and that is no wave.)
+                    let none = if super::new_record::is_ohm(&c.unit) { c.gaps.window.clone() } else { Gaps::default() };
+                    Some((c.name.clone(), c.phasors.as_ref()?.to_vec(), none))
+                };
+                let waves: Vec<(String, Vec<Complex64>, Gaps)> = (0..nc).filter(wave).filter_map(of_wave).collect();
                 let units: Vec<(String, f64)> = d.computed.iter().map(|c| (c.name.clone(), fvb_core::units::normalize(c.unit.trim()).mult)).collect();
                 let target = dir.path().join(format!("s{step}.{}", if cff { "cff" } else { "cfg" }));
                 let saved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.save_doc_with(0, &target, how)));
@@ -246,12 +262,12 @@ fn chain(seed: u64) -> [usize; 3] {
                             }
                         }
                         None => {
-                            assert!(told(true) || split, "{tag}: {name} has no angle, and the window did not say so: {notes:?}");
+                            assert!(told(true) || split || waves_then.iter().any(|n| n.trim() == name), "{tag}: {name} has no angle, and the window did not say so: {notes:?}");
                             count[2] += 1;
                         }
                     }
                 }
-                for (name, z) in waves.iter().filter(|_| even && !waits) {
+                for (name, z, none) in waves.iter().filter(|_| even && !waits) {
                     let name = name.trim();
                     let at: Vec<usize> = (0..d.osc.analog.len()).filter(|&i| d.osc.analog[i].id.trim() == name).collect();
                     let told = || ["save-note-no-angle", "save-note-angle-merged"].iter().any(|k| {
@@ -262,7 +278,7 @@ fn chain(seed: u64) -> [usize; 3] {
                     let unit = units.iter().find(|u| u.0.trim() == name).map_or(1.0, |u| u.1);
                     let c = &d.osc.analog[i];
                     let peak = 1e-2 * c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())) + 2.0 * c.step().abs();
-                    for (k, (y, z)) in d.analysis.phasors[i].iter().zip(z).enumerate().filter(|(k, _)| !d.window_gaps[i].at(*k)) {
+                    for (k, (y, z)) in d.analysis.phasors[i].iter().zip(z).enumerate().filter(|(k, _)| !d.window_gaps[i].at(*k) && !none.at(*k)) {
                         assert!((y - z * unit).norm() <= 0.01 * (z * unit).norm() + peak, "{tag}: {name} at {k} is {y}, not {z} by {unit}");
                     }
                     count[1] += 1;

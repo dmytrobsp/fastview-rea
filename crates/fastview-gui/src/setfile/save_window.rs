@@ -295,7 +295,9 @@ impl Told {
         // An angle is lost only where what it is worked out from gets another scale, or is rounded; the whole save is tried for
         // that. (What FLOAT32 rounds is little, but not beside the noise that a steady channel's phasor is.)
         let anew = |i: usize| found.rounded.contains(&i) || found.limits.iter().any(|l| l.0 == d.osc.analog[i].id);
-        if found.lost.is_none() && (!merged && d.groups_are_exact() && !d.angles_are_over(&one, &anew) || one.is_empty() && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
+        // (A curve that lacks samples has the value before them where a file cannot mark them, and its formula gives another.)
+        let gaps = how.file.rev < 1999 && d.osc.analog.iter().any(|c| c.missing.contains(&true));
+        if found.lost.is_none() && (!merged && !gaps && d.groups_are_exact() && !d.angles_are_over(&one, &anew) || one.is_empty() && !d.osc.analog.iter().any(|c| c.known_phasors().is_some())) {
             found.lost = Some(String::new());
         }
         if found.lost.is_none() && tried {

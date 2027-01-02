@@ -468,3 +468,32 @@ fn an_angle_that_a_merge_takes_is_told_of_with_the_archive() {
     let app = again(&out.path().join("rec.cfg"));
     assert!(!has_angle(&app, "Q") && has_angle(&app, "P"));
 }
+
+/// A file of revision 1991 has the value before a missing sample, and a formula over that gives another than the curve has: where
+/// many samples are missing the angle is lost, and the window says so, with nothing rounded too.
+#[test]
+fn an_angle_lost_by_missing_samples_at_1991_is_told_of() {
+    for (run, lost) in [(0, false), (1, false), (15, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = line(dir.path(), file(1999, DataFormat::Ascii), 800, |k| (if k % 60 >= 60 - run { 99999.0 } else { wave(k, 100.0, 0.0).round() }, wave(k, 50.0, -30.0).round()));
+        // (The mark is a whole number in the file.)
+        let dat = path.with_extension("dat");
+        std::fs::write(&dat, std::fs::read_to_string(&dat).unwrap().replace(".0000", "")).unwrap();
+        let mut app = new_app();
+        open(&mut app, &path);
+        assert_eq!(app.docs[0].osc.analog[0].missing.contains(&true), run > 0);
+        app.append_computed(&[("S".into(), "Mod:(U*I)[VA]".into())]).unwrap();
+        app.save_doc_to(0, &dir.path().join("first.cfg")).unwrap();
+        assert!(has_angle(&app, "S"));
+        let how = SaveHow { file: file(1991, DataFormat::Ascii), complex: ComplexAs::One };
+        let mut w = window(&mut app);
+        w.how = how;
+        w.told.look(how, &mut app.docs[0], Encoding::Cp1251, true);
+        let said = w.notes().contains(&crate::i18n::tr_args("save-note-no-angle", &[("names", "S".into())]));
+        let new = dir.path().join("new.cfg");
+        app.save_doc_with(0, &new, how).unwrap();
+        for app in [&app, &again(&new)] {
+            assert_eq!((has_angle(app, "S"), said), (!lost, lost), "{run} of 60: {:?}", w.notes());
+        }
+    }
+}
