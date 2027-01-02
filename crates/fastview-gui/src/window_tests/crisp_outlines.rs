@@ -41,12 +41,13 @@ fn soft(shape: &Shape, clip: Rect, ppp: f32, out: &mut Vec<String>) {
                 }
             }
         }
-        // A line painted as a thin filled rectangle. (A white strip on the white ground is no line.) Only where a point is
-        // a pixel: off Windows the pass of `crisp` snaps strokes, not 1 pt fills.
-        // (A line is opaque: the sheer slivers of the backdrop round a dialog as large as the window are none.)
-        Shape::Rect(r) if ppp == 1.0 && r.fill.a() == 255 && r.fill != egui::Color32::WHITE => {
+        // A line painted as a thin filled rectangle. (A white strip on the white ground is no line.) Where a point is a
+        // pixel, of the chrome's line width; elsewhere one of a point, or of the pen the pass of `crisp` makes of it.
+        // (A line is opaque: the sheer slivers of the backdrop round a dialog as large as the window are none. At a
+        // whole scale the pass leaves fills alone.)
+        Shape::Rect(r) if (ppp == 1.0 || ppp.fract() != 0.0) && r.fill.a() == 255 && r.fill != egui::Color32::WHITE => {
             let o = r.rect;
-            let thin = |v: f32| v > 0.5 && v <= crate::dpi::line(1.0) + 0.01;
+            let thin = |v: f32| if ppp == 1.0 { v > 0.5 && v <= crate::dpi::line(1.0) + 0.01 } else { (v - 1.0).abs() < 1e-3 || (v - crate::dpi::whole_px_at(1.0, ppp)).abs() < 1e-3 };
             if (thin(o.width()) || thin(o.height())) && seen(o) && !whole_rect(o) {
                 out.push(format!("bar {o:?}, {:?}", r.fill));
             }

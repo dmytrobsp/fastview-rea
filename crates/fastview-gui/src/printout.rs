@@ -1475,7 +1475,7 @@ mod tests {
             let d = &mut app.docs[0];
             let n = d.osc.samples_per_cycle().max(2);
             let len = d.osc.analog[0].samples.len();
-            d.osc.analog[0].samples = (0..len).map(|i| { let a = std::f64::consts::TAU * i as f64 / n as f64; 123.0 * a.sin() + 1e-9 * (3.0 * a).sin() + 2e-9 * (5.0 * a).cos() }).collect();
+            d.osc.analog[0].samples = (0..len).map(|i| { let a = std::f64::consts::TAU * i as f64 / n as f64; 123.0 * a.sin() + 1e-6 * (3.0 * a).sin() + 2e-6 * (5.0 * a).cos() }).collect();
             d.recompute(false);
             for c in &mut d.chans {
                 c.on_freq = false;
@@ -1491,7 +1491,7 @@ mod tests {
         (c, [colour.r(), colour.g(), colour.b()], diagram_scale(job.attrib_dpi) as usize)
     }
 
-    /// #158: a frequency bar with no height (a bin of 1e-11 of the largest) prints as one line of
+    /// #158: a frequency bar with no height (a bin of 1e-8 of the largest, above the rounding of #695) prints as one line of
     /// the pen's width centred on its edge (as GDI's `Rectangle` draws it), not as the
     /// outline's edges inside the box (all of it above the baseline).
     #[test]

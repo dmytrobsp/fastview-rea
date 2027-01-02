@@ -288,3 +288,35 @@ fn a_pasted_channel_has_the_gaps_of_its_record() {
     assert_eq!(merged.len(), 1);
     assert_eq!(Gaps::marked(&merged[0].missing).runs(), [(100, 140), (300, 301), (302, 303)]);
 }
+
+/// On a vector page a run between two gaps that is shorter than the pen is wide is a dot wherever it stands: also when it
+/// lies across the border of two device pixels, where its line is too short to be seen. A longer one is its line alone. On
+/// the screen the dot is for a run on one pixel, as it was.
+#[test]
+fn a_run_shorter_than_the_pen_is_a_dot_on_paper_wherever_it_stands() {
+    const N: usize = 60_000;
+    const RUN: std::ops::Range<usize> = 30_000..30_200;
+    let gaps = Gaps::of(N, |k| !RUN.contains(&k));
+    // The run's length in points (a point is a pixel here), less and more than the pen's 1.
+    for (length, short) in [(0.625, true), (1.5, false)] {
+        let step = length / RUN.len() as f64;
+        for offset in 0..100 {
+            let x_of = |k: f64| (10.0 + f64::from(offset) / 100.0 + (k - RUN.start as f64) * step) as f32;
+            let shapes = |vector: bool| {
+                let ctx = egui::Context::default();
+                ctx.run(Default::default(), |ctx| {
+                    let p = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING);
+                    let draw = || draw_series(&p, (0, N - 1), &|_| 0.3, &x_of, 10.0, 100.0, (-1.0, 1.0), Color32::RED, step / 25.0, true, (&gaps, N));
+                    if vector { crate::scene::with_vector(draw) } else { draw() }
+                })
+                .shapes
+            };
+            let dots = shapes(true).iter().filter(|c| matches!(c.shape, Shape::Circle(_))).count();
+            assert_eq!(dots, usize::from(short), "on paper, {length} pt at {offset} / 100");
+            let (first, last) = (x_of(RUN.start as f64).round(), x_of((RUN.end - 1) as f64).round());
+            // (The line's mesh, and the dot's.)
+            let meshes = shapes(false).iter().filter(|c| matches!(c.shape, Shape::Mesh(_))).count();
+            assert_eq!(meshes - 1, usize::from(first == last), "on the screen, {length} pt at {offset} / 100");
+        }
+    }
+}

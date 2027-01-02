@@ -225,3 +225,6 @@ The revised design was approved («Затверджую, починай»).
   (`outline.rs`); never `rect_stroke` on a rectangle shrunk by half a point, which egui (it strokes outside the edges)
   spreads over two pixels. A test forbids that form, and window tests keep every 1 px line of the window on whole
   pixels.
+- 2027-01-02 (#680): off Windows at a fractional scale the pass of `crisp.rs` also puts a filled bar one point wide (the
+  underline of a mnemonic, the dots of a focus frame) on whole pixels, and moves a line drawn with a pen of whole device
+  pixels off its clip rectangle's edge, where it was cut in half (one that lay outside stays there). No other fill moves; Windows and whole scales are as before.

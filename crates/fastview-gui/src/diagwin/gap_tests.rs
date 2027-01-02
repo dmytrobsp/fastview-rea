@@ -226,3 +226,19 @@ fn a_pair_has_no_point_at_a_missing_sample() {
     assert_eq!(none, [200, 201, 202, 203, 204, 300]);
     assert!(loci[0].lacks && app.docs[0].gaps_of(ChanKey::Analog(1)).at(300));
 }
+
+/// So is a part of a path on a vector page; on the screen it is a dot when it falls on one pixel, as it was.
+#[test]
+fn a_part_of_a_path_shorter_than_the_pen_is_a_dot_on_paper_wherever_it_stands() {
+    use crate::diagram_ui::on_one_pixel;
+    let pen = 1.0;
+    for (length, short) in [(0.625, true), (1.5, false)] {
+        for offset in 0..100 {
+            let at = 10.0 + offset as f32 / 100.0;
+            for run in [[egui::pos2(at, 20.0), egui::pos2(at + length, 20.0)], [egui::pos2(20.0, at), egui::pos2(20.0, at + length)]] {
+                assert_eq!(crate::scene::with_vector(|| on_one_pixel(&run, 1.0, pen)), short, "on paper: {run:?}");
+                assert_eq!(on_one_pixel(&run, 1.0, pen), run[0].round() == run[1].round(), "on the screen: {run:?}");
+            }
+        }
+    }
+}
