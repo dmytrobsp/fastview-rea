@@ -1,7 +1,9 @@
 //! The lanes' context menus: what opens them, their rows and submenus, and the commands they run.
 
 use super::*;
-use crate::widgets::panel::{self, Mark, PanelRow};
+use crate::ruler::Step;
+use crate::widgets::numfield::Told;
+use crate::widgets::panel::{self, Mark, Num, PanelRow, Picked};
 
 /// Which context menu the right-click opened (the button's release
 /// chooses it by the click's region).
@@ -56,6 +58,8 @@ pub(crate) enum MenuCmd {
     /// «Прямокутне збільшення» and «Лінія рівня»: the commands of the same names.
     Cmd(Command),
     TimeUnit(TimeUnit),
+    /// «Крок шкали» (#645).
+    RulerStep(Step),
     Grid,
     DiffBand,
     EditComment(usize),
@@ -72,6 +76,8 @@ pub(crate) enum MenuCmd {
 pub(crate) enum AxisCmd {
     Unit(TimeUnit),
     Zero(crate::timeaxis::AxisZero),
+    /// None: as the main scale's.
+    Step(Option<Step>),
     Rename,
     Hide,
     Delete,
@@ -185,6 +191,11 @@ impl App {
                     d.set_ruler(unit, grid);
                 }
             }
+            MenuCmd::RulerStep(s) => {
+                if let Some(d) = self.docs.get_mut(ai) {
+                    d.set_ruler_step(s);
+                }
+            }
             // The difference band: a per-document toggle, no modified mark.
             MenuCmd::DiffBand => {
                 if let Some(d) = self.docs.get_mut(ai) {
@@ -204,11 +215,12 @@ impl App {
             MenuCmd::Axis(id, AxisCmd::Rename) => {
                 self.dlg.axis_name = self.docs.get(ai).and_then(|d| Some(crate::axis_page::AxisNameDlg { doc: d.serial, id, text: d.axis(id)?.name.clone(), fresh: true }));
             }
-            // Each is one undo step; the unit or the zero it has already is none.
+            // Each is one undo step; the unit, the zero or the step it has already is none.
             MenuCmd::Axis(id, c) => self.axis_step(ai, |d| match c {
-                AxisCmd::Unit(u) => {
+                AxisCmd::Unit(u) => d.set_axis_unit(id, u),
+                AxisCmd::Step(s) => {
                     if let Some(a) = d.axis_mut(id) {
-                        a.unit = u;
+                        a.step = s;
                     }
                 }
                 AxisCmd::Zero(z) => d.set_axis_zero(id, z),
@@ -395,26 +407,91 @@ fn unit_radios(unit: TimeUnit, pick: impl Fn(TimeUnit) -> MenuCmd) -> Rows {
     crate::timeaxis::UNITS.iter().map(|&(u, key)| radio(key, &tr(key), ItemState { enabled: true, checked: unit == u }, pick(u))).collect()
 }
 
-/// The menu of the added time axis `id`: its unit, its zero (a submenu, off with absolute time, which has none), and what
-/// is done with the axis.
+/// A unit in short, after a number and grey beside an item.
+pub(crate) fn unit_short(unit: TimeUnit) -> String {
+    tr(match unit {
+        TimeUnit::Micro => "unit-us",
+        TimeUnit::Milli => "unit-ms",
+        // Absolute time takes a step in seconds.
+        TimeUnit::Sec | TimeUnit::Absolute => "unit-s",
+        TimeUnit::Samples => "unit-samples",
+    })
+}
+
+/// «Крок шкали» of a scale in `unit` whose step is `step` (`None`: as the main one's, which only an added axis, `added`, can
+/// have), in a record with the network frequency `freq`.
+fn step_item(unit: TimeUnit, freq: f64, step: Option<Step>, added: bool, pick: impl Fn(Option<Step>) -> MenuCmd + 'static) -> PanelRow<MenuCmd> {
+    // Without a frequency there are no periods: the scale is automatic then.
+    let periods = freq > 0.0;
+    let step = step.map(|s| if s == Step::Periods && !periods { Step::Auto } else { s });
+    let row = |key: &str, on, s| radio(key, &tr(key), ItemState { enabled: on, checked: step == s }, pick(s));
+    let mut rows: Rows = added.then(|| row("step-main", true, None)).into_iter().collect();
+    rows.extend([row("step-auto", true, Some(Step::Auto)), row("step-periods", periods, Some(Step::Periods))]);
+    let own = step.and_then(|s| Some((s.number(unit)?, s.digits(unit)?)));
+    let (least, most) = Step::limits(unit);
+    let note = match (&own, step) {
+        (Some((_, t)), _) => format!("{t} {}", unit_short(unit)),
+        (None, None) => tr("step-main-note"),
+        (None, Some(Step::Periods)) => tr("step-periods-note"),
+        (None, Some(_)) => tr("step-auto-note"),
+    };
+    rows.push(PanelRow::Field(Num {
+        key: egui::Id::new("step-own"),
+        label: tr("step-own"),
+        mark: Mark::Radio(own.is_some()),
+        value: own.map(|o| o.0).or_else(|| Step::first_own(unit).number(unit)),
+        least,
+        most,
+        decimals: Step::decimals(unit),
+        unit: String::new(),
+        arrows: false,
+        on: true,
+        after: (unit_short(unit), crate::theme::TEXT),
+        set: std::rc::Rc::new(move |t| {
+            let cmd = pick(Some(Step::own(unit, t.value())));
+            if matches!(t, Told::Entered(_)) { Picked::Close(cmd) } else { Picked::Keep(cmd) }
+        }),
+    }));
+    PanelRow::sub("step-scale", tr("step-scale"), true, rows).note(note)
+}
+
+/// The menu of the added time axis `id`: its unit, its zero (off with absolute time, which has none) and its step, a submenu
+/// each, and what is done with the axis.
 fn axis_menu(doc: &crate::app::Doc, id: u32) -> Rows {
     use crate::timeaxis::AxisZero;
     let Some(a) = doc.axis(id) else { return Vec::new() };
     let zeros = AxisZero::ALL.map(|z| radio(z.code(), &z.name(), ItemState { enabled: doc.zero_known(z), checked: a.zero == z }, MenuCmd::Axis(id, AxisCmd::Zero(z))));
-    let mut rows = unit_radios(a.unit, |u| MenuCmd::Axis(id, AxisCmd::Unit(u)));
-    rows.extend([PanelRow::Sep, PanelRow::sub("axis-zero", tr("axis-zero"), a.unit != TimeUnit::Absolute, zeros.into()), PanelRow::Sep]);
+    let units = unit_radios(a.unit, |u| MenuCmd::Axis(id, AxisCmd::Unit(u)));
+    let unit_note = match a.unit {
+        TimeUnit::Absolute => tr("axis-unit-absolute-note"),
+        TimeUnit::Samples => tr("axis-unit-samples-note"),
+        u => unit_short(u),
+    };
+    let zero_note = match a.zero {
+        _ if a.unit == TimeUnit::Absolute => String::new(),
+        AxisZero::Start => tr("axis-zero-start-note"),
+        AxisZero::Trigger => tr("axis-zero-trigger-note"),
+        AxisZero::Visor(k) => tr(["visor-v1", "visor-v2", "visor-v3"][k.min(2)]),
+    };
+    let mut rows = vec![
+        PanelRow::sub("axis-unit", tr("axis-unit"), true, units).note(unit_note),
+        PanelRow::sub("axis-zero", tr("axis-zero"), a.unit != TimeUnit::Absolute, zeros.into()).note(zero_note),
+        step_item(a.unit, doc.osc.line_freq, a.step, true, move |s| MenuCmd::Axis(id, AxisCmd::Step(s))),
+        PanelRow::Sep,
+    ];
     for (key, c) in [("axis-rename", AxisCmd::Rename), ("cmenu-hide", AxisCmd::Hide), ("axis-delete", AxisCmd::Delete)] {
         rows.push(cmd(key, true, MenuCmd::Axis(id, c)));
     }
     rows
 }
 
-/// The time-axis band's menu: the units, «Сітка» and «Різниця між візирами» (checked while the band is shown); all always
-/// enabled.
+/// The time-axis band's menu: the units, «Крок шкали», «Сітка» and «Різниця між візирами» (checked while the band is
+/// shown); all always enabled.
 fn time_axis_menu(doc: &crate::app::Doc) -> Rows {
     let on = |checked| ItemState { enabled: true, checked };
     let mut rows = unit_radios(doc.time_unit, MenuCmd::TimeUnit);
-    rows.extend([PanelRow::Sep, check("rmenu-grid", &tr("rmenu-grid"), on(doc.show_grid), MenuCmd::Grid), PanelRow::Sep, check("rmenu-diff-band", &tr("rmenu-diff-band"), on(doc.diff_band), MenuCmd::DiffBand)]);
+    let step = step_item(doc.time_unit, doc.osc.line_freq, Some(doc.ruler_step), false, |s| MenuCmd::RulerStep(s.unwrap_or_default()));
+    rows.extend([PanelRow::Sep, step, PanelRow::Sep, check("rmenu-grid", &tr("rmenu-grid"), on(doc.show_grid), MenuCmd::Grid), check("rmenu-diff-band", &tr("rmenu-diff-band"), on(doc.diff_band), MenuCmd::DiffBand)]);
     rows
 }
 

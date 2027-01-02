@@ -3,6 +3,8 @@
 
 use super::harness::*;
 use super::*;
+use crate::ruler::Step;
+use crate::testkit::event;
 
 /// The values painted in the rows `y`: (x of the middle, text), from left to right, those with a digit in them.
 fn values(h: &Harness, y: std::ops::Range<f32>) -> Vec<(f32, String)> {
@@ -114,6 +116,130 @@ fn the_grid_and_the_band_stand_on_the_labels_at_every_scale() {
         });
     }
     crate::dpi::set(96);
+}
+
+/// The texts of the open menu and its submenu with the middle of each.
+fn menu_texts(h: &Harness) -> Vec<(String, Pos2)> {
+    let at = h.app.lane_menu.expect("a menu is open").pos;
+    h.shapes.iter().filter_map(|s| if let Shape::Text(t) = &s.shape { Some((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())) } else { None }).filter(|t| t.1.x > at.x || t.1.y < at.y).collect()
+}
+
+/// A click on the row `key` of the open menu.
+fn pick(h: &mut Harness, key: &str) {
+    let all = menu_texts(h);
+    let at = all.iter().rev().find(|t| t.0 == tr(key)).unwrap_or_else(|| panic!("{key} in {all:?}")).1;
+    h.frame(vec![egui::Event::PointerMoved(at)]);
+    h.idle(2);
+    h.button(at, egui::PointerButton::Primary);
+}
+
+/// The scale's menu with real presses: its step by periods, one's own by typing, Enter, a unit that keeps it, samples that do
+/// not; the grey text says the present one. None is an undo step, as the unit is none.
+#[test]
+fn the_rulers_menu_sets_the_step() {
+    let _iso = crate::i18n::isolate();
+    let mut h = long();
+    h.app.active_doc_mut().unwrap().xscale = Some(1.0);
+    h.idle(2);
+    let top = border_y(&h, 0);
+    let open = |h: &mut Harness| {
+        h.button(Pos2::new(500.0, top + 15.0), egui::PointerButton::Secondary);
+        assert_eq!(h.app.lane_menu.map(|m| m.kind), Some(LaneMenuKind::TimeAxis));
+    };
+    let note = |h: &mut Harness, t: &str| {
+        open(h);
+        let all = menu_texts(h);
+        let at = all.iter().find(|r| r.0 == tr("step-scale")).expect("the item").1;
+        assert!(all.iter().any(|r| r.0 == t && (r.1.y - at.y).abs() < 4.0 && r.1.x > at.x), "{t}: {all:?}");
+        pick(h, "step-scale");
+    };
+    let shown = |h: &Harness| main_values(h).into_iter().skip(1).take(2).map(|v| v.1).collect::<Vec<_>>();
+    note(&mut h, "авто");
+    pick(&mut h, "step-periods");
+    assert!(h.app.lane_menu.is_none());
+    assert_eq!((h.doc().ruler_step, shown(&h)), (Step::Periods, vec!["1 Т".to_owned()]));
+    note(&mut h, "періоди");
+    pick(&mut h, "step-own");
+    h.frame(vec![egui::Event::Text("7".into())]);
+    h.frame(vec![event::key(egui::Key::Enter)]);
+    h.idle(2);
+    assert!(h.app.lane_menu.is_none());
+    assert_eq!((h.doc().ruler_step, shown(&h)), (Step::Time(7000), vec!["7 мс".to_owned(), "14 мс".into()]));
+    note(&mut h, "7 мс");
+    h.frame(vec![event::key(egui::Key::Escape)]);
+    h.frame(vec![event::key(egui::Key::Escape)]);
+    h.idle(2);
+    assert!(h.app.lane_menu.is_none());
+    open(&mut h);
+    pick(&mut h, "rmenu-seconds");
+    assert_eq!((h.doc().ruler_step, shown(&h)), (Step::Time(7000), vec!["0.007 с".to_owned(), "0.014 с".into()]));
+    open(&mut h);
+    pick(&mut h, "rmenu-samples");
+    assert_eq!((h.doc().ruler_step, shown(&h)), (Step::Auto, vec!["10".to_owned(), "15".into()]));
+    assert!(h.doc().undo.is_empty() && h.doc().set.modified);
+}
+
+/// Without a network frequency there are no periods to choose, and a step by them shows as automatic.
+#[test]
+fn a_record_without_a_frequency_has_no_periods() {
+    let _iso = crate::i18n::isolate();
+    crate::dpi::set(96);
+    let mut h = record(0.0, &[(1000.0, 4000)], "10:00:00.000000");
+    h.app.active_doc_mut().unwrap().ruler_step = Step::Periods;
+    h.idle(2);
+    let items = |h: &Harness| h.app.lane_menu_rows(0, LaneMenuKind::TimeAxis).into_iter().find_map(|r| match r {
+        crate::widgets::panel::PanelRow::Item(i) if i.label == tr("step-scale") => match i.act {
+            crate::widgets::panel::Act::Open(rows) => Some((i.note, rows.iter().filter_map(|r| if let crate::widgets::panel::PanelRow::Item(i) = r { Some((i.on, i.mark)) } else { None }).collect::<Vec<_>>())),
+            _ => None,
+        },
+        _ => None,
+    }).expect("the step");
+    use crate::widgets::panel::Mark::Radio;
+    assert_eq!(items(&h), ("авто".into(), vec![(true, Radio(true)), (false, Radio(false))]));
+    assert!(main_values(&h).iter().all(|v| v.1.ends_with("мс")));
+    h.app.active_doc_mut().unwrap().osc.line_freq = 50.0;
+    assert_eq!(items(&h), ("періоди".into(), vec![(true, Radio(false)), (true, Radio(true))]));
+}
+
+/// An added axis' menu: its units and its step are submenus; each choice is one undo step, and the main scale's step is its
+/// own until then.
+#[test]
+fn an_added_axis_menu_sets_its_step() {
+    let _iso = crate::i18n::isolate();
+    let mut h = long();
+    let d = h.app.active_doc_mut().unwrap();
+    d.xscale = Some(1.0);
+    d.set_ruler_step(Step::Time(8000));
+    let id = d.add_axis("Axis", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, false);
+    h.idle(2);
+    let y = (border_y(&h, 0), border_y(&h, 1));
+    let shown = |h: &Harness| values(h, y.0 + 30.0..y.1).into_iter().skip(1).take(2).map(|v| v.1).collect::<Vec<_>>();
+    let open = |h: &mut Harness| {
+        h.button(Pos2::new(500.0, y.0 + 20.0), egui::PointerButton::Secondary);
+        assert_eq!(h.app.lane_menu.map(|m| m.kind), Some(LaneMenuKind::Axis(id)));
+    };
+    assert_eq!(shown(&h), ["8 мс", "16 мс"]);
+    open(&mut h);
+    let all = menu_texts(&h);
+    for t in ["мс", "початок", "як в основної"] {
+        assert!(all.iter().any(|r| r.0 == t), "{t}: {all:?}");
+    }
+    pick(&mut h, "step-scale");
+    pick(&mut h, "step-auto");
+    assert_eq!((h.doc().axis(id).unwrap().step, shown(&h), h.doc().undo.len()), (Some(Step::Auto), vec!["5 мс".to_owned(), "10 мс".into()], 1));
+    open(&mut h);
+    pick(&mut h, "axis-unit");
+    pick(&mut h, "rmenu-seconds");
+    assert_eq!((h.doc().axis(id).unwrap().unit, shown(&h), h.doc().undo.len()), (TimeUnit::Sec, vec!["0.005 с".to_owned(), "0.010 с".into()], 2));
+    open(&mut h);
+    pick(&mut h, "step-scale");
+    pick(&mut h, "step-main");
+    assert_eq!((h.doc().axis(id).unwrap().step, shown(&h), h.doc().undo.len()), (None, vec!["0.008 с".to_owned(), "0.016 с".into()], 3));
+    h.app.undo();
+    h.app.undo();
+    h.idle(2);
+    assert_eq!((h.doc().axis(id).unwrap().step, shown(&h)), (Some(Step::Auto), vec!["5 мс".to_owned(), "10 мс".into()]));
+    assert_eq!(h.doc().ruler_step, Step::Time(8000));
 }
 
 /// While a view is scrolled sample by sample a label moves with its moment and no other appears or goes but at the edges.

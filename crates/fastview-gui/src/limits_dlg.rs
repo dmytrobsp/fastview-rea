@@ -73,7 +73,7 @@ impl Field {
 }
 
 /// A typed number: a comma or a dot is the decimal mark, nothing groups the digits; `None` for anything else.
-fn number(text: &str) -> Option<f64> {
+pub(crate) fn number(text: &str) -> Option<f64> {
     let t = text.trim().replace(',', ".").replace('−', "-");
     let known = t.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'));
     known.then(|| t.parse::<f64>().ok()).flatten().filter(|v| v.is_finite())

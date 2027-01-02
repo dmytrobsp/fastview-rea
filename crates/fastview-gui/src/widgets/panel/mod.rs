@@ -90,7 +90,6 @@ pub(crate) type Glyph = Rc<dyn Fn(&egui::Painter, Rect, Color32)>;
 
 /// A command, and whether the panel stays open after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "what leaves its menu open comes with the channel's menu (#644)"))]
 pub(crate) enum Picked<C> {
     Keep(C),
     Close(C),
