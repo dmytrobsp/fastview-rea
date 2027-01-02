@@ -253,9 +253,18 @@ impl PlaneFrame {
         let plot = plot_clip(frame, client, frame_pen.width, ppp, dpx(1.0));
         let unzoomed = {
             let (r1, p1, _) = layout.place(full);
-            let half = (frame.size() / (2.0 * sc.cell_pt)).max(Vec2::ZERO);
-            let rest = [half.x - sc.half_cells.0 as f32, half.y - sc.half_cells.1 as f32].map(f64::from);
-            dg::Unzoomed::of(r1.width() as i32, r1.height() as i32, p1, max, ps, if matches!(layout, PlaneLayout::Window) { rest } else { [0.0; 2] })
+            let rest = |sc: &dg::PlaneScale| {
+                let half = (frame.size() / (2.0 * sc.cell_pt)).max(Vec2::ZERO);
+                [half.x - sc.half_cells.0 as f32, half.y - sc.half_cells.1 as f32].map(f64::from)
+            };
+            let window = matches!(layout, PlaneLayout::Window);
+            let mut u = dg::Unzoomed::of(r1.width() as i32, r1.height() as i32, p1, max, ps, if window { rest(&sc) } else { [0.0; 2] });
+            if window && view.cell.is_some() {
+                // Its own cells have another size than this view's, and so another rest.
+                let own = rest(&dg::plane_scale_s(w, h, 1.0, max, ps));
+                u.far = [0, 1].map(|k| u.far[k] + own[k] - u.rest[k]);
+            }
+            u
         };
         let lim = dg::pan_limits(view.z, pan, &sc, Some(unzoomed));
         PlaneFrame { full, client, bars, layout, rect, w, h, pan, table, ext, ps, fitted: view.fit.is_some(), sc, c, oc, origin, frame, grid_pen, frame_pen, axes_pen, plot, unzoomed, lim }
@@ -632,6 +641,23 @@ fn gaps_by_name<'a>(d: &'a Doc, name: &str) -> &'a Gaps {
     key.map_or(Gaps::NONE, |k| d.gaps_of(k))
 }
 
+/// The magnitude from which on the points of an R / X pair stand for no value (#699): in a file without a mark for missing
+/// samples, before the revision 1999, an impedance that has none has both its parts at the limit of the file, and one beyond
+/// that has the limit for its magnitude (docs/comtrade.md). None where no sample is so, or all are.
+fn pair_limit(d: &Doc, p: &ChanPair) -> Option<f64> {
+    /// A file's step is a smaller part of the limit than this.
+    const STEP: f64 = 1e-4;
+    let ohms = |name: &str| d.osc.analog.iter().any(|c| c.id == name && dg::is_ohm(c.unit.trim()));
+    if d.osc.rev_year >= 1999 || !ohms(&p.a) || !ohms(&p.b) {
+        return None;
+    }
+    let ((r, _), (x, _)) = (inst_by_name(d, &p.a)?, inst_by_name(d, &p.b)?);
+    let points = || (0..d.osc.sample_count()).map(|k| (r(k), x(k))).filter(|(r, x)| r.is_finite() && x.is_finite());
+    let most = points().fold(0.0f64, |m, (r, x)| m.max(r.abs()).max(x.abs()));
+    let limit = most * (1.0 - STEP);
+    (most > 0.0 && points().any(|(r, x)| r.min(x) >= limit) && points().any(|(r, x)| r.hypot(x) < limit)).then_some(limit)
+}
+
 /// The colour of a channel, by name.
 pub(crate) fn chan_color(d: &Doc, name: &str) -> Option<Color32> {
     inst_by_name(d, name).map(|c| c.1)
@@ -917,6 +943,15 @@ pub(crate) struct PlaneContent {
     show_reset: bool,
     /// The channels' names stand at visor В1 (on, and В1 placed).
     pub names: bool,
+}
+
+impl PlaneContent {
+    /// Whether there is anything to bring into sight at the scales `ppu`: what [`App::drawn_reach`] finds, told sooner.
+    pub fn has_drawn(&self, ppu: [Option<f64>; 2], diff: bool) -> bool {
+        let finite = |v: &[f64; 2]| v[0].is_finite() && v[1].is_finite();
+        let has = |l: &Locus| ppu[usize::from(l.power && !diff)].is_some() && (l.pts.iter().any(finite) || l.markers && (finite(&l.c1) || finite(&l.c2)));
+        ppu[0].is_some() && self.draws.iter().any(|d| !d.op.is_empty() || self.show_reset && !d.rs.is_empty()) || self.loci.iter().any(has)
+    }
 }
 
 /// Paint one region: even-odd fill (alpha 50) clipped to the region, then
@@ -1540,7 +1575,7 @@ impl App {
                 }
             }
             DiagCmd::AngleRef(_) | DiagCmd::ShowValues | DiagCmd::DirectionOnly => self.vector_cmd(pane, cmd),
-            DiagCmd::CreatePairs | DiagCmd::ShowReset | DiagCmd::BetweenCursors | DiagCmd::Readout(_) | DiagCmd::Reload | DiagCmd::Zoom(_) | DiagCmd::Pan(..) => self.plane_cmd(pane, cmd),
+            DiagCmd::CreatePairs | DiagCmd::ShowReset | DiagCmd::BetweenCursors | DiagCmd::Readout(_) | DiagCmd::Reload | DiagCmd::Zoom(_) | DiagCmd::ShowDrawn | DiagCmd::Pan(..) => self.plane_cmd(pane, cmd),
             DiagCmd::FreqValues(_) | DiagCmd::FreqPeriods(_) | DiagCmd::FreqHarmonics(_) => self.freq_cmd(pane, cmd),
         }
     }
@@ -1682,6 +1717,7 @@ impl App {
                     self.plane_view(pane).zoom(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()), g.pan);
                 }
             }
+            DiagCmd::ShowDrawn => self.show_drawn(pane),
             DiagCmd::Pan(x_axis, delta) => {
                 if let Some(g) = self.insts[pane].geom {
                     let lim = g.limits(self.plane_view(pane));
@@ -1847,6 +1883,45 @@ impl App {
             }
         }
         PlaneContent { draws, loci, ext: PlaneExtents { scales, max, char_max }, show_reset, names }
+    }
+
+    /// Brings all that plane `pane` has drawn into sight (#699): a command of the moment, the view does not follow what
+    /// changes later.
+    fn show_drawn(&mut self, pane: PaneId) {
+        let Some(g) = self.insts[pane].geom else { return };
+        let content = self.plane_reading(pane);
+        let of = self.drawn_reach(pane, &content);
+        // A visor's mark has arms of 5 and a pen of 2.
+        self.plane_view(pane).show_all(of, content.ext.max, (g.w, g.h), g.pan, f64::from(ds(7.0)));
+    }
+
+    /// How far what plane `pane` draws of `content` reaches on each scale (ohms, power): its loci with the visors' points, and
+    /// its characteristics, the reset ones while they show ([`fvb_core::geom::painted_bounds`]). A point without a value does
+    /// not count, nor one at the limit that stands for none ([`pair_limit`]).
+    pub(crate) fn drawn_reach(&self, pane: PaneId, content: &PlaneContent) -> [Option<dg::Reach>; 2] {
+        let diff = pane.kind == Pane::Differential;
+        let mut of = [None; 2];
+        let mut add = |k: usize, b: dg::Reach| of[k] = Some(of[k].map_or(b, |a| dg::both(a, b)));
+        let cs = self.plane(pane);
+        if let Some(block) = cs.library.blocks.get(cs.block_idx) {
+            for d in &content.draws {
+                let (Some(ch), Some(st)) = (block.characteristics.get(d.ci), cs.chars.get(&(cs.block_idx, d.ci))) else { continue };
+                if let Some((l, b, r, t)) = fvb_core::geom::painted_bounds(ch, &st.figs, content.show_reset) {
+                    add(0, [l, b, r, t]);
+                }
+            }
+        }
+        let sh = self.shown(pane);
+        let limit = |l: &Locus| sh.as_ref().filter(|_| !diff && !l.markers).and_then(|sh| sh.rx_pairs().iter().find(|p| p.on && p.menu_label() == l.label).and_then(|p| pair_limit(sh.d, p)));
+        for l in &content.loci {
+            let limit = limit(l).unwrap_or(f64::INFINITY);
+            let marks = [l.c1, l.c2];
+            let points = l.pts.iter().chain(marks.iter().filter(|_| l.markers));
+            for v in points.filter(|v| v[0].is_finite() && v[1].is_finite() && v[0].hypot(v[1]) < limit) {
+                add(usize::from(l.power && !diff), [v[0], v[1], v[0], v[1]]);
+            }
+        }
+        of
     }
 
     /// Paints the page `f` of plane `pane`, in this order: the grid with its frame and axes, the texts beside it, the
@@ -2064,7 +2139,7 @@ impl App {
         // A copied picture of a zoomed plane has the window's units per cell and so shows all the window does and more
         // round it; where its grid is the smaller one, as many more units a cell as that takes.
         let live = self.insts[pane].geom.and_then(|g| g.map);
-        if let (true, Some(m)) = (print_s().is_none() && view.z > 1.0, live) {
+        if let (true, Some(m)) = (print_s().is_none() && (view.z > 1.0 || view.fit.is_some()), live) {
             let sc = view.scale(rect.width() as i32, rect.height() as i32, max, 1.0);
             let of = |window: f32, half: i32| f64::from(window / (2.0 * sc.cell_pt)) / f64::from(half.max(1));
             return view.at_scale(m.upc, of(m.frame.width(), sc.half_cells.0).max(of(m.frame.height(), sc.half_cells.1)).max(1.0));

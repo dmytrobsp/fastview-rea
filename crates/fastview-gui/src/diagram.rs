@@ -4,7 +4,10 @@
 //! by unit, the commands of the windows' toolbars and lists ([`DiagCmd`]) and the vector / frequency layout rules.
 //! The windows are in `diagwin`, the pages and the copied pictures in `diagram_ui.rs`.
 
+mod fit;
+
 pub(crate) use crate::raster::{region_runs, scanline_spans};
+pub(crate) use fit::{both, Reach};
 
 /// Grid cell of the circle / differential plane on the screen: `LOGPIXELSX · scale / 5`
 /// (scale 1), the system DPI's (#35): 19 px at 96 dpi, 24 at 120, 28 at 144.
@@ -130,13 +133,17 @@ pub struct PlaneView {
     /// The pans the differential window's initial view was given; while the view still has them (and no zoom) it follows
     /// the window's size ([`PlaneView::keep_quadrant`]).
     pub home: Option<(i32, i32)>,
-    /// The view a zoom rectangle left (#424): its own scale and centre instead of the round ones `z` gives.
+    /// The view a zoom rectangle left (#424), or «Показати все» (#699): its own scale and centre instead of the round ones
+    /// `z` gives.
     pub fit: Option<Fit>,
+    /// The size of its cells, of the usual one, in a view of «Показати все» and in what the zoom makes of it (#699): a scale
+    /// of its own ([`PlaneView::fit`]) with round values for its cells. None: the usual size.
+    pub cell: Option<f64>,
 }
 
 impl Default for PlaneView {
     fn default() -> Self {
-        PlaneView { z: 1.0, ox: 0, oy: 0, initial_pending: false, thumb: [None; 2], home: None, fit: None }
+        PlaneView { z: 1.0, ox: 0, oy: 0, initial_pending: false, thumb: [None; 2], home: None, fit: None, cell: None }
     }
 }
 
@@ -297,10 +304,16 @@ fn split(at: [f64; 2]) -> ([i32; 2], [f64; 2]) {
 
 impl PlaneView {
     /// The scale of one paint ([`plane_scale_s`]), with the units per cell a zoom rectangle left in place of the round
-    /// ones.
+    /// ones, and the size it gave the cells.
     pub fn scale(&self, w: i32, h: i32, max: [f64; 2], s: f32) -> PlaneScale {
         let Some(f) = self.fit else { return plane_scale_s(w, h, self.z, max, s) };
         let mut sc = plane_scale_s(w, h, f.mag, max, s);
+        if let (Some(size), true) = (self.cell, sc.cells > 0) {
+            let half = |span: i32| (f64::from((span as f32 * s) as i32 / 2) / (f64::from(sc.cell) * size)) as i32;
+            sc.half_cells = (half(w), half(h));
+            sc.cell_pt *= size as f32;
+            sc.ppu = sc.upc.map(|u| (u > 0.0).then(|| f64::from(sc.cell_pt) / u));
+        }
         if sc.cells > 0 {
             for k in 0..2 {
                 if f.upc[k] > 0.0 {
@@ -362,7 +375,7 @@ impl PlaneView {
     /// diagram's at quadrant I.
     pub fn whole(&mut self, z: f64) {
         (self.ox, self.oy) = self.home.unwrap_or((0, 0));
-        (self.z, self.fit, self.thumb) = (z, None, [None; 2]);
+        (self.z, self.fit, self.cell, self.thumb) = (z, None, None, [None; 2]);
     }
 
     /// Zoom ×1.5 (in) or ×0.666… (out, as a double) about the
@@ -380,7 +393,7 @@ impl PlaneView {
     /// ×1.5 in without the 400 px gate (such a view is usually past it already, and the plot is clipped; the
     /// controller's ruling), refused only past the zoom ceiling; ⅔ out, never refused, back to the round view with the
     /// pans reset once `z` comes to 1 or below. `spans` are the pan spans (`z` grows where the pan limits must reach
-    /// the new pans).
+    /// the new pans). A view whose cells have round values of their own ([`PlaneView::cell`]) gets such ones again.
     pub fn zoom(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>, k: f64, spans: (i32, i32)) -> bool {
         if let Some(mut f) = self.fit {
             let m = if zoom_in { 1.5 } else { 0.6666666666666666 };
@@ -388,17 +401,19 @@ impl PlaneView {
                 self.whole(self.z * m);
                 return true;
             }
-            let o = self.origin_cells();
-            let at = o.map(|v| v * m);
+            f.upc = f.upc.map(|u| u / m);
+            let was = self.cell;
+            let by = m * self.round_cell(&mut f);
+            let at = self.origin_cells().map(|v| v * by);
             let z = (self.z * m).max(reach(spans.0, at[0])).max(reach(spans.1, at[1]));
             if z > ZOOM_MAX {
+                self.cell = was;
                 return false;
             }
             let (whole, sub) = split(at);
             self.z = z;
             [self.ox, self.oy] = whole;
             f.sub = sub;
-            f.upc = f.upc.map(|u| u / m);
             f.mag *= m;
             self.fit = Some(f);
             self.thumb = [None; 2];
@@ -436,7 +451,9 @@ impl PlaneView {
         if !(size[0] > 0.0 && size[1] > 0.0 && cell > 0.0 && zs > 0.0 && zs.is_finite()) {
             return false;
         }
-        let o = self.origin_cells();
+        // The view it leaves has cells of the usual size.
+        let sized = self.cell.unwrap_or(1.0);
+        let (cell, upc, o) = (cell / sized as f32, upc.map(|u| u / sized), self.origin_cells().map(|v| v * sized));
         let z0 = self.z;
         let fit = |bars: bool| {
             let (frame, spans) = after(bars);
@@ -476,7 +493,7 @@ impl PlaneView {
         self.z = z;
         [self.ox, self.oy] = whole;
         self.fit = Some(Fit { upc: upc.map(|u| if u > 0.0 && u.is_finite() { u / factor } else { 0.0 }), sub, mag });
-        self.thumb = [None; 2];
+        (self.cell, self.thumb) = (None, [None; 2]);
         true
     }
 
@@ -724,6 +741,8 @@ pub enum DiagCmd {
     Reload,
     /// The buttons under a plane: zoom ×1.5 / ×⅔.
     Zoom(bool),
+    /// The button under a plane: everything drawn on it in sight (#699).
+    ShowDrawn,
     /// The buttons under a plane: (x axis, delta) — ↑ oy −2, ↓ oy +2, ← ox −2, → ox +2.
     Pan(bool, i32),
     /// «Абсолютний кут» (None) or a channel: the angle reference.

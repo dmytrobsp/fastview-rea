@@ -93,6 +93,16 @@ pub(crate) fn reload(p: &egui::Painter, r: Rect, c: Color32) {
     tri(p, r, [(14.4, 5.6), (9.4, 5.2), (13.2, 0.9)], c);
 }
 
+/// «Показати все»: four corners round a curve.
+pub(crate) fn show_drawn(p: &egui::Painter, r: Rect, c: Color32) {
+    for (x, y) in [(0.0, 0.0), (16.0, 0.0), (0.0, 16.0), (16.0, 16.0)] {
+        let into = |v: f32| if v > 8.0 { v - 5.0 } else { v + 5.0 };
+        p.add(egui::Shape::line(vec![at(r, into(x), y), at(r, x, y), at(r, x, into(y))], pen(1.6, c)));
+    }
+    let curve = [(3.8, 11.6), (4.5, 3.0), (9.0, 3.5), (12.4, 5.4)].map(|(x, y)| at(r, x, y));
+    p.add(egui::epaint::CubicBezierShape::from_points_stroke(curve, false, Color32::TRANSPARENT, pen(1.6, c)));
+}
+
 /// The buttons under a plane: less and more, and the way it moves.
 pub(crate) fn minus(p: &egui::Painter, r: Rect, c: Color32) {
     p.line_segment([at(r, 3.0, 8.0), at(r, 13.0, 8.0)], pen(1.6, c));

@@ -402,14 +402,15 @@ fn a_number_fits_its_column() {
     assert_eq!([digits(6.454, 6), digits(100.5, 6), digits(-0.0001, 6), digits(1234.56, 7), digits(-16.7, 6)], ["6.454", "100.50", "0.000", "1234.56", "-16.70"]);
 }
 
-/// The foot's six buttons zoom and move the plane as the old toolbar's did, press and release in one pass too; the wheel
+/// The foot's last six buttons zoom and move the plane as the old toolbar's did, press and release in one pass too; the wheel
 /// over the plane, its foot and its toolbar moves it, not over a list.
 #[test]
 fn the_foot_and_the_wheel_move_the_plane() {
     let _g = crate::i18n::isolate();
     for own in [true, false] {
         let mut r = if own { window(CIRCLE, chans(3, 0, 0)) } else { docked(CIRCLE, chans(3, 0, 0), PANE) };
-        let row = r.on_plane().into_iter().find(|t| t.0.starts_with("Клітинка")).expect("the value of a cell").1.center().y;
+        // (A docked pane this narrow has no room for the word «Клітинка».)
+        let row = r.on_plane().into_iter().find(|t| t.0.ends_with(" Ом") && !t.0.contains(',')).expect("the value of a cell").1.center().y;
         let d = r.diagram();
         // The buttons from the right: down, up, right, left, more, less.
         let right = if own { d.right() - 24.0 } else { d.right() - 12.0 };
@@ -435,13 +436,18 @@ fn the_foot_and_the_wheel_move_the_plane() {
     }
 }
 
-/// The foot's buttons keep apart and inside, whatever the width; the value of a cell gives up its word, then goes.
+/// The foot's buttons keep apart and inside, whatever the width; the value of a cell gives up its word, then the buttons some
+/// of their width, then it goes.
 #[test]
 fn the_foot_fits_every_width() {
     let _g = crate::i18n::isolate();
     for w in 60..700 {
         let rect = Rect::from_min_size(pos2(10.0, 100.0), vec2(w as f32, 40.0));
-        let (b, room) = foot_parts(rect, false, (rect.left() + 20.0, rect.right() - 12.0));
+        let value = [75usize, 110][w % 2];
+        let (b, room) = foot_parts(rect, false, (rect.left() + 20.0, rect.right() - 12.0), value as f32);
+        // The seven take 230 at their size, 184 at their least beside a value, and 6 from it.
+        assert!((b[0].width() - 28.0).abs() < 0.01 || w < 262 || (222 + value..268 + value).contains(&w), "{w}: {b:?}");
+        assert!(w < 222 + value || room.width() >= value as f32 - 0.01, "{w}: {room:?}");
         assert!(b.iter().all(|r| rect.contains_rect(*r)) && b.windows(2).all(|p| p[0].right() <= p[1].left()), "{w}: {b:?}");
         assert!(room.width() < 1.0 || room.right() < b[0].left(), "{w}: {room:?}");
     }
@@ -449,6 +455,14 @@ fn the_foot_fits_every_width() {
     assert!(seen(500.0).is_some_and(|t| t.starts_with("Клітинка 2 Ом · ")));
     assert!(seen(360.0).is_some_and(|t| t.ends_with("0 Вт") && !t.starts_with("Клітинка")));
     assert_eq!(seen(260.0), None);
+    // The buttons stay where they are, whatever the value of a cell becomes.
+    let mut r = docked(CIRCLE, chans(1, 1, 0), vec2(360.0, 690.0));
+    let at = show_all_at(&mut r);
+    for upc in [[0.0371, 0.9], [200.0, 3.0e6], [7.0, 20.0]] {
+        r.app.insts[CIRCLE].view = PlaneView { z: 4.0, fit: Some(Fit { upc, mag: 4.0, sub: [0.0; 2] }), ..PlaneView::default() };
+        r.idle(2);
+        assert_eq!(show_all_at(&mut r), at, "{upc:?}");
+    }
 }
 
 /// The parts lie inside the window and apart, the plane keeps its least room; docked the panel takes 300, less where the
@@ -1338,4 +1352,251 @@ fn the_names_at_the_curves_keep_off_the_list() {
         let names: Vec<Rect> = r.on_plane().into_iter().filter(|t| t.0.starts_with('Z') && !list.contains_rect(t.1)).map(|t| t.1).collect();
         assert!(!names.is_empty() && names.iter().all(|n| !list.intersects(n.shrink(2.0))), "{ox} {oy}: {names:?} on {list:?}");
     }
+}
+
+/// Where «Показати все» stands: the first of the foot's buttons.
+fn show_all_at(r: &mut Rig) -> Pos2 {
+    let uid = r.app.insts[r.own.pane].uid;
+    r.idle(1);
+    r.ctx.read_response(egui::Id::new(("fv_plane_foot", uid)).with("dtool-show-drawn")).expect("the button").rect.center()
+}
+
+/// Every point that counts of what `r` draws, on the screen, each with its scale's pixels: the loci, their marks, the corners of
+/// the characteristics' own reach.
+fn drawn_points(r: &mut Rig) -> Vec<Pos2> {
+    let p = r.own.pane;
+    let m = r.app.insts[p].geom.and_then(|g| g.map).expect("painted");
+    let c = r.app.plane_reading(p);
+    let mut out = Vec::new();
+    let mut add = |v: [f64; 2], k: usize| {
+        if let (Some(ppu), true) = (m.ppu[k], v[0].is_finite() && v[1].is_finite()) {
+            out.push(m.origin + vec2((v[0] * ppu) as f32, -(v[1] * ppu) as f32));
+        }
+    };
+    for l in &c.loci {
+        let k = usize::from(l.power && p != DIFF);
+        l.pts.iter().for_each(|v| add(*v, k));
+        if l.markers {
+            [l.c1, l.c2].into_iter().for_each(|v| add(v, k));
+        }
+    }
+    let (reset, cs) = (r.app.plane_opts(p).1, r.app.plane(p));
+    if c.ext.scales[0] {
+        for (ci, ch) in cs.library.blocks[cs.block_idx].characteristics.iter().enumerate() {
+            let st = &cs.chars[&(cs.block_idx, ci)];
+            if let Some((x0, y0, x1, y1)) = fvb_core::geom::painted_bounds(ch, &st.figs, reset).filter(|_| st.visible) {
+                [[x0, y0], [x1, y1]].into_iter().for_each(|v| add(v, 0));
+            }
+        }
+    }
+    out
+}
+
+/// All of `r` is in sight, in the middle, and the larger side of it takes the plane but for the margin.
+fn assert_all_in_sight(r: &mut Rig, what: &str) {
+    let frame = r.app.insts[r.own.pane].geom.and_then(|g| g.map).expect("painted").frame;
+    let all = Rect::from_points(&drawn_points(r));
+    let margin = (frame.size() * 0.06).max(Vec2::splat(s(7.0)));
+    let (left, top) = (all.left() - frame.left() - margin.x, all.top() - frame.top() - margin.y);
+    assert!(left > -0.5 && top > -0.5 && left.min(top) < 0.5, "{what}: {all:?} in {frame:?}, {:?}", r.view());
+    assert!((all.center() - frame.center()).length() < 0.5, "{what}: {all:?} in {frame:?}, {:?}", r.view());
+}
+
+/// #699: «Показати все», the first button of the foot, brings every locus and every characteristic that shows into sight, in a
+/// window, docked at a side, at the bottom and in a narrow pane, from any view before; pressed again it changes nothing. A
+/// cell keeps a round value.
+#[test]
+fn the_first_button_shows_all_that_is_drawn() {
+    let _g = crate::i18n::isolate();
+    let low = |p, n| {
+        let mut r = docked(p, n, vec2(1060.0, 220.0));
+        r.app.dock.docks[p].spot = Spot::Edge { edge: Edge::Bottom, outer: true };
+        r.idle(2);
+        r
+    };
+    let views = [
+        PlaneView::default(),
+        PlaneView { z: 3.375, ox: 11, oy: -7, ..PlaneView::default() },
+        PlaneView { z: 1.0 / 1.5, ..PlaneView::default() },
+        PlaneView { z: 40.0, ox: 300, oy: 200, fit: Some(Fit { upc: [0.0371, 0.9], mag: 40.0, sub: [0.2, 0.4] }), ..PlaneView::default() },
+    ];
+    for dpi in [96u32, 158] {
+        crate::dpi::set(dpi);
+        for (p, n) in [(CIRCLE, chans(3, 0, 0)), (CIRCLE, chans(1, 2, 0)), (CIRCLE, chans(0, 2, 0)), (CIRCLE, chans(0, 0, 0)), (DIFF, chans(0, 0, 3)), (DIFF, chans(0, 0, 0))] {
+            for place in 0..4 {
+                let mut r = match place { 0 => window(p, n), 1 => docked(p, n, PANE), 2 => low(p, n), _ => docked(p, n, vec2(150.0, 400.0)) };
+                r.size *= crate::dpi::k();
+                r.idle(2);
+                for (i, view) in views.into_iter().enumerate() {
+                    let o = &mut r.app.insts[p].opts;
+                    let (between, reset) = (i % 2 == 0, i < 2);
+                    (o.circle_between_cursors, o.diff_between, o.circle_show_reset, o.diff_show_reset) = (between, between, reset, reset);
+                    r.app.insts[p].view = view;
+                    let at = show_all_at(&mut r);
+                    r.click(at);
+                    let what = format!("{dpi}, {p:?} {} ohms, {} powers, place {place}, view {i}", n.ohms, n.powers);
+                    assert_all_in_sight(&mut r, &what);
+                    let v = r.view();
+                    if i == 1 { r.click_one_pass(at) } else { r.click(at) }
+                    assert_eq!(r.view(), v, "{what}: again");
+                    let m = r.app.insts[p].geom.and_then(|g| g.map).unwrap();
+                    for upc in m.upc.into_iter().filter(|u| *u > 0.0) {
+                        let t = format!("{upc:.0e}").parse::<f64>().unwrap();
+                        assert!((t / upc - 1.0).abs() < 1e-9, "{what}: a cell of {upc}");
+                    }
+                }
+            }
+        }
+    }
+    crate::dpi::set(96);
+}
+
+/// What counts is what is drawn at the moment of the press: a hidden characteristic, a channel that is off and the path outside
+/// the visors do not. The view does not follow what comes later.
+#[test]
+fn only_what_is_drawn_counts() {
+    let _g = crate::i18n::isolate();
+    let mut r = window(CIRCLE, chans(3, 0, 0));
+    let press = |r: &mut Rig, what: &str| {
+        r.idle(1);
+        let before = r.view();
+        let at = show_all_at(r);
+        r.click(at);
+        assert_all_in_sight(r, what);
+        assert_ne!(r.view(), before, "{what}: another view");
+        r.view()
+    };
+    press(&mut r, "all");
+    let b = r.app.plane(CIRCLE).block_idx;
+    for st in r.app.plane_mut(CIRCLE).chars.iter_mut().filter(|c| c.0 .0 == b) {
+        st.1.visible = false;
+    }
+    press(&mut r, "no characteristics");
+    r.app.insts[CIRCLE].opts.circle_between_cursors = false;
+    press(&mut r, "the whole path");
+    r.app.insts[CIRCLE].opts.circle_between_cursors = true;
+    r.app.docs[0].computed[2].on_circle = false;
+    press(&mut r, "a channel off");
+    (r.app.docs[0].main_cursor, r.app.docs[0].aux_cursor) = (330, 300);
+    let v = press(&mut r, "a part of the path");
+    let m = r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap();
+    assert!(!m.frame.contains(m.origin), "two short paths far from the origin: {m:?}");
+    r.app.docs[0].computed[2].on_circle = true;
+    r.app.docs[0].main_cursor = 500;
+    r.idle(3);
+    assert_eq!(r.view(), v);
+    // Both visors at a sample: a point, in the middle at the scale of the whole plane.
+    r.app.docs[0].computed.iter_mut().skip(1).for_each(|c| c.on_circle = false);
+    (r.app.docs[0].main_cursor, r.app.docs[0].aux_cursor) = (400, 400);
+    let at = show_all_at(&mut r);
+    r.click(at);
+    let (all, m) = (Rect::from_points(&drawn_points(&mut r)), r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap());
+    assert!(all.size().length() < 0.01 && (all.center() - m.frame.center()).length() < 0.1, "{all:?} {m:?}");
+    r.app.insts[CIRCLE].view = PlaneView::default();
+    r.idle(1);
+    assert_eq!(r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap().upc, m.upc);
+}
+
+/// With nothing drawn the button is off, and comes back with the first thing that is there.
+#[test]
+fn without_anything_drawn_the_button_is_off() {
+    let _g = crate::i18n::isolate();
+    for p in [CIRCLE, DIFF] {
+        let mut r = window(p, chans(0, 0, 0));
+        r.app.plane_mut(p).block_idx = 0;
+        r.app.ensure_block_state(p);
+        r.idle(2);
+        let (at, before) = (show_all_at(&mut r), r.view());
+        r.click(at);
+        assert_eq!(r.view(), before, "{p:?}");
+        // Its tooltip says what it is for. (At the foot of a window it lies over the lower part of the button.)
+        let at = at - vec2(0.0, 11.0);
+        r.frame(vec![Event::PointerMoved(at - vec2(0.0, 200.0))]);
+        r.frame(vec![Event::PointerMoved(at)]);
+        r.t += 1.0;
+        r.idle(2);
+        assert!(r.has("Показати все"), "{p:?}: {:?}", r.texts());
+        r.app.plane_mut(p).block_idx = 1;
+        r.app.ensure_block_state(p);
+        r.idle(2);
+        r.click(at);
+        assert_ne!(r.view(), before, "{p:?}");
+        assert_all_in_sight(&mut r, "the characteristics");
+    }
+}
+
+/// A point without a value does not count, and of an R / X pair in a file that cannot mark one neither do those at the limit
+/// that stands for it; in a file that can mark it such a number is a value.
+#[test]
+fn points_without_a_value_do_not_count() {
+    let mut reach = Vec::new();
+    for (rev, limit) in [(1999, None), (1991, Some(6000.0)), (1999, Some(6000.0))] {
+        let n = 400;
+        let mut cfg = format!("Synthetic,1{}\r\n2,2A,0D\r\n", if rev == 1991 { String::new() } else { format!(",{rev}") });
+        for (i, name) in ["Z R", "Z X"].into_iter().enumerate() {
+            cfg += &format!("{},{name},,,Ohm,0.1,0,0,-99998,99998{}\r\n", i + 1, if rev == 1991 { "" } else { ",1,1,S" });
+        }
+        cfg += &format!("50\r\n1\r\n1000,{n}\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nASCII\r\n{}", if rev == 1991 { "" } else { "1\r\n" });
+        let mut dat = String::new();
+        for k in 0..n {
+            dat += &format!("{},{}", k + 1, k * 1000);
+            let (x, turn) = ((k as f64 / 40.0).sin(), (k as f64).to_radians());
+            for (v, part) in [(20.0 + x, turn.cos()), (10.0 + 2.0 * x, turn.sin())] {
+                // No value, a value beyond the limit, a value.
+                let v = if k % 7 == 0 { limit } else { limit.filter(|_| k % 11 == 0).map(|l| l * part).or(Some(v)) };
+                dat += &v.map_or(",99999".into(), |v| format!(",{}", (v * 10.0f64).round()));
+            }
+            dat += "\r\n";
+        }
+        let mut app = App::new();
+        app.add_doc(Doc::new(fvb_core::comtrade::parse(&cfg, dat.as_bytes()).expect("the synthetic record"), "pair".into()));
+        assert_eq!(app.docs[0].osc.rev_year < 1999, rev == 1991);
+        app.docs[0].rx_pairs.push(ChanPair::new("Z R", "Z X"));
+        app.insts[CIRCLE].opts.circle_between_cursors = false;
+        let content = app.plane_reading(CIRCLE);
+        reach.push(app.drawn_reach(CIRCLE, &content)[0].expect("the pair"));
+    }
+    // (A path ends at the origin, one past the samples.)
+    for b in &reach[..2] {
+        assert!(b.iter().zip([0.0, 0.0, 21.0, 12.0]).all(|(b, w)| (b - w).abs() < 0.01), "{reach:?}");
+    }
+    assert!(reach[2][2] >= 6000.0, "{reach:?}");
+}
+
+/// The copied picture shows all that the window shows, though the view may be no larger than the whole plane, and leaves the
+/// window as it is. The zoom, the moves and a drag of the middle button go on from there.
+#[test]
+fn the_copied_picture_shows_it_all_too() {
+    let _g = crate::i18n::isolate();
+    let mut smaller = 0;
+    for p in [CIRCLE, DIFF] {
+        for (size, own) in [(vec2(540.0, 690.0), false), (vec2(700.0, 690.0), false), (OWN, true)] {
+            for block in [1, 2] {
+                let mut r = if own { window(p, chans(3, 0, 3)) } else { docked(p, chans(3, 0, 3), size) };
+                r.app.plane_mut(p).block_idx = block;
+                r.app.ensure_block_state(p);
+                r.app.insts[p].opts.diff_values = true;
+                r.idle(2);
+                let at = show_all_at(&mut r);
+                r.click(at);
+                let (v, w) = (r.view(), seen(&r.app, p));
+                smaller += usize::from(v.z <= 1.0);
+                let content = r.app.insts[p].content.unwrap().size();
+                r.app.diagram_picture(p).expect("the picture");
+                let (c, _) = page(&mut r.app, p, content);
+                let slack = 0.02 * r.app.insts[p].geom.and_then(|g| g.map).unwrap().upc[0];
+                let what = format!("{p:?} {size:?}, block {block}, {v:?}: {c:?} of {w:?}");
+                assert!((0..2).all(|k| c[k] <= w[k] + slack && c[k + 2] >= w[k + 2] - slack), "{what}");
+                assert!((0..2).all(|k| ((c[k] + c[k + 2]) - (w[k] + w[k + 2])).abs() <= 2.0 * slack), "{what}");
+                assert_eq!(r.view(), v, "{what}");
+                let m = r.app.insts[p].geom.and_then(|g| g.map).unwrap();
+                r.app.diag_cmd(p, DiagCmd::Zoom(true));
+                r.app.diag_cmd(p, DiagCmd::Pan(true, 2));
+                r.idle(1);
+                let now = r.app.insts[p].geom.and_then(|g| g.map).unwrap();
+                assert!((now.ppu[0].unwrap() / m.ppu[0].unwrap() - 1.5).abs() < 1e-4 && r.view().z > v.z, "{what}");
+            }
+        }
+    }
+    println!("{smaller} views no larger than the whole plane");
 }
