@@ -117,7 +117,7 @@ buttons, 20 between columns of a group.
 | 20 | H₁ | small text, toggle | first-harmonic row of all channels | `StatsRow(2)` | U+2081 from Inter |
 | 21 | -DC | small text | remove DC on selected channels | `ToggleFlag(RemoveDc)` | — |
 | 22 | -1 | small text | invert selected channels | `ToggleFlag(Invert)` | — |
-| 23 | Lim. | small text, toggle | visible value range row | missing | **disabled** |
+| 23 | Lim. | small text | «Границі відображення» for the selected channels (0.12.0); off without one | missing | `Limits` |
 | 24–26 | vertical visor 1–3 | small icon, toggle | show / hide | `ToggleVizir(0..2)` | icons in the visor colour |
 | 27–28 | horizontal visor 1–2 | small icon, toggle | show / hide | `ToggleVizir(3/4)` | icons in the visor colour |
 | 29 | bind | small icon, toggle | a horizontal visor moved by the mouse stands on the nearest peak (0.12.0) | `BindVisors` | the program's, `View/BindVisors` |
@@ -159,7 +159,7 @@ issue; their letters will be Latin-only.
   today). Factors are saved in `.set` with the other per-channel view state; printing uses them.
 - **Context menu of a channel gains** «Прямокутне збільшення» (the rectangle zoom, `RectZoom`), «Лінія рівня»
   (`CommentMode(2)`), «Колір назви…» and «Колір графіка…» (§3.1). It keeps «Перша гармоніка» and «Повернути до
-  початкового розміру».
+  початкового розміру». (Until 0.12.0; the menu of now: the entry of 2027-01-02 at the end.)
 
 ## 3. The channel area
 
@@ -479,6 +479,14 @@ vertical separators between the ribbon's groups, as drawn (§1).
 - 2027-01-01 (#692): a rename refuses the name of another channel, shown or in the file, as it reads in any code page that
   «Кодування» offers and in any letter case: formulas do not tell capital letters from small ones.
   The formula editor refuses a name in another letter case too, and names the channel it is like.
+- 2027-01-02, the maintainer (#644, #350, #633): the channel menu is a new one. Buttons above, which show whether all, some
+  (underlined) or none of the selected channels have a thing and leave the menu open: the values, the diagrams (with several of a type open
+  their list, with «На всіх» / «На жодній»), the name's format; the two colours, which open their dialog. Below, what is done with the
+  channels. What is nothing to any of the selected channels is not there; what cannot be done now is grey. The display limits are set by
+  button 23 and go, with the lane's height, by «Повернути до початкового стану». The rectangle zoom is gone; a file it was used in opens with
+  that range as limits. Delete on the oscillogram deletes the selected mark, else the selected channels.
+  A double click on a name renames a channel of any kind, each of a combined lane by its own. A computed channel's new name is an alias:
+  its definition keeps its name, which the formula editor lists and formulas may still say.
 - 2026-12-11, the maintainer: printing follows the user's on-screen choices (item 35, the time scale, the dragged lane
   heights and panel width; not the Windows display scale), with a «Print at 100 %» checkbox in the print settings; the
   details are in the display-scaling design's last deviation line.

@@ -17,8 +17,8 @@ groups, display limits (the range a channel is drawn in, set for all the selecte
 their readouts in the status bar (a vertical one jumps to the changes of a selected discrete channel, a horizontal one, if
 so chosen, to the peaks of a curve; Alt frees them), comments (a moment, a level line, an area), and added time axes that
 count from the record's start, the trigger or a visor. Channels and axes are dragged by their names into any order,
-several selected ones together, the discrete ones among the analog ones too. Ctrl+A selects the channels of a kind (analog or discrete),
-Ctrl+Shift+A those of the selected quantity. Channels can be deleted, with the ones computed from them or with these left
+several selected ones together, the discrete ones among the analog ones too; a double click on a name renames the channel. Ctrl+A selects the channels of a kind (analog or discrete),
+Ctrl+Shift+A those of the selected quantity. Channels can be deleted (the Delete key too), with the ones computed from them or with these left
 as they are, and duplicated, each copy shown in a way of its own; the record's own file is not changed by either. Records
 load on a worker thread, so the window never waits.
 
