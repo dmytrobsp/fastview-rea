@@ -192,8 +192,9 @@ pub fn band_h(doc: &crate::app::Doc) -> f32 {
 /// Where the lanes are put: what the screen and the print work out each in its own way before they share one
 /// [`LaneFrame`].
 pub struct LanePlace {
-    /// The first drawn sample.
+    /// The first drawn sample and the scale.
     pub first: usize,
+    pub f: f64,
     /// The view's left edge, the plot's left edge (the stats panel's right one) and the plot's right edge.
     pub x0: f32,
     pub left: f32,
@@ -233,12 +234,12 @@ pub struct LaneFrame<'a> {
 
 impl<'a> LaneFrame<'a> {
     pub fn new(doc: &'a crate::app::Doc, rows: Vec<Row>, tops: Vec<f32>, at: LanePlace) -> LaneFrame<'a> {
-        let LanePlace { first, x0, left, right, top, ruler_bottom } = at;
+        let LanePlace { first, f, x0, left, right, top, ruler_bottom } = at;
         let ranges: Vec<(f64, f64)> = rows.iter().map(|r| row_range(doc, r)).collect();
         let vranges: Vec<(f64, f64)> = rows.iter().zip(&ranges).map(|(r, &rg)| visor_window(doc, r, rg)).collect();
         let ruler_top = ruler_bottom - g::ruler_h();
         let v_bottom = if doc.diff_band { g::band_visor_end(ruler_top) } else { ruler_top };
-        let (f, n) = (doc.xscale.unwrap_or(1.0), doc.osc.sample_count());
+        let n = doc.osc.sample_count();
         LaneFrame { doc, f, first, n, x0, left, right, top, plot_bottom: ruler_bottom - band_h(doc), v_bottom, ruler_top, ruler_bottom, rows, tops, ranges, vranges }
     }
 
@@ -305,7 +306,7 @@ struct LaneView<'a> {
 impl<'a> LaneView<'a> {
     fn new(doc: &'a crate::app::Doc, full: Rect) -> LaneView<'a> {
         let n = doc.osc.sample_count();
-        let f = doc.xscale.unwrap_or(1.0);
+        let kept = doc.xscale.unwrap_or(1.0);
         let band = band_h(doc);
         let rows = lane_layout(doc);
         let left_w = crate::laneheader::panel_width_set(doc, full.width(), doc.panel_w);
@@ -314,7 +315,9 @@ impl<'a> LaneView<'a> {
         // (with the whole record and every lane in view
         // neither is shown); each takes room from the other's test.
         // Without the H bar: if the record fits, that layout stands.
-        let (hbar_on, vbar) = view_bars(full, content_h, band, n, left_w, f);
+        let bars = |f: f64| view_bars(full, content_h, band, n, left_w, f);
+        let f = g::shown_scale(kept, full.width() - left_w - if bars(kept).1 { scroll_w() } else { 0.0 }, n);
+        let (hbar_on, vbar) = bars(f);
         let client = Rect::from_min_max(full.min, Pos2::new(full.right(), full.bottom() - if hbar_on { scroll_h() } else { 0.0 }));
         let plot_right = client.right() - if vbar { scroll_w() } else { 0.0 };
         let left = client.left() + left_w;
@@ -333,7 +336,7 @@ impl<'a> LaneView<'a> {
             tops.push(y);
             y += r.h;
         }
-        let fr = LaneFrame::new(doc, rows, tops, LanePlace { first, x0: client.left(), left, right: plot_right, top: client.top(), ruler_bottom });
+        let fr = LaneFrame::new(doc, rows, tops, LanePlace { first, f, x0: client.left(), left, right: plot_right, top: client.top(), ruler_bottom });
         LaneView { fr, full, client, hbar_on, vbar, left_w, band, content_h, vscroll, vmin, visible, hmax }
     }
 
@@ -469,6 +472,11 @@ pub(crate) fn hscroll_page(first: usize, n: usize, visible: usize, up: bool, kep
         return (0, kept.unwrap_or(1));
     }
     let step = visible * 10000 / n;
+    if step == 0 {
+        // (The bar's own steps are longer than a screen: a page is as many samples as are shown.)
+        let first = if up { first.saturating_sub(visible) } else { (first + visible).min(range) };
+        return (first, first * 10000 / range + 1);
+    }
     let pos = kept.unwrap_or_else(|| first * 10000 / range + 1);
     let (new_pos, first) = if up {
         let p = pos.saturating_sub(step);
@@ -1081,3 +1089,5 @@ mod skew_tests;
 
 #[cfg(test)]
 mod snapping_tests;
+#[cfg(test)]
+mod any_scale_tests;

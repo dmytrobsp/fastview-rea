@@ -128,7 +128,7 @@ fn context(ppp: f32) -> egui::Context {
 /// Paint the band and the visors over it (`what`: which of the two), at this thread's scales, on `ctx`; its rectangle.
 fn paint_band(ctx: &egui::Context, doc: &crate::app::Doc, print: bool, what: (bool, bool)) -> Rect {
     let right = LEFT + 24.0 * g::px_per_sample() as f32;
-    let fr = LaneFrame::new(doc, Vec::new(), Vec::new(), LanePlace { first: 0, x0: 0.0, left: LEFT, right, top: 0.0, ruler_bottom: TOP + g::diff_band_h() + g::ruler_h() });
+    let fr = LaneFrame::new(doc, Vec::new(), Vec::new(), LanePlace { first: 0, f: 1.0, x0: 0.0, left: LEFT, right, top: 0.0, ruler_bottom: TOP + g::diff_band_h() + g::ruler_h() });
     let (ov, painter) = (fr.osc_view(print, None), ctx.layer_painter(egui::LayerId::background()));
     if what.0 {
         ov.band(&painter, fr.ruler_top, right, false);

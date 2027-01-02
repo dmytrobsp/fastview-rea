@@ -1083,8 +1083,8 @@ pub struct Doc {
     /// The horizontal scroll bar's position (first sample, samples shown, record's, position) as the
     /// Shift+wheel left it (the step sets the bar and leaves it); valid while those still hold.
     pub hscroll_pos: Option<(usize, usize, usize, usize, i64)>,
-    /// Horizontal scale `f` (a power of two ≤ 1, `px_per_sample()·f` px per
-    /// sample); `None` until the view first lays out (initial = stored
+    /// Horizontal scale `f` (`px_per_sample()·f` px per sample, the wheel's a
+    /// power of two ≤ 1; drawn as [`crate::oscgeom::shown_scale`] says); `None` until the view first lays out (initial = stored
     /// `View/XScale`, else twice the fit scale at 25 px a sample).
     pub xscale: Option<f64>,
     /// The scale above is the one the record opened with in a pane too narrow for it, and still follows the pane
@@ -2043,7 +2043,7 @@ impl Doc {
                 _ => &mut self.v3_cursor,
             };
             if unplaced {
-                let f = self.xscale.unwrap_or(1.0);
+                let f = crate::oscgeom::shown_scale(self.xscale.unwrap_or(1.0), width - left, self.osc.sample_count());
                 let x = left + (((width - left) as i32 / 4) * (k as i32 + 1)) as f32;
                 let n = self.osc.sample_count().max(1);
                 *s = crate::oscgeom::sample_at(x, self.first, f, left).clamp(0, n as i64 - 1) as usize;
@@ -2082,7 +2082,7 @@ impl Doc {
         use crate::oscgeom as g;
         let n = self.osc.sample_count();
         let fit = g::fit_scale(width, n);
-        let f = self.xscale.unwrap_or(fit);
+        let f = g::shown_scale(self.xscale.unwrap_or(fit), width - left, n);
         let anchor = [self.main_cursor, self.aux_cursor, self.v3_cursor]
             .into_iter()
             .zip(self.v_shown)
@@ -3543,7 +3543,7 @@ impl App {
     pub fn persist_view(&mut self) {
         if let Some(d) = self.active_doc_mut() {
             if let Some(f) = d.xscale {
-                d.set.tree.section_mut("View").set_dbl("XScale", f);
+                d.set.tree.section_mut("View").set_dbl_whole("XScale", f);
             }
         }
     }

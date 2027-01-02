@@ -443,7 +443,7 @@ impl App {
         let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
         let paged = paged_tops(&heights, band, plan.page_h);
         let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
-        let fr = LaneFrame::new(doc, rows, tops, LanePlace { first, x0, left, right, top: dy, ruler_bottom: dy + total });
+        let fr = LaneFrame::new(doc, rows, tops, LanePlace { first, f: g::shown_scale(doc.xscale.unwrap_or(1.0), right - left, n), x0, left, right, top: dy, ruler_bottom: dy + total });
         let LaneFrame { rows, tops, ranges, v_bottom, ruler_top, .. } = &fr;
         let (v_bottom, ruler_top) = (*v_bottom, *ruler_top);
         let image = Rect::from_min_max(Pos2::new(x0, dy), Pos2::new(right, dy + total));

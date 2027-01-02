@@ -292,7 +292,9 @@ impl OscView<'_> {
                 }
                 // Offsets 0..min(⌈W/(k·R/r)⌉, len − first), R the record's integer rate and r the lane's
                 // own rate, if it has one.
-                let last_of = |m: ChanKey| g::drawn_last(n, first, f, plot_right - left, doc.lane_ratio(m)).unwrap_or(first.saturating_sub(1));
+                // At a scale over the wheel's the next one too, or the curve would end as much as a sample before the edge.
+                let more = usize::from(f > 1.0);
+                let last_of = |m: ChanKey| g::drawn_last(n, first, f, plot_right - left, doc.lane_ratio(m)).map_or(first.saturating_sub(1), |k| (k + more).min(n - 1));
                 for &m in &order {
                     let last = last_of(m);
                     match m {
@@ -363,6 +365,15 @@ impl OscView<'_> {
         if end <= k {
             return;
         }
+        // At a scale over the wheel's with the samples next to the view, cut at the plot's left edge, or the curve would begin and
+        // end as much as a sample within it.
+        let cut;
+        let (pp, k, end) = if self.f > 1.0 {
+            cut = pp.with_clip_rect(pp.clip_rect().intersect(Rect::from_min_max(Pos2::new(self.left, f32::NEG_INFINITY), Pos2::new(f32::INFINITY, f32::INFINITY))));
+            (&cut, k.saturating_sub(1), (end + 1).min(n))
+        } else {
+            (pp, k, end)
+        };
         let xs = t.xs(k, end, self.first, self.f);
         // The display cache (flags and mode over its own samples).
         let c = &self.doc.computed[j];

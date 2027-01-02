@@ -79,7 +79,7 @@ impl Doc {
 
     /// The record's time grid has changed: every place goes to sample `f(k)`, or, not moved since the step `back` came from
     /// where it goes, to the one it had there. The view goes with its first sample; one that begins with the record does
-    /// so after it too. A sample lasts `longer` times what it did, so the view's scale is as much larger, up to the largest.
+    /// so after it too. A sample lasts `longer` times what it did, so the view's scale is as much larger.
     /// A visor that was never shown has no place yet.
     pub(crate) fn carry_places(&mut self, f: impl Fn(usize) -> usize, longer: f64, back: Option<&Carried>) -> Carried {
         let from = self.places();
@@ -102,7 +102,7 @@ impl Doc {
         }
         self.xscale = match back {
             Some(b) if b.to.xscale == self.xscale => b.from.xscale,
-            _ => self.xscale.map(|x| (x * longer).min(1.0)),
+            _ => self.xscale.map(|x| x * longer),
         };
         // A scale that still follows its narrow pane is the same one in the new samples, not one the user chose (#620).
         if let Some(o) = self.open_fit.as_mut().filter(|o| from.xscale == Some(o.scale)) {
@@ -110,7 +110,7 @@ impl Doc {
         }
         let (scale, view) = (self.xscale, self.set.tree.sections.get_mut("View"));
         if let (Some(x), Some(v)) = (scale.filter(|_| scale != from.xscale), view.filter(|v| v.attrs.contains_key("XScale"))) {
-            v.set_dbl("XScale", x);
+            v.set_dbl_whole("XScale", x);
         }
         for c in &mut self.comments {
             let now = span(&c.kind);

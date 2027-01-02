@@ -403,6 +403,7 @@ impl App {
         let ActFrame { vmin: vmin_c, hmax: hmax_c, .. } = *at;
         let v_before = self.docs.get(ai).map(|d| d.vscroll);
         let sel_before = self.docs.get(ai).map(|d| d.selection.clone());
+        let scale_before = self.docs.get(ai).and_then(|d| d.xscale);
         let paste_dragged = actions.iter().any(|a| matches!(a, Act::MergeOffset(_)));
         for a in actions {
             self.apply_act(ui, ai, a, at);
@@ -410,7 +411,10 @@ impl App {
         // Only a document that needs it is written to (a frame with no change takes no mutable access, #323).
         if self.docs.get(ai).is_some_and(|d| d.first > hmax_c || d.vscroll.clamp(vmin_c, 0.0) != d.vscroll) {
             let d: &mut Doc = &mut self.docs[ai];
-            d.first = d.first.min(hmax_c);
+            // (A new scale has another last screen: what set it has kept the first sample within.)
+            if d.xscale == scale_before {
+                d.first = d.first.min(hmax_c);
+            }
             let clamped = d.vscroll.clamp(vmin_c, 0.0);
             if clamped != d.vscroll {
                 d.vscroll = clamped;
