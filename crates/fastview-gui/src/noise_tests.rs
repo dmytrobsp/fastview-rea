@@ -107,3 +107,28 @@ fn a_level_on_the_zero_line_reads_zero_in_the_status_bar() {
     assert_eq!(h[0], "0 V".replace('V', &a.active_doc().unwrap().osc.analog[0].shown_unit().text(&crate::i18n::tr)), "{h:?}");
     assert!(h[1].starts_with("5e-013"), "a tiny channel's level stays: {h:?}");
 }
+
+/// A large peak elsewhere in the record does not make a real, small signal at the visor rounding: the RMS, the first
+/// harmonic and the value are judged by their own window, only Max and Min by the range. Of a record's channel and of a
+/// formula's.
+#[test]
+fn a_peak_elsewhere_leaves_the_small_values_at_the_visor() {
+    let mut a = app(|d| {
+        let n = d.osc.samples_per_cycle() as f64;
+        let x = &mut d.osc.analog[1].samples;
+        x.iter_mut().enumerate().for_each(|(k, v)| *v = 5e-6 * (std::f64::consts::TAU * k as f64 / n).sin());
+        *x.last_mut().expect("samples") = 2e4;
+        d.recompute(d.chans[1].primary);
+    });
+    let d = a.active_doc().unwrap();
+    assert!(d.osc.sample_count() > K + 2 * d.osc.samples_per_cycle(), "the peak is outside the visor's window");
+    let id = d.osc.analog[1].id.clone();
+    a.append_computed(&[("S".into(), format!("{id}*1"))]).expect("the formula");
+    for key in [ChanKey::Analog(1), ChanKey::Computed(0)] {
+        let [val, rms, a1, _, max] = header(&a, key);
+        let size = a.active_doc().unwrap().osc.analog[1].samples[K];
+        assert!(size != 0.0 && (val / size - 1.0).abs() < 1e-9, "{key:?}: the value {val} of {size}");
+        assert!([rms, a1].iter().all(|v| (3e-6..4e-6).contains(v)), "{key:?}: RMS {rms}, H1 {a1}");
+        assert!(max > 1e4, "{key:?}: {max}");
+    }
+}

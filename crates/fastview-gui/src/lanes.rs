@@ -3938,12 +3938,15 @@ pub(crate) fn analog_unit(doc: &crate::app::Doc, i: usize) -> fvb_core::units::S
     }
 }
 
-/// A lane's (max, min, RMS, A1, value) as its header shows them: what is only rounding of samples as large as `scale`
-/// reads 0 (#695). The range is of the whole record, so it counts too (but where there is none, ±`f64::MAX`).
+/// A lane's (max, min, RMS, A1, value) as its header shows them: what is only rounding of samples as large as `scale`,
+/// their size in the window at the visor, reads 0 (#695). Max and Min are of the whole record, so they are judged by the
+/// range as well (but where there is none, ±`f64::MAX`); the others never by it: a peak elsewhere says nothing of them.
 pub(crate) fn shown_quiet(scale: f64, values: [f64; 5]) -> [f64; 5] {
     let size = |v: f64| if v.abs() < f64::MAX { v.abs() } else { 0.0 };
-    let scale = scale.max(size(values[0])).max(size(values[1]));
-    values.map(|v| fvb_core::views::quiet(v, scale))
+    let [max, min, rms, a1, val] = values;
+    let range = scale.max(size(max)).max(size(min));
+    let [rms, a1, val] = [rms, a1, val].map(|v| fvb_core::views::quiet(v, scale));
+    [fvb_core::views::quiet(max, range), fvb_core::views::quiet(min, range), rms, a1, val]
 }
 
 /// The size of channel `k`'s samples over the whole record, what a level on its lane is rounding against: its shown
