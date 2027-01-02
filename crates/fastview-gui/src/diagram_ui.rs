@@ -660,24 +660,45 @@ fn gaps_by_name<'a>(d: &'a Doc, name: &str) -> &'a Gaps {
     key.map_or(Gaps::NONE, |k| d.gaps_of(k))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times the limit of a pair was looked for over a record on this thread.
+    pub(crate) static LIMITS_SOUGHT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The magnitude from which on the points of an R / X pair stand for no value (#699): in a file without a mark for missing
 /// samples, before the revision 1999, an impedance that has none has both its parts at the limit of the file, and one beyond
-/// that has the limit for its magnitude (docs/comtrade.md). None where no sample is so.
+/// that has the limit for its magnitude (docs/comtrade.md). None where no sample is so. Kept with the record until its series
+/// are made anew (`Doc::pair_limits`).
 fn pair_limit(d: &Doc, p: &ChanPair) -> Option<f64> {
-    /// A file's step is a smaller part of the limit than this.
-    const STEP: f64 = 1e-4;
     if d.osc.rev_year >= 1999 {
         return None;
     }
-    // The factor each is shown with.
-    let ohms = |name: &str| d.osc.analog.iter().position(|c| c.id == name && dg::is_ohm(c.unit.trim())).map(|i| d.shown_k(i));
-    let (ka, kb) = (ohms(&p.a)?, ohms(&p.b)?);
+    let at = |name: &str| d.osc.analog.iter().position(|c| c.id == name).filter(|&i| dg::is_ohm(d.osc.analog[i].unit.trim()));
+    let pair = (at(&p.a)?, at(&p.b)?);
+    let shown = [d.shown_k(pair.0), d.shown_k(pair.1)];
+    if let Some(&(gen, by, limit)) = d.pair_limits.borrow().get(&pair) {
+        if (gen, by) == (d.series_gen, shown) {
+            return limit;
+        }
+    }
+    let limit = find_pair_limit(d, p, shown);
+    d.pair_limits.borrow_mut().insert(pair, (d.series_gen, shown, limit));
+    limit
+}
+
+/// [`pair_limit`] looked for over the whole record; `shown`: the factor each channel is shown with.
+fn find_pair_limit(d: &Doc, p: &ChanPair, shown: [f64; 2]) -> Option<f64> {
+    /// A file's step is a smaller part of the limit than this.
+    const STEP: f64 = 1e-4;
+    #[cfg(test)]
+    LIMITS_SOUGHT.with(|n| n.set(n.get() + 1));
     let ((r, _), (x, _)) = (inst_by_name(d, &p.a)?, inst_by_name(d, &p.b)?);
     let points = || (0..d.osc.sample_count()).map(|k| (r(k), x(k))).filter(|(r, x)| r.is_finite() && x.is_finite());
     let most = points().fold(0.0f64, |m, (r, x)| m.max(r.abs()).max(x.abs()));
     let limit = most * (1.0 - STEP);
     // (The program gives no file a lower one.)
-    let least = fvb_core::comtrade::OHM_LIMIT_FLOOR * ka.abs().min(kb.abs()) * (1.0 - STEP);
+    let least = fvb_core::comtrade::OHM_LIMIT_FLOOR * shown[0].abs().min(shown[1].abs()) * (1.0 - STEP);
     (most >= least && points().any(|(r, x)| r.min(x) >= limit)).then_some(limit)
 }
 

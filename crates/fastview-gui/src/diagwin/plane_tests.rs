@@ -1575,6 +1575,31 @@ fn points_without_a_value_do_not_count() {
     assert!(reach[2][2] >= 6000.0, "{reach:?}");
 }
 
+/// The limit of a pair is looked for once, not at every paint, and again when the series are made anew: then it is theirs. In a
+/// record that can mark a missing sample it is never looked for.
+#[test]
+fn the_limit_of_a_pair_is_looked_for_once() {
+    let sought = || crate::diagram_ui::LIMITS_SOUGHT.with(|n| n.get());
+    let at = |dead: f64| move |k: usize| if k % 7 == 0 { [Some(dead); 2] } else { [Some(20.0), Some(10.0)] };
+    for (rev, once) in [(1991, 1), (1999, 0)] {
+        let before = sought();
+        let mut r = rig(pair_app(rev, &at(6000.0)), CIRCLE, OWN, true);
+        r.idle(5);
+        assert_eq!(sought() - before, once, "{rev}");
+        let reach = |r: &mut Rig| {
+            let content = r.app.plane_reading(CIRCLE);
+            r.app.drawn_reach(CIRCLE, &content)[0].expect("the pair")[2]
+        };
+        assert_eq!(reach(&mut r), if rev == 1991 { 20.0 } else { 6000.0 });
+        // Every value a tenth: the load of 2 stays, the limit is another.
+        r.app.docs[0].osc.analog.iter_mut().for_each(|c| c.samples.iter_mut().for_each(|v| *v /= 10.0));
+        r.app.recompute_doc(0);
+        r.idle(5);
+        assert_eq!(reach(&mut r), if rev == 1991 { 2.0 } else { 600.0 });
+        assert_eq!(sought() - before, 2 * once, "{rev}, made anew");
+    }
+}
+
 /// A pair whose every point shown is at the limit of its file, over a dead line, has nothing to bring into sight: without the
 /// characteristics the button is off, whether the rest of the record has values or not.
 #[test]
