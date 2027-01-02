@@ -20,7 +20,8 @@ const HAIRLINE: f32 = 1.0;
 pub const KEYTIPS_LAYER: &str = "fv_keytips";
 pub const DOCK_MARKERS_LAYER: &str = "fv_dock_markers";
 pub const DRAG_OUTLINE_LAYER: &str = "fv_drag_outline";
-const OVERLAYS: [&str; 3] = [KEYTIPS_LAYER, DOCK_MARKERS_LAYER, DRAG_OUTLINE_LAYER];
+pub const TIP_LAYER: &str = "fv_rtip";
+const OVERLAYS: [&str; 4] = [KEYTIPS_LAYER, DOCK_MARKERS_LAYER, DRAG_OUTLINE_LAYER, TIP_LAYER];
 
 /// Snap the hairlines of every pass of `ctx`, of every viewport. Safe to call every frame.
 pub fn install(ctx: &egui::Context) {
@@ -385,7 +386,7 @@ mod tests {
     #[test]
     fn hairlines_on_the_overlay_layers_are_snapped() {
         let ppp = 1.25;
-        for name in [KEYTIPS_LAYER, DOCK_MARKERS_LAYER, DRAG_OUTLINE_LAYER] {
+        for name in OVERLAYS {
             let ctx = egui::Context::default();
             ctx.set_pixels_per_point(ppp);
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 300.0))), ..Default::default() };

@@ -93,14 +93,14 @@ impl Rig {
 
     /// The tooltip's own layer has a text that starts with `title`.
     fn tip_is(&self, title: &str) -> bool {
-        let Some(tip) = self.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rtip_area"))) else { return false };
+        let Some(tip) = crate::tips::shown(&self.ctx) else { return false };
         self.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if tip.contains(t.pos) && t.galley.text().starts_with(title)))
     }
 
     /// The tooltip of the button whose title starts with `title`: its texts in one line.
     pub fn tip(&mut self, title: &str) -> String {
         self.button(title);
-        let tip = self.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rtip_area"))).expect("a tooltip");
+        let tip = crate::tips::shown(&self.ctx).expect("a tooltip");
         self.texts().into_iter().filter(|(_, r)| tip.contains_rect(*r)).map(|t| t.0).skip_while(|t| !t.starts_with(title)).collect::<Vec<_>>().join(" ")
     }
 
