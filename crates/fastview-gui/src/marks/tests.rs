@@ -4,7 +4,34 @@ use super::model::{Field, Which};
 use super::*;
 use crate::app::{App, ChanKey, TimeUnit, ValueMode};
 use crate::testkit::gap_app;
+use fvb_core::harmonic::{Harm, Norm};
 use ChanKey::{Analog, Computed, Digital};
+
+const fn harm(n: u32, periods: u32, norm: Norm) -> ValueMode {
+    ValueMode::Harmonic(Harm { n, periods, norm })
+}
+
+/// The modes a channel can be shown in, with harmonics of every sort.
+const MODES: [ValueMode; 8] = [
+    ValueMode::Instant,
+    ValueMode::Rms,
+    ValueMode::H1,
+    harm(3, 1, Norm::Absolute),
+    harm(3, 2, Norm::Absolute),
+    harm(3, 1, Norm::OfH1),
+    harm(3, 2, Norm::OfRms),
+    harm(1, 2, Norm::OfRms),
+];
+
+impl crate::app::Doc {
+    /// What mark `m` says of the channel as it is shown, when it says it in another unit than that of its mode: percents, or none.
+    pub(crate) fn misread(&self, m: &Mark) -> Option<String> {
+        let t = self.field_text(m, Field::Shown);
+        let percent: Vec<bool> = m.kind.modes().map(|(_, mode)| mode.percent()).collect();
+        let right = t == crate::laneheader::NONE || percent.iter().all(|p| *p == t.ends_with(" %"));
+        (!right).then(|| format!("{t} of {m:?}"))
+    }
+}
 
 fn end(app: &App, chan: ChanKey, k: usize) -> End {
     app.docs[0].end_at(chan, k)
@@ -71,20 +98,63 @@ fn a_value_goes_by_the_correction_as_the_header_does() {
         app.recompute_doc(0);
         let mut thirds = Vec::new();
         for k in [Analog(0), Analog(1), Computed(0)] {
-            for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::H1] {
+            for mode in MODES {
                 if let Analog(i) = k { app.docs[0].chans[i].mode = mode } else { app.docs[0].computed[0].mode = mode }
                 app.recompute_doc(0);
                 let (.., rms, a1, val) = crate::lanes::lane_stats(&app.docs[0], &k, 233);
                 let m = time(&app, k, 233);
                 for (f, want) in [(Field::Shown, val), (Field::Rms(Which::Start), rms), (Field::Harm(Which::Start, 1), a1)] {
                     let t = app.docs[0].field_text(&m, f);
-                    assert!((number(&t) - want).abs() <= 1e-3 * want.abs(), "{k:?} {mode:?} corrected {corrected}, {f:?}: {t} for {want}");
+                    let prefix = if t.contains(" мк") { 1e-6 } else if t.contains(" м") { 1e-3 } else { 1.0 };
+                    assert!((number(&t) * prefix - want).abs() <= 1e-3 * want.abs(), "{k:?} {mode:?} corrected {corrected}, {f:?}: {t} for {want}");
+                    // Percents are the mode's alone; the other values are in the channel's unit all the same.
+                    assert_eq!(t.ends_with(" %"), mode.percent() && f == Field::Shown, "{k:?} {mode:?}, {f:?}: {t}");
                 }
             }
             thirds.push(number(&app.docs[0].field_text(&time(&app, k, 233), Field::Harm(Which::Start, 3))));
         }
         // The third harmonic of the record, 4 V in Ua, is there in both (with the measured 49.5 Hz about so much).
         assert!((thirds[0] - 4.0 / 2f64.sqrt()).abs() < 0.5 && (thirds[2] - thirds[0]).abs() < 0.5, "{corrected}: {thirds:?}");
+    }
+}
+
+/// Where the percents are of nothing, before the first whole window, a mark says «—»; percents go with percents of the same alone,
+/// and the harmonic with its number, periods and norm is the mark's mode.
+#[test]
+fn a_mark_in_percent() {
+    let mut app = gap_app(400, &|_, _| false);
+    let show = |app: &mut App, i: usize, mode| {
+        app.docs[0].chans[i].mode = mode;
+        app.recompute_doc(0);
+    };
+    let third = harm(3, 2, Norm::OfH1);
+    show(&mut app, 0, third);
+    let text = |app: &App, m: &Mark, f| app.docs[0].field_text(m, f);
+    let early = time(&app, Analog(0), 10);
+    assert_eq!(text(&app, &early, Field::Shown), "—");
+    assert!(app.docs[0].mark_applies(&early));
+    let both = interval(&app, (Analog(0), 10), (Analog(0), 233));
+    assert_eq!(text(&app, &both, Field::Shown), "—");
+    // Of one channel, then of two: volts and amperes have percents alike.
+    show(&mut app, 1, third);
+    let one = interval(&app, (Analog(0), 233), (Analog(0), 240));
+    assert!(text(&app, &one, Field::Shown).ends_with(" %"), "{}", text(&app, &one, Field::Shown));
+    let two = interval(&app, (Analog(0), 233), (Analog(1), 233));
+    let want = (header(&app, Analog(0), 233) - header(&app, Analog(1), 233)).abs();
+    let t = text(&app, &two, Field::Shown);
+    assert!(t.ends_with(" %") && (number(&t) - want).abs() <= 1e-3 * want.max(1e-3), "{t} for {want}");
+    assert_eq!(text(&app, &two, Field::Rms(Which::Diff)), "—", "volts and amperes");
+    for other in [harm(3, 2, Norm::OfRms), harm(3, 2, Norm::Absolute), ValueMode::Rms] {
+        show(&mut app, 1, other);
+        let two = interval(&app, (Analog(0), 233), (Analog(1), 233));
+        assert!(app.docs[0].mark_applies(&two));
+        assert_eq!(text(&app, &two, Field::Shown), "—", "{other:?}");
+    }
+    // Another harmonic, other periods or another norm are another mode.
+    let m = time(&app, Analog(0), 233);
+    for (mode, seen) in [(harm(2, 2, Norm::OfH1), false), (harm(3, 1, Norm::OfH1), false), (harm(3, 2, Norm::OfRms), false), (ValueMode::H1, false), (third, true)] {
+        show(&mut app, 0, mode);
+        assert_eq!(app.docs[0].mark_applies(&m), seen, "{mode:?}");
     }
 }
 
@@ -174,7 +244,7 @@ fn a_mark_is_seen_in_the_mode_it_was_set_in() {
         ("a text with an arrow", bare(MarkKind::Text { at, frame: false, arrow: Some(40) }), true),
     ];
     for (what, m, by_mode) in cases {
-        for (mode, seen) in [(ValueMode::Instant, true), (ValueMode::Rms, !by_mode), (ValueMode::H1, !by_mode), (ValueMode::Instant, true)] {
+        for (mode, seen) in [(ValueMode::Instant, true), (ValueMode::Rms, !by_mode), (ValueMode::H1, !by_mode), (harm(3, 1, Norm::OfH1), !by_mode), (ValueMode::Instant, true)] {
             app.docs[0].chans[0].mode = mode;
             // (A discrete channel has a mode too, which changes nothing.)
             app.docs[0].dig_mut(0).mode = mode;
@@ -206,7 +276,7 @@ fn a_level_follows_its_curve() {
     };
     let bottom = |app: &App, k: ChanKey| (40..400).map(|i| header(app, k, i)).fold(f64::INFINITY, f64::min);
     for k in [Analog(0), Analog(1), Computed(0)] {
-        for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::H1] {
+        for mode in MODES {
             let set = |app: &mut App, f: &dyn Fn(&mut App)| {
                 f(app);
                 app.recompute_doc(0);
@@ -216,11 +286,17 @@ fn a_level_follows_its_curve() {
             set(&mut app, &|a| to_mode(a, mode));
             app.docs[0].settle_formula_limits(&[k]);
             let y = top(&app, k);
-            let v = app.docs[0].stored_level(k, y);
+            let v = app.docs[0].stored_level(k, mode, y);
             app.docs[0].marks = vec![Mark::new(MarkKind::Level { chan: k, mode, value: v, span: None })];
             let check = |app: &App, turned: bool, what: &str| {
-                let (now, want) = (app.docs[0].shown_level(k, v), if turned { bottom(app, k) } else { top(app, k) });
-                assert!((now - want).abs() < 1e-3 * want.abs().max(1e-3), "{k:?} {mode:?}, {what}: {now}, the curve's {want}");
+                let (now, want) = (app.docs[0].shown_level(k, mode, v), if turned { bottom(app, k) } else { top(app, k) });
+                if mode.percent() {
+                    assert_eq!((now, v), (y, y), "{k:?} {mode:?}, {what}");
+                }
+                // (A constant part is in the RMS value, so that percents of it are others without it.)
+                if mode.harm().is_none_or(|h| h.norm != Norm::OfRms) || !["without DC", "both", "in counts"].contains(&what) {
+                    assert!((now - want).abs() < 1e-3 * want.abs().max(1e-3), "{k:?} {mode:?}, {what}: {now}, the curve's {want}");
+                }
             };
             check(&app, false, "as set");
             let flag = |app: &mut App, f: &dyn Fn(&mut bool, &mut bool)| {
@@ -232,7 +308,7 @@ fn a_level_follows_its_curve() {
             set(&mut app, &|a| flag(a, &|i, d| (*i, *d) = (false, true)));
             check(&app, false, "without DC");
             // Kept from there it is the same again.
-            assert!((app.docs[0].stored_level(k, app.docs[0].shown_level(k, v)) - v).abs() < 1e-9 * v.abs().max(1.0));
+            assert!((app.docs[0].stored_level(k, mode, app.docs[0].shown_level(k, mode, v)) - v).abs() < 1e-9 * v.abs().max(1.0));
             set(&mut app, &|a| flag(a, &|i, d| (*i, *d) = (true, true)));
             check(&app, mode == ValueMode::Instant, "both");
             set(&mut app, &|a| flag(a, &|i, d| (*i, *d) = (false, false)));
@@ -295,7 +371,7 @@ fn a_level_far_beyond_the_curve_is_at_the_edge() {
     };
     let of = |app: &App, v: f64| {
         let mut out = None;
-        frame(app, &mut |f| out = Some((f.ranges[0], f.level_y(Analog(0), v).map(|l| (l.draw, l.hit)))));
+        frame(app, &mut |f| out = Some((f.ranges[0], f.level_y(Analog(0), ValueMode::Instant, v).map(|l| (l.draw, l.hit)))));
         out.unwrap()
     };
     let (own, _) = of(&app, 0.0);

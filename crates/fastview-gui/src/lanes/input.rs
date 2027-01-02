@@ -481,9 +481,9 @@ impl App {
                 d.vbar_pos = Some((v, d.vscroll));
             }
             Act::PlaceComment(mut m, drag) => {
-                if let MarkKind::Level { chan, value, .. } = &mut m.kind {
+                if let MarkKind::Level { chan, mode, value, .. } = &mut m.kind {
                     d.settle_formula_limits(&[*chan]);
-                    *value = d.stored_level(*chan, *value);
+                    *value = d.stored_level(*chan, *mode, *value);
                 }
                 // The tools are one-shot: a moment ends here, a level line or
                 // an area when the button is released.
@@ -523,7 +523,7 @@ impl App {
                 if let Some((m, part)) = &mut self.drags.comment_drag {
                     if let Some(u) = under.as_mut().filter(|_| matches!(m.kind, MarkKind::Level { .. })) {
                         d.settle_formula_limits(&[u.chan]);
-                        u.value = u.value.map(|v| d.stored_level(u.chan, v));
+                        u.value = u.value.map(|v| d.stored_level(u.chan, u.mode, v));
                     }
                     m.drag(*part, k, under);
                 }
@@ -1393,11 +1393,11 @@ impl App {
     pub(super) fn finish_level(&mut self, ai: usize, text: &str) {
         let v = crate::chandlg::wtof(text);
         let d = &mut self.docs[ai];
-        let level = |d: &Doc| d.comment_hot.and_then(|t| if let MarkKind::Level { chan, value, .. } = d.marks.get(t)?.kind { Some((t, chan, d.shown_level(chan, value))) } else { None });
+        let level = |d: &Doc| d.comment_hot.and_then(|t| if let MarkKind::Level { chan, mode, value, .. } = d.marks.get(t)?.kind { Some((t, chan, mode, d.shown_level(chan, mode, value))) } else { None });
         // (A level closed with the text it was opened with stays the one it was.)
-        if let Some((t, chan, _)) = level(d).filter(|l| v.is_finite() && text != format!("{:.2}", l.2)) {
+        if let Some((t, chan, mode, _)) = level(d).filter(|l| v.is_finite() && text != format!("{:.2}", l.3)) {
             d.settle_formula_limits(&[chan]);
-            let v = d.stored_level(chan, v);
+            let v = d.stored_level(chan, mode, v);
             d.mark_step(|all| {
                 if let MarkKind::Level { value, .. } = &mut all[t].kind {
                     *value = v;

@@ -131,10 +131,19 @@ impl Doc {
     /// How channel `k` shows its stored values; `None` for a discrete channel and a pasted lane not merged yet, which
     /// have no limits.
     fn scale_of(&self, k: ChanKey) -> Option<Scale> {
-        let pasted = matches!(k, ChanKey::Computed(j) if self.pending_of(j).is_some());
-        if self.shows_percent(k) && !pasted {
+        self.scale_in(k, self.mode_of(k))
+    }
+
+    /// [`Doc::scale_of`] while the channel is shown in `mode`, which it need not be.
+    fn scale_in(&self, k: ChanKey, mode: ValueMode) -> Option<Scale> {
+        let limitless = match k {
+            ChanKey::Analog(_) => false,
+            ChanKey::Computed(j) => self.pending_of(j).is_some(),
+            ChanKey::Digital(_) | ChanKey::Axis(_) => true,
+        };
+        if mode.percent() && !limitless {
             // No ratio, count or sign has a part in a percent.
-            return Some(Scale { mode: self.mode_of(k), mul: 1.0, div: 1.0, off: 0.0, invert: false, extra: 0.0 });
+            return Some(Scale { mode, mul: 1.0, div: 1.0, off: 0.0, invert: false, extra: 0.0 });
         }
         match k {
             ChanKey::Analog(i) => {
@@ -151,12 +160,12 @@ impl Doc {
                 } else {
                     (k, 1.0, 0.0)
                 };
-                let extra = if v.mode == ValueMode::Rms { 2.0 * off * mean + off * off } else { 0.0 };
-                Some(Scale { mode: v.mode, mul, div, off, invert: v.invert, extra })
+                let extra = if mode == ValueMode::Rms { 2.0 * off * mean + off * off } else { 0.0 };
+                Some(Scale { mode, mul, div, off, invert: v.invert, extra })
             }
             ChanKey::Computed(j) => {
                 let c = self.computed.get(j).filter(|c| c.formula != crate::merge_ui::PENDING)?;
-                Some(Scale { mode: c.mode, mul: c.raw_k.unwrap_or(1.0), div: 1.0, off: 0.0, invert: c.invert, extra: 0.0 })
+                Some(Scale { mode, mul: c.raw_k.unwrap_or(1.0), div: 1.0, off: 0.0, invert: c.invert, extra: 0.0 })
             }
             ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         }
@@ -219,11 +228,11 @@ impl Doc {
         if dc.is_finite() { dc } else { 0.0 }
     }
 
-    /// The level `v` of channel `k`, kept in the units of its stored samples as its limits are, in the values it shows now.
-    /// So a level follows its curve over primary and secondary values, ADC counts, an inversion and the DC taken off.
-    /// A level of a discrete channel is its number.
-    pub(crate) fn shown_level(&self, k: ChanKey, v: f64) -> f64 {
-        let Some(s) = self.scale_of(k) else { return v };
+    /// The level `v` put on channel `k` shown in `mode`, kept in the units of its stored samples as its limits are, in the values
+    /// it shows so now. So a level follows its curve over primary and secondary values, ADC counts, an inversion and the DC taken
+    /// off. One in percent is its number, and so is that of a discrete channel.
+    pub(crate) fn shown_level(&self, k: ChanKey, mode: ValueMode, v: f64) -> f64 {
+        let Some(s) = self.scale_in(k, mode) else { return v };
         let (y, dc) = (s.level(v), self.dc_taken(k, &s));
         let y = match s.mode {
             ValueMode::Instant => y - dc,
@@ -235,8 +244,8 @@ impl Doc {
 
     /// The level to keep for the shown one `y` ([`Doc::shown_level`]); for a formula channel its factor is to be there
     /// ([`Doc::settle_formula_limits`]). The number itself where a zero ratio gives none.
-    pub(crate) fn stored_level(&self, k: ChanKey, y: f64) -> f64 {
-        let Some(s) = self.scale_of(k) else { return y };
+    pub(crate) fn stored_level(&self, k: ChanKey, mode: ValueMode, y: f64) -> f64 {
+        let Some(s) = self.scale_in(k, mode) else { return y };
         let dc = self.dc_taken(k, &s);
         let y = if s.turned() { -y } else { y };
         let v = s.level_back(match s.mode {
@@ -253,17 +262,20 @@ impl Doc {
         let largest = lo.abs().max(hi.abs());
         let most = if largest == 0.0 { MOST_OVER_ZERO } else { largest * MOST_WIDER };
         self.marks.iter().filter_map(move |m| match m.kind {
-            MarkKind::Level { chan, value, .. } if members.contains(&chan) && self.mark_applies(m) => Some(self.shown_level(chan, value)).filter(|v| v.abs() <= most),
+            MarkKind::Level { chan, mode, value, .. } if members.contains(&chan) && self.mark_applies(m) => Some(self.shown_level(chan, mode, value)).filter(|v| v.abs() <= most),
             _ => None,
         })
     }
 
     /// The quantity channel `k` shows; `None` for a discrete channel.
     pub fn quantity_of(&self, k: ChanKey) -> Option<Quantity> {
+        let own = self.own_quantity_of(k)?;
+        Some(if self.shows_percent(k) { Quantity::Unit { canon: "%".into(), per_second: false } } else { own })
+    }
+
+    /// [`Doc::quantity_of`] of the values that are no percents, whether the channel shows some or not.
+    pub fn own_quantity_of(&self, k: ChanKey) -> Option<Quantity> {
         let measured = self.measured_of(k)?;
-        if self.shows_percent(k) {
-            return Some(Quantity::Unit { canon: "%".into(), per_second: false });
-        }
         let adc = match k {
             ChanKey::Analog(i) => self.chans.get(i)?.adc_counts,
             ChanKey::Computed(j) => self.computed.get(j)?.adc_counts,
@@ -292,8 +304,12 @@ impl Doc {
     /// How many of the quantity's own unit one unit of channel `k`'s values is: a file channel's values are in that unit,
     /// a formula's in the unit it names (1000 for one in kilovolts).
     pub fn quantity_scale(&self, k: ChanKey) -> f64 {
+        if self.shows_percent(k) { 1.0 } else { self.own_quantity_scale(k) }
+    }
+
+    /// That of [`Doc::own_quantity_of`].
+    pub fn own_quantity_scale(&self, k: ChanKey) -> f64 {
         match k {
-            _ if self.shows_percent(k) => 1.0,
             ChanKey::Computed(j) if !self.computed[j].adc_counts => fvb_core::units::normalize(self.computed[j].unit.trim()).mult,
             _ => 1.0,
         }
@@ -341,8 +357,12 @@ impl Doc {
 
     /// The unit analog-kind channel `k` shows its values in now: none in ADC counts, percent in a harmonic's percents.
     pub fn shown_unit_of(&self, k: ChanKey) -> Shown {
+        if self.shows_percent(k) { Shown::file("%", false) } else { self.own_unit_of(k) }
+    }
+
+    /// The unit of its values that are no percents.
+    pub fn own_unit_of(&self, k: ChanKey) -> Shown {
         match k {
-            _ if self.shows_percent(k) => Shown::file("%", false),
             ChanKey::Analog(i) => crate::lanes::analog_unit(self, i),
             ChanKey::Computed(j) if !self.computed[j].adc_counts => Shown::computed(&self.computed[j].unit),
             _ => Shown::default(),

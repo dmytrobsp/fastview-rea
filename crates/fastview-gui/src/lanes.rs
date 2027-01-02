@@ -266,8 +266,8 @@ impl<'a> LaneFrame<'a> {
     /// range — a digital channel its raw 0 / 1 window, the line snapped —
     /// outside it the line is neither drawn nor hit; but one so far off that the lane was not made high enough for it
     /// ([`Doc::levels_on`]) stands at the lane's edge.
-    pub fn level_y(&self, k: ChanKey, v: f64) -> Option<g::LevelY> {
-        let mut v = self.doc.shown_level(k, v);
+    pub fn level_y(&self, k: ChanKey, mode: ValueMode, v: f64) -> Option<g::LevelY> {
+        let mut v = self.doc.shown_level(k, mode, v);
         if let Some(li) = self.rows.iter().position(|r| r.has(k)).filter(|&li| analog_kind(self.doc, k) && !self.doc.limited(&self.rows[li].members)) {
             let (lo, hi) = self.ranges[li];
             v = v.max(lo).min(hi);
@@ -282,14 +282,14 @@ impl<'a> LaneFrame<'a> {
         let lane_of = |k: ChanKey| {
             rows.iter().position(|r| r.has(k)).map(|li| (tops[li], rows[li].h))
         };
-        let level_y = |k: ChanKey, v: f64| self.level_y(k, v);
+        let level_y = |k: ChanKey, mode: ValueMode, v: f64| self.level_y(k, mode, v);
         let t0 = doc.osc.time.first().copied().unwrap_or(0.0);
         let time_at = |k: usize| doc.osc.time.get(k).copied().unwrap_or(0.0) - t0;
         let us_at = |k: usize| g::micros(time_at(k));
         let abs_at = |dt: i64| fvb_core::comtrade::moment_time_text(&doc.osc.stamps, doc.osc.rev_year, dt);
         let seen = |m: &Mark| doc.mark_applies(m);
         let words = |m: &Mark| doc.mark_words(m);
-        let level = |k: ChanKey, v: f64| doc.shown_level(k, v);
+        let level = |k: ChanKey, mode: ValueMode, v: f64| doc.shown_level(k, mode, v);
         f(&crate::marks::Geo { x_of, lane: &lane_of, value_y: &level_y, top: self.top, v_bottom: self.v_bottom, seen: &seen, last: self.n.saturating_sub(1), words: &words, level: &level, us: &us_at, abs: &abs_at })
     }
 }

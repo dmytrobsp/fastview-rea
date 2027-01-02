@@ -14,6 +14,7 @@ use crate::lanes::MenuCmd;
 use crate::marks::model::{Look, Place, Side};
 use crate::marks::{Kept, Mark, MarkKind, Under};
 use fvb_core::comtrade::{self, DataFormat, Encoding};
+use fvb_core::harmonic::{Harm, Norm};
 use fvb_core::recset::{CommentKindRec, CommentRec, SetNode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -57,6 +58,9 @@ fn lines(d: &Doc) -> Result<Lines, String> {
     for m in &d.marks {
         if let Some(k) = m.chans().find(|&k| !d.key_resolves(k)) {
             return Err(format!("on no channel {k:?}: {m:?}"));
+        }
+        if let Some(t) = d.misread(m) {
+            return Err(format!("says {t}"));
         }
         let mut bare = m.clone();
         bare.map_samples(&mut |_| 0);
@@ -347,7 +351,9 @@ fn chain(seed: u64, steps: usize, done: &mut BTreeMap<String, usize>) -> Result<
                 let f = [ChanFlag::Invert, ChanFlag::RemoveDc][r.to(2)];
                 app.docs[0].selection = [k].into();
                 app.dispatch(Command::ToggleFlag(f));
-                app.dispatch(Command::SetValueMode([ValueMode::Rms, ValueMode::Instant, ValueMode::H1][r.to(3)]));
+                let norm = [Norm::Absolute, Norm::OfH1, Norm::OfRms][r.to(3)];
+                let harm = ValueMode::Harmonic(Harm { n: r.to(6) as u32, periods: 1 + r.to(3) as u32, norm });
+                app.dispatch(Command::SetValueMode([ValueMode::Rms, ValueMode::Instant, ValueMode::H1, harm, harm, harm][r.to(6)]));
                 format!("flag and mode {name}")
             }
             14 => { app.docs[0].selection = [k].into(); app.run_menu_cmd(0, MenuCmd::Hide); format!("hide {name}") }
@@ -617,7 +623,7 @@ fn tag_in(had: &[(ChanKey, String, String)], k: ChanKey) -> String {
 fn levels(d: &Doc) -> BTreeMap<[u8; 3], f64> {
     let no_dc = |k: ChanKey| match k { Analog(i) => d.chans[i].remove_dc, Computed(j) => d.computed[j].remove_dc, _ => false };
     let more = d.unlike_file().any();
-    d.marks.iter().filter(|m| !more || !m.chans().any(no_dc)).filter_map(|m| if let MarkKind::Level { chan, value, .. } = m.kind { Some((key_of(m), d.shown_level(chan, value) * d.quantity_scale(chan))) } else { None }).collect()
+    d.marks.iter().filter(|m| !more || !m.chans().any(no_dc)).filter_map(|m| if let MarkKind::Level { chan, mode, value, .. } = m.kind { Some((key_of(m), d.shown_level(chan, mode, value) * if mode.percent() { 1.0 } else { d.own_quantity_scale(chan) })) } else { None }).collect()
 }
 
 /// [`in_file`] for a file that is not the document's record: its channels have the names of the file.

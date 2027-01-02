@@ -707,8 +707,8 @@ impl App {
         lv.with_comment_geo(|cgeo| crate::marks::paint(&paint.pp, fr.marks, hovered, cgeo));
         let mut level_rect: Option<Rect> = None;
         if let Some((i, _)) = self.drags.level_edit.as_ref().filter(|_| level_own) {
-            if let Some(MarkKind::Level { chan, value, span, .. }) = doc.marks.get(*i).map(|c| &c.kind) {
-                if let Some(y) = fr.level_y(*chan, *value).map(|l| l.draw) {
+            if let Some(MarkKind::Level { chan, mode, value, span }) = doc.marks.get(*i).map(|c| &c.kind) {
+                if let Some(y) = fr.level_y(*chan, *mode, *value).map(|l| l.draw) {
                     // The level edit's box: left max(x(from), leftW),
                     // top y + 3 (scaled), 25 × the width of "A", 1.2 × the text height.
                     let (aw, th) = ui.fonts(|fo| {

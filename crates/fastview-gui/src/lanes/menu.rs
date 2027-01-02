@@ -299,7 +299,7 @@ impl App {
             MenuCmd::Cmd(c) => self.dispatch(c),
             MenuCmd::EditComment(i) => self.open_comment_editor(ai, i),
             MenuCmd::EditLevel(i) => {
-                let level = |d: &Doc| if let MarkKind::Level { chan, value, .. } = d.marks.get(i)?.kind { Some(d.shown_level(chan, value)) } else { None };
+                let level = |d: &Doc| if let MarkKind::Level { chan, mode, value, .. } = d.marks.get(i)?.kind { Some(d.shown_level(chan, mode, value)) } else { None };
                 if let Some(value) = self.docs.get(ai).and_then(|d| level(d)) {
                     // An open edit is destroyed without its commit.
                     self.drags.rename_edit = None;

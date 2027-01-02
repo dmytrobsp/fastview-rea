@@ -7,15 +7,18 @@ use crate::i18n::tr;
 use crate::laneheader::NONE;
 use crate::oscgeom as g;
 use fvb_core::freqcorr::{self, OTHER};
+use fvb_core::harmonic::{Harm, Norm};
 use fvb_core::units::Shown;
 use fvb_core::views;
 
-/// A value of a channel, with the size of the samples it was worked out from.
+/// A value of a channel, with what it is in, and the size of what it is rounding against: of the samples it was worked out from,
+/// or of the percents themselves, which have their zeros already.
 #[derive(Clone, Copy)]
 struct Value {
     chan: ChanKey,
     v: f64,
     of: f64,
+    norm: Norm,
 }
 
 /// What is asked of a channel at a sample.
@@ -24,6 +27,8 @@ enum What {
     Instant,
     Rms,
     Harm(usize),
+    /// As the channel is shown, when that is as this harmonic over time.
+    Over(Harm),
 }
 
 /// The number `v` in its unit, as the headers write it but to four digits.
@@ -35,6 +40,11 @@ fn number(v: f64, unit: Shown) -> String {
     let digits = |x: f64| views::fmt_gp(x, 4);
     let (x, u) = views::si_shown(v.abs(), unit, &tr, digits);
     format!("{}{} {u}", if v < 0.0 { "-" } else { "" }, digits(x)).trim_end().to_string()
+}
+
+/// What the values of a channel shown in `mode` are given in.
+fn norm_of(mode: ValueMode) -> Norm {
+    mode.harm().map_or(Norm::Absolute, |h| h.norm)
 }
 
 /// How many decimals tell times apart that are `step` apart: as many as say it whole, up to three.
@@ -56,9 +66,11 @@ impl Doc {
             MarkKind::Interval { a, b, .. } => (*a, Some(*b)),
             MarkKind::Time { at } => (*at, None),
             MarkKind::Text { at, arrow, .. } => (End { k: arrow.unwrap_or(at.k), ..*at }, None),
-            MarkKind::Level { chan, value, .. } => {
+            MarkKind::Level { chan, mode, value, .. } => {
+                let (norm, v) = (norm_of(*mode), self.shown_level(*chan, *mode, *value));
                 return match f {
-                    Field::Level | Field::Shown => number(views::quiet(self.shown_level(*chan, *value), crate::lanes::level_scale(self, *chan)), self.shown_unit_of(*chan)),
+                    Field::Level | Field::Shown if norm != Norm::Absolute => number(v, self.unit_in(*chan, norm)),
+                    Field::Level | Field::Shown => number(views::quiet(v, crate::lanes::level_scale(self, *chan)), self.unit_in(*chan, norm)),
                     _ => NONE.into(),
                 }
             }
@@ -75,7 +87,7 @@ impl Doc {
             let Some((a, b)) = ends(w) else { return NONE.into() };
             let one = |e: End| self.value_at(e.chan, e.k, what(e));
             match b {
-                None => one(a).map_or(NONE.into(), |x| number(views::quiet(x.v, x.of), self.shown_unit_of(x.chan))),
+                None => one(a).map_or(NONE.into(), |x| number(views::quiet(x.v, x.of), self.unit_in(x.chan, x.norm))),
                 Some(b) => one(a).zip(one(b)).map_or(NONE.into(), |(x, y)| self.difference(x, y)),
             }
         };
@@ -83,7 +95,7 @@ impl Doc {
             Field::Shown => value(if b.is_some() { Which::Diff } else { Which::Start }, &|e| match e.mode {
                 ValueMode::Instant => What::Instant,
                 ValueMode::Rms => What::Rms,
-                ValueMode::Harmonic(_) => What::Harm(1),
+                ValueMode::Harmonic(h) => What::Over(h),
             }),
             Field::Time(w) => ends(w).map_or(NONE.into(), |(a, b)| self.time_text(a.k, b.map(|b| b.k))),
             Field::Instant(w) => value(w, &|_| What::Instant),
@@ -125,23 +137,43 @@ impl Doc {
         }
     }
 
-    /// Of two channels of one quantity, in the unit of the first one's.
+    /// Of two values of one quantity, in the unit of the first one's; percents go with percents of the same.
     fn difference(&self, x: Value, y: Value) -> String {
-        if self.quantity_of(x.chan) != self.quantity_of(y.chan) {
-            return NONE.into();
-        }
-        let by = self.quantity_scale(y.chan) / self.quantity_scale(x.chan);
-        number(views::quiet((y.v * by - x.v).abs(), x.of.max(y.of * by.abs())), self.shown_unit_of(x.chan))
+        let by = match (x.norm, y.norm) {
+            (Norm::Absolute, Norm::Absolute) if self.own_quantity_of(x.chan) == self.own_quantity_of(y.chan) => self.own_quantity_scale(y.chan) / self.own_quantity_scale(x.chan),
+            (a, b) if a == b && a != Norm::Absolute => 1.0,
+            _ => return NONE.into(),
+        };
+        number(views::quiet((y.v * by - x.v).abs(), x.of.max(y.of * by.abs())), self.unit_in(x.chan, x.norm))
     }
 
-    /// The value of channel `k` at sample `i`, whatever it is shown as now; `None` where there is none.
+    fn unit_in(&self, k: ChanKey, norm: Norm) -> Shown {
+        if norm == Norm::Absolute { self.own_unit_of(k) } else { Shown::file("%", false) }
+    }
+
+    /// The value at sample `i` of the harmonic `h` that channel `k` is shown as; `None` where it has none, while it is still being
+    /// worked out, and when the channel is shown otherwise.
+    fn over(&self, k: ChanKey, i: usize, h: Harm) -> Option<Value> {
+        if self.mark_mode(k) != ValueMode::Harmonic(h) || i >= self.osc.sample_count() {
+            return None;
+        }
+        let (values, none) = (self.values_of(k), self.no_values_of(k));
+        let v = (!values.working() && !none.at(i)).then(|| values.at(i)).filter(|v| v.is_finite())?;
+        let of = if h.percent() { v.abs() } else { self.noise_scale(k, i, h.periods as usize) };
+        Some(Value { chan: k, v, of, norm: h.norm })
+    }
+
+    /// The value of channel `k` at sample `i`, whatever it is shown as now but for [`What::Over`]; `None` where there is none.
     fn value_at(&self, k: ChanKey, i: usize, what: What) -> Option<Value> {
+        if let What::Over(h) = what {
+            return self.over(k, i, h);
+        }
         if i >= self.osc.sample_count() {
             return None;
         }
         let lacks = match what {
             What::Instant => self.gaps_of(k).at(i),
-            What::Rms | What::Harm(_) => self.windows_of(k, 1).at(i),
+            What::Rms | What::Harm(_) | What::Over(_) => self.windows_of(k, 1).at(i),
         };
         if lacks {
             return None;
@@ -151,6 +183,7 @@ impl Doc {
                 What::Instant => *self.shown_samples(a).get(i)?,
                 What::Rms => self.stat_rms(a, i),
                 What::Harm(1) => self.stat_a1(a, i) * self.osc.harmonic1_gain,
+                What::Over(_) => return None,
                 What::Harm(n) => {
                     // One with phasors of its own has no samples of a wave: nothing but the first harmonic.
                     if self.osc.analog.get(a)?.known_phasors().is_some() {
@@ -166,12 +199,13 @@ impl Doc {
                     What::Instant => *c.samples.get(i)?,
                     What::Rms => freqcorr::rms_at(corr, OTHER, &c.samples, i, n, 1),
                     What::Harm(1) => freqcorr::fundamental_at(corr, OTHER, &c.samples, i, n) * if corr.is_some() { 1.0 } else { self.osc.harmonic1_gain },
+                    What::Over(_) => return None,
                     What::Harm(h) => self.harmonic(&c.samples, i, h, corr.and_then(|c| c.for_chan(OTHER)), n),
                 }
             }
             ChanKey::Computed(_) | ChanKey::Digital(_) | ChanKey::Axis(_) => return None,
         };
-        v.is_finite().then(|| Value { chan: k, v, of: self.noise_scale(k, i, 1) })
+        v.is_finite().then(|| Value { chan: k, v, of: self.noise_scale(k, i, 1), norm: Norm::Absolute })
     }
 
     /// The harmonic `h` of the samples `x`, `n` in a period, at `i`; no number above half their rate.

@@ -453,8 +453,8 @@ name after that, and the status line says so (#704). The formulas and pairs of t
 | `Kind` | `Interval`, `Time`, `Level` or `Text` |
 | `Channel`, `ChannelTo` | the channels by their keys, as above, never by the names shown; `ChannelNth`, `ChannelToNth` tell channels of one key apart (the second one is 1). The second channel is an interval's |
 | `From`, `To` | samples from 0: an interval's two ends, a level's piece; a moment and a text have the first alone |
-| `Mode`, `ModeTo` | how the channels were shown when the mark was set (`Instant`, `Rms`, `Harmonic 1`): a mark that stands on the curve, or shows a value, is seen in that mode only |
-| `Value`, `Full` | a level in the units of the stored samples, as the limits are; `1`: along the whole lane, without `From` and `To` |
+| `Mode`, `ModeTo` | how the channels were shown when the mark was set (`Instant`, `Rms`, `Harmonic 1`, or `Harmonic n p norm` for any other harmonic: its number, its periods, and 0 in the channel's unit, 1 in percent of the first harmonic, 2 of the RMS value, as in the key `Harmonic` of a channel's section): a mark that stands on the curve, or shows a value, is seen in that mode only |
+| `Value`, `Full` | a level in the units of the stored samples, as the limits are, or in percent where `Mode` is; `1`: along the whole lane, without `From` and `To` |
 | `View` | an interval: `Horizontal` or `Vertical` |
 | `Frame`, `Arrow`, `ArrowAt` | a text's frame, its arrow and the sample that one points to |
 | `Line`, `Side`, `TextX`, `TextY` | the line's height in the lane from 0 to 1, when it was moved; the side of the text, its place in pixels at 100 % |
@@ -468,7 +468,8 @@ itself and its children whose names are no numbers: a newer version's. «Зав�
 
 The moments, level lines and areas of a version before 0.12 (`Comments/Moments`, `Levels`, `Areas`) are read beside them as marks: a
 moment of the first analog lane shown, a level, an interval over the area's first and last lane, each in the mode the channel opens
-in, with the live value it showed under its words (a moment with words has these alone). The next save writes them in the new form; only
+in, with the live value it showed under its words (a moment with words has these alone). A level on a channel that opens in a harmonic is
+one of the first harmonic in the channel's unit: an older version shows any harmonic so, and its level is no number of percents. The next save writes them in the new form; only
 an element whose channel is not there stays in its old list. CASTOR 0.11 opens such a file without the marks and keeps them through its own save.
 
 Saved for the record in the file while the document has another one (a parameter set after a merge), a mark goes to the file's nearest

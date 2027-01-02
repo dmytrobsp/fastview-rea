@@ -713,7 +713,8 @@ impl Doc {
             let mut m = m.clone();
             match &mut m.kind {
                 // (A level is kept in the values that its formula has from the stored ones, as the limits are.)
-                MarkKind::Level { chan: ChanKey::Computed(j), value, .. } if moved.get(&ChanKey::Computed(*j)).is_some_and(|k| !matches!(k, ChanKey::Computed(_))) => *value *= times(ChanKey::Computed(*j)) * self.computed[*j].raw_k.unwrap_or(1.0),
+                // (Of what it was put on, not of what the channel shows now: one in percent stays.)
+                MarkKind::Level { chan: ChanKey::Computed(j), mode, value, .. } if !mode.percent() && moved.get(&ChanKey::Computed(*j)).is_some_and(|k| !matches!(k, ChanKey::Computed(_))) => *value *= scale.get(&ChanKey::Computed(*j)).copied().unwrap_or(1.0) * self.computed[*j].raw_k.unwrap_or(1.0),
                 MarkKind::Kept(k) => k.follow_keys(&named),
                 _ => {}
             }

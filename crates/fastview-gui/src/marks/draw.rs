@@ -2,7 +2,7 @@
 //! interval as the area between its ends, a level as a line on its channel, each with its words and its live value.
 
 use super::model::{Mark, MarkKind, Part};
-use crate::app::ChanKey;
+use crate::app::{ChanKey, ValueMode};
 use crate::dpi::zs;
 use crate::i18n::{tr, tr_args};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
@@ -28,7 +28,7 @@ fn info(m: &Mark, geo: &Geo) -> String {
             let dt = (geo.us)(at.k);
             (geo.abs)(dt).map_or_else(String::new, |a| tr_args("comment-info-moment", &[("text", words.into()), ("time", a.into()), ("since", seconds_ms(dt).into())]))
         }
-        MarkKind::Level { chan, value, .. } => tr_args("comment-info-level", &[("text", words.into()), ("value", format!("{:.2}", (geo.level)(chan, value)).into())]),
+        MarkKind::Level { chan, mode, value, .. } => tr_args("comment-info-level", &[("text", words.into()), ("value", format!("{:.2}", (geo.level)(chan, mode, value)).into())]),
         MarkKind::Interval { a, b, .. } => tr_args("comment-info-duration", &[("text", words.into()), ("duration", seconds_ms(((geo.us)(b.k) - (geo.us)(a.k)).abs()).into())]),
         MarkKind::Text { .. } => words,
         MarkKind::Kept(_) => String::new(),
@@ -45,8 +45,8 @@ pub struct Geo<'a> {
     pub x_of: &'a dyn Fn(f64) -> f32,
     /// Top and height of a channel's lane, when it is laid out.
     pub lane: &'a dyn Fn(ChanKey) -> Option<(f32, f32)>,
-    /// A level line's place on its channel's lane.
-    pub value_y: &'a dyn Fn(ChanKey, f64) -> Option<crate::oscgeom::LevelY>,
+    /// A level line's place on its channel's lane, of one put on the channel in this mode.
+    pub value_y: &'a dyn Fn(ChanKey, ValueMode, f64) -> Option<crate::oscgeom::LevelY>,
     /// Top of the plot and the bottom of the visor lines.
     pub top: f32,
     pub v_bottom: f32,
@@ -56,7 +56,7 @@ pub struct Geo<'a> {
     pub last: usize,
     /// The mark's words ([`Mark::words`]), and a level as it is shown.
     pub words: &'a dyn Fn(&Mark) -> String,
-    pub level: &'a dyn Fn(ChanKey, f64) -> f64,
+    pub level: &'a dyn Fn(ChanKey, ValueMode, f64) -> f64,
     /// Sample k's time in µs from the first sample and a moment's absolute
     /// time ([`fvb_core::comtrade::moment_time_text`]).
     pub us: &'a dyn Fn(usize) -> i64,
@@ -81,8 +81,8 @@ pub fn hit(m: &Mark, pos: Pos2, geo: &Geo) -> Option<Part> {
     match m.kind {
         MarkKind::Kept(_) => None,
         MarkKind::Time { at } => (((geo.x_of)(at.k as f64) - pos.x).abs() <= reach).then_some(2),
-        MarkKind::Level { chan, value, span, .. } => {
-            let y = (geo.value_y)(chan, value)?.hit?;
+        MarkKind::Level { chan, mode, value, span } => {
+            let y = (geo.value_y)(chan, mode, value)?.hit?;
             let (from, to) = span.unwrap_or((0, geo.last));
             let (x1, x2) = ((geo.x_of)(from.min(to) as f64), (geo.x_of)(from.max(to) as f64));
             if pos.x < x1 - reach || pos.x > x2 + reach || (pos.y - y).abs() > reach {
@@ -172,8 +172,8 @@ fn draw(p: &egui::Painter, m: &Mark, sel: bool, geo: &Geo, font: &FontId) -> Opt
             p.vline(x, geo.top + zs(30.0)..=geo.v_bottom, Stroke::new(if sel { crate::dpi::zline(3.0) } else { crate::oscgeom::line_w() }, col));
             Pos2::new(x + zs(3.0), geo.top + zs(30.0))
         }
-        MarkKind::Level { chan, value, span, .. } => {
-            let ly = (geo.value_y)(chan, value)?;
+        MarkKind::Level { chan, mode, value, span } => {
+            let ly = (geo.value_y)(chan, mode, value)?;
             let (from, to) = span.unwrap_or((0, geo.last));
             let y = ly.draw;
             let (x1, x2) = ((geo.x_of)(from.min(to) as f64), (geo.x_of)(from.max(to) as f64));
@@ -226,17 +226,16 @@ fn draw(p: &egui::Painter, m: &Mark, sel: bool, geo: &Geo, font: &FontId) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::ValueMode;
     use crate::marks::Under;
 
-    fn geo_test<'a>(x_of: &'a dyn Fn(f64) -> f32, lane: &'a dyn Fn(ChanKey) -> Option<(f32, f32)>, vy: &'a dyn Fn(ChanKey, f64) -> Option<crate::oscgeom::LevelY>) -> Geo<'a> {
+    fn geo_test<'a>(x_of: &'a dyn Fn(f64) -> f32, lane: &'a dyn Fn(ChanKey) -> Option<(f32, f32)>, vy: &'a dyn Fn(ChanKey, ValueMode, f64) -> Option<crate::oscgeom::LevelY>) -> Geo<'a> {
         fn us(k: usize) -> i64 {
             k as i64 * 1000
         }
         fn abs(_: i64) -> Option<String> {
             None
         }
-        Geo { x_of, lane, value_y: vy, top: 0.0, v_bottom: 400.0, seen: &|_| true, last: 50, words: &Mark::says, level: &|_, v| v, us: &us, abs: &abs }
+        Geo { x_of, lane, value_y: vy, top: 0.0, v_bottom: 400.0, seen: &|_| true, last: 50, words: &Mark::says, level: &|_, _, v| v, us: &us, abs: &abs }
     }
 
     #[test]
@@ -247,7 +246,7 @@ mod tests {
             ChanKey::Analog(1) => Some((100.0, 100.0)),
             _ => None,
         };
-        let vy = |_: ChanKey, v: f64| Some(crate::oscgeom::LevelY { draw: 100.0 - v as f32, hit: Some(100.0 - v as f32) });
+        let vy = |_: ChanKey, _: ValueMode, v: f64| Some(crate::oscgeom::LevelY { draw: 100.0 - v as f32, hit: Some(100.0 - v as f32) });
         let g = geo_test(&x_of, &lane, &vy);
         let m = Mark::moment_at(ChanKey::Analog(0), 20);
         assert_eq!(hit(&m, Pos2::new(208.0, 50.0), &g), Some(2));
@@ -287,7 +286,7 @@ mod tests {
         let us = |k: usize| k as i64 * 250_500;
         let abs = |dt: i64| Some(format!("T+{dt}"));
         let none = |_: i64| None;
-        let (x_of, lane, vy) = (|_: f64| 0.0, |_: ChanKey| None, |_: ChanKey, _: f64| None);
+        let (x_of, lane, vy) = (|_: f64| 0.0, |_: ChanKey| None, |_: ChanKey, _: ValueMode, _: f64| None);
         let with = |m: &Mark, abs: &dyn Fn(i64) -> Option<String>| info(m, &Geo { us: &us, abs, ..geo_test(&x_of, &lane, &vy) });
         let m = Mark::moment_at(ChanKey::Analog(0), 4);
         assert_eq!(with(&m, &abs), "\n\nЧас: T+1002000\nВід початку ОСЦ: 1.002 с");
@@ -307,7 +306,7 @@ mod tests {
     fn the_reach_follows_the_channel_area_scale() {
         let x_of = |k: f64| (k * 10.0) as f32;
         let lane = |_: ChanKey| Some((0.0, 100.0));
-        let vy = |_: ChanKey, _: f64| None;
+        let vy = |_: ChanKey, _: ValueMode, _: f64| None;
         let g = geo_test(&x_of, &lane, &vy);
         let m = Mark::moment_at(ChanKey::Analog(0), 20);
         assert_eq!(hit(&m, Pos2::new(214.0, 50.0), &g), None);

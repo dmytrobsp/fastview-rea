@@ -8,6 +8,7 @@
 use super::model::{End, Field, Kept, Mark, MarkKind, Place, Side, Text, Which, PLAIN};
 use crate::app::{ChanKey, Doc, ValueMode};
 use crate::widgets::richedit::model::{Fmt, Piece};
+use fvb_core::harmonic::Harm;
 use fvb_core::recset::{self, CommentKindRec, CommentRec, SetNode, SetTree};
 use std::collections::HashMap;
 
@@ -32,16 +33,22 @@ fn color_of(t: &str) -> Option<[u8; 3]> {
     Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
 }
 
-fn mode_text(m: ValueMode) -> &'static str {
+fn mode_text(m: ValueMode) -> String {
     match m {
-        ValueMode::Instant => "Instant",
-        ValueMode::Rms => "Rms",
-        ValueMode::Harmonic(_) => "Harmonic 1",
+        ValueMode::Instant => "Instant".into(),
+        ValueMode::Rms => "Rms".into(),
+        ValueMode::H1 => "Harmonic 1".into(),
+        ValueMode::Harmonic(h) => format!("Harmonic {h}"),
     }
 }
 
 fn mode_of(t: &str) -> Option<ValueMode> {
-    [ValueMode::Instant, ValueMode::Rms, ValueMode::H1].into_iter().find(|m| mode_text(*m) == t)
+    match t {
+        "Instant" => Some(ValueMode::Instant),
+        "Rms" => Some(ValueMode::Rms),
+        "Harmonic 1" => Some(ValueMode::H1),
+        _ => Harm::parse(t.strip_prefix("Harmonic ")?).map(ValueMode::Harmonic),
+    }
 }
 
 fn field_text(f: Field) -> String {
@@ -145,21 +152,21 @@ fn write_mark(m: &Mark, name: &dyn Fn(ChanKey) -> Option<FileRef>) -> Option<Set
             chan(&mut n, 1, b.chan)?;
             n.set_int("From", sample(a.k));
             n.set_int("To", sample(b.k));
-            n.set_str("Mode", mode_text(a.mode));
-            n.set_str("ModeTo", mode_text(b.mode));
+            n.set_str("Mode", &mode_text(a.mode));
+            n.set_str("ModeTo", &mode_text(b.mode));
             n.set_str("View", if *vertical { "Vertical" } else { "Horizontal" });
         }
         MarkKind::Time { at } => {
             n.set_str("Kind", "Time");
             chan(&mut n, 0, at.chan)?;
             n.set_int("From", sample(at.k));
-            n.set_str("Mode", mode_text(at.mode));
+            n.set_str("Mode", &mode_text(at.mode));
         }
         MarkKind::Level { chan: k, mode, value, span } => {
             n.set_str("Kind", "Level");
             chan(&mut n, 0, *k)?;
             set_num(&mut n, "Value", *value);
-            n.set_str("Mode", mode_text(*mode));
+            n.set_str("Mode", &mode_text(*mode));
             n.set_bool("Full", span.is_none());
             if let Some((a, b)) = span {
                 n.set_int("From", sample(*a));
@@ -170,7 +177,7 @@ fn write_mark(m: &Mark, name: &dyn Fn(ChanKey) -> Option<FileRef>) -> Option<Set
             n.set_str("Kind", "Text");
             chan(&mut n, 0, at.chan)?;
             n.set_int("From", sample(at.k));
-            n.set_str("Mode", mode_text(at.mode));
+            n.set_str("Mode", &mode_text(at.mode));
             n.set_bool("Frame", *frame);
             n.set_bool("Arrow", arrow.is_some());
             if let Some(k) = arrow {
@@ -325,7 +332,8 @@ impl Doc {
 
     /// The mark that the element `r` of an older version is: a moment is one of the first analog lane, an area an interval over
     /// its first and its last lane, and each has its live value under its own words, but for a moment that has words. They mean
-    /// the channels as these are shown now, with their names as shown.
+    /// the channels as these are shown now, with their names as shown; a level on a harmonic is of the first one over a period, in
+    /// the channel's unit, as the older version shows any.
     pub(crate) fn mark_of(&mut self, r: &CommentRec) -> Mark {
         let last = self.osc.sample_count().saturating_sub(1);
         let s = |v: i32| (v.max(0) as usize).min(last);
@@ -333,7 +341,11 @@ impl Doc {
             CommentKindRec::Moment { position } => self.first_mark_channel().map(|k| MarkKind::Time { at: self.end_at(k, s(*position)) }),
             CommentKindRec::Level { channel, y, from, to } => self.key_by_name(channel).map(|chan| {
                 self.settle_formula_limits(&[chan]);
-                MarkKind::Level { chan, mode: self.mark_mode(chan), value: self.stored_level(chan, if y.is_finite() { *y } else { 0.0 }), span: Some((s(*from), s(*to))) }
+                let mode = match self.mark_mode(chan) {
+                    ValueMode::Harmonic(_) => ValueMode::H1,
+                    mode => mode,
+                };
+                MarkKind::Level { chan, mode, value: self.stored_level(chan, mode, if y.is_finite() { *y } else { 0.0 }), span: Some((s(*from), s(*to))) }
             }),
             CommentKindRec::Area { channel_from, channel_to, from, to } => self.key_by_name(channel_from).zip(self.key_by_name(channel_to)).map(|(a, b)| {
                 MarkKind::Interval { a: self.end_at(a, s(*from)), b: self.end_at(b, s(*to)), vertical: false }

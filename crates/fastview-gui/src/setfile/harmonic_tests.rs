@@ -96,7 +96,7 @@ fn a_new_record_shows_the_same_harmonic() {
         let level = (limits.0 + limits.1) / 2.0;
         app.docs[0].hviz[0] = crate::app::HVizir { shown: true, chan: Some(k), value: level };
         app.docs[0].settle_formula_limits(&[k]);
-        let kept = app.docs[0].stored_level(k, level);
+        let kept = app.docs[0].stored_level(k, mode, level);
         app.docs[0].marks.push(Mark::new(MarkKind::Level { chan: k, mode, value: kept, span: Some((0, 10)) }));
         app.track_settings();
         let (was, unit) = (app.docs[0].series_of(k), app.docs[0].shown_unit_of(k));
@@ -106,7 +106,7 @@ fn a_new_record_shows_the_same_harmonic() {
         let d = &app.docs[0];
         let near = |v: f64| (v - by * level).abs() < 1e-9 * by * level;
         assert!(near(d.hviz[0].value), "{mode:?}: the visor at {}", d.hviz[0].value);
-        assert!(d.marks.iter().any(|m| matches!(m.kind, MarkKind::Level { chan, value, .. } if near(d.shown_level(chan, value)))), "{mode:?}: the level line");
+        assert!(d.marks.iter().any(|m| matches!(m.kind, MarkKind::Level { chan, mode, value, .. } if near(d.shown_level(chan, mode, value)))), "{mode:?}: the level line");
         for app in [&app, &again(&to)] {
             let d = &app.docs[0];
             let i = d.osc.analog.iter().position(|c| c.id == "K").unwrap();

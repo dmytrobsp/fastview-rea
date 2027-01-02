@@ -5,6 +5,7 @@ use crate::app::{App, ChanKey, Command, HVizir, UndoStep, ValueMode};
 use crate::marks::model::{Field, Look, Place, Side, Which, PLAIN};
 use crate::marks::{End, Kept, Mark, MarkKind};
 use crate::widgets::richedit::model::{Fmt, Piece};
+use fvb_core::harmonic::{Harm, Norm};
 use fvb_core::recset::{self, CommentKindRec, CommentRec, SetTree};
 use std::path::Path;
 use ChanKey::{Analog, Computed, Digital};
@@ -76,6 +77,108 @@ fn every_kind_goes_through_the_file() {
     assert!(!b.docs[0].set.modified);
     save(&mut b);
     assert_eq!(std::fs::read(&set).unwrap(), first, "saved again");
+}
+
+const fn harm(n: u32, periods: u32, norm: Norm) -> ValueMode {
+    ValueMode::Harmonic(Harm { n, periods, norm })
+}
+
+/// The harmonic that a mark was put on is in the file with its number, its periods and its norm; the first one over a period, in
+/// the channel's unit, as «Harmonic 1». A mark without a mode, or with one that says nothing, is of that which its channel opens in.
+#[test]
+fn a_marks_harmonic_is_in_the_file() {
+    let (mut app, dir) = opened();
+    let opens = harm(5, 2, Norm::OfH1);
+    let ia = at(&app.docs[0], "Ia");
+    app.docs[0].selection = [ia].into();
+    app.dispatch(Command::SetValueMode(opens));
+    let modes = [ValueMode::Instant, ValueMode::Rms, ValueMode::H1, harm(1, 2, Norm::Absolute), harm(0, 1, Norm::Absolute), harm(3, 2, Norm::OfH1), harm(7, 10, Norm::OfRms), opens];
+    app.docs[0].marks = modes.iter().map(|&mode| Mark::new(MarkKind::Level { chan: ia, mode, value: 12.5, span: None })).collect();
+    let end = |i: usize, mode, k| End { chan: Analog(i), mode, k };
+    app.docs[0].marks.push(Mark::new(MarkKind::Interval { a: end(0, modes[5], 3), b: end(1, modes[6], 300), vertical: true }));
+    let was = told(&app);
+    save(&mut app);
+    let (cfg, set) = (dir.path().join("own.cfg"), dir.path().join("own.set"));
+    let mut t = tree(&set);
+    let text = |t: &SetTree, n: &str, a: &str| t.section("Comments").unwrap().child("Marks").unwrap().child(n).unwrap().get_str(a, "?");
+    assert_eq!([1, 2, 3, 4, 6].map(|n| text(&t, &n.to_string(), "Mode")), ["Instant", "Rms", "Harmonic 1", "Harmonic 1 2 0", "Harmonic 3 2 1"]);
+    assert_eq!([text(&t, "9", "Mode"), text(&t, "9", "ModeTo")], ["Harmonic 3 2 1", "Harmonic 7 10 2"]);
+    let b = again(&cfg);
+    assert_eq!(told(&b), was);
+    assert_eq!(b.docs[0].marks, app.docs[0].marks);
+    let seen: Vec<bool> = b.docs[0].marks[..8].iter().map(|m| b.docs[0].mark_applies(m)).collect();
+    assert_eq!(seen, [false, false, false, false, false, false, false, true], "the one of the mode that Ia is shown in");
+    for (n, mode) in [("1", None), ("2", Some("Harmonic")), ("3", Some("Harmonic 3 2 9")), ("4", Some("Harmonic 3 0 1")), ("5", Some("Harmonic 1 1 0"))] {
+        let m = t.section_mut("Comments").child_mut("Marks").child_mut(n);
+        match mode {
+            Some(v) => m.set_str("Mode", v),
+            None => drop(m.attrs.remove("Mode")),
+        }
+    }
+    std::fs::write(&set, t.to_file_bytes()).unwrap();
+    let now: Vec<ValueMode> = again(&cfg).docs[0].marks[..5].iter().map(|m| m.kind.modes().next().unwrap().1).collect();
+    assert_eq!(now, [opens, opens, opens, opens, ValueMode::H1]);
+}
+
+/// 0.11 shows a channel of any harmonic as its first one in the channel's unit, and keeps the key that says which it is. A level put
+/// there is one of volts, not of percents; a moment and an area are seen in any mode of now.
+#[test]
+fn an_older_versions_level_on_a_harmonic_is_of_the_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = record(dir.path(), "own");
+    let set = dir.path().join("own.set");
+    for (mode, want) in [(harm(3, 2, Norm::OfH1), ValueMode::H1), (harm(5, 1, Norm::Absolute), ValueMode::H1), (ValueMode::H1, ValueMode::H1), (ValueMode::Rms, ValueMode::Rms)] {
+        let _ = std::fs::remove_file(&set);
+        let mut app = again(&cfg);
+        let ua = at(&app.docs[0], "Ua");
+        app.docs[0].selection = [ua].into();
+        app.dispatch(Command::SetValueMode(mode));
+        // (As shown: in the primary values, which 0.11 wrote.)
+        app.dispatch(Command::SetPrimaryValues(true));
+        let k = app.docs[0].shown_k(0);
+        save(&mut app);
+        let mut t = tree(&set);
+        let rec = |kind| CommentRec { kind, text: "т".into(), locked: false, visible: true };
+        recset::write_comments(t.section_mut("Comments"), &[rec(CommentKindRec::Moment { position: 42 }), rec(CommentKindRec::Level { channel: "Ua".into(), y: 57.0, from: 1, to: 9 })]);
+        std::fs::write(&set, t.to_file_bytes()).unwrap();
+        let b = again(&cfg);
+        let d = &b.docs[0];
+        assert_eq!(d.mode_of(ua), mode);
+        for m in &d.marks {
+            match m.kind {
+                MarkKind::Level { mode: of, value, .. } => {
+                    assert_eq!(of, want, "{mode:?}");
+                    assert!((value * k - 57.0).abs() < 1e-9, "{mode:?}: {value} by {k}");
+                    assert_eq!(d.mark_applies(m), mode == want, "{mode:?}");
+                }
+                _ => assert!(d.mark_applies(m), "{mode:?}: the moment"),
+            }
+        }
+        assert_eq!(d.marks.len(), 2);
+    }
+}
+
+/// Save As makes a formula channel in kilovolts one of the record in volts. Each level goes by the values it was put on, whatever the
+/// channel is shown in meanwhile: one in percent stays the number it is.
+#[test]
+fn a_level_goes_into_a_new_record_by_its_own_values() {
+    let percent = harm(3, 2, Norm::OfH1);
+    for shown in [ValueMode::Instant, percent, harm(3, 2, Norm::Absolute)] {
+        let (mut app, dir) = opened();
+        app.append_computed(&[("K".into(), "(Ua*0.001)[kV]".into())]).unwrap();
+        app.dispatch(Command::SetPrimaryValues(true));
+        let level = |mode, value| Mark::new(MarkKind::Level { chan: Computed(0), mode, value, span: None });
+        app.docs[0].marks = vec![level(ValueMode::Instant, 0.05), level(percent, 12.5), level(harm(3, 2, Norm::Absolute), 0.05)];
+        app.docs[0].settle_formula_limits(&[Computed(0)]);
+        let by = app.docs[0].computed[0].raw_k.unwrap();
+        app.docs[0].selection = [Computed(0)].into();
+        app.dispatch(Command::SetValueMode(shown));
+        app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+        let values: Vec<f64> = app.docs[0].marks.iter().map(|m| if let MarkKind::Level { value, .. } = m.kind { value } else { f64::NAN }).collect();
+        let want = [50.0 * by, 12.5, 50.0 * by];
+        assert!(values.iter().zip(want).all(|(v, w)| (v - w).abs() < 1e-9 * w), "{shown:?}: {values:?}, not {want:?}");
+        assert!(matches!(app.docs[0].marks[0].kind, MarkKind::Level { chan: Analog(_), .. }));
+    }
 }
 
 /// The moments, levels and areas of an older version are marks of the new kinds, with their words and a live value, and are

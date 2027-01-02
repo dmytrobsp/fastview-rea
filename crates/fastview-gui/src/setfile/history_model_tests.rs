@@ -238,6 +238,7 @@ fn sane(app: &mut App, di: usize) -> Result<(), String> {
     let was: Vec<(String, u64)> = d.computed.iter().filter(|c| super::is_formula(c)).map(|c| (format!("{}={}", c.name, c.formula), h(&c.samples))).collect();
     let d = &mut *app.docs[di];
     if let Some(m) = d.marks.iter().find(|m| !m.chans().all(|k| d.key_resolves(k))) { return Err(format!("mark {m:?}")); }
+    if let Some(t) = d.marks.iter().find_map(|m| d.misread(m)) { return Err(format!("a mark says {t}")); }
     let analog = (0..d.osc.analog.len()).map(|i| h(&d.flagged.analog[i].samples)).collect::<Vec<_>>();
     d.flag_channels();
     if (0..d.osc.analog.len()).map(|i| h(&d.flagged.analog[i].samples)).ne(analog) { return Err("STALE signals".into()); }
@@ -536,7 +537,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
             34 | 35 if d.takes_marks(k) => {
                 let (a, b) = (chans[r.n(chans.len())], r.n(300));
                 let c = match r.n(4) {
-                    0 if !matches!(k, Digital(_)) => MarkKind::level(k, 1.0, b, b + 9),
+                    0 if !matches!(k, Digital(_)) => MarkKind::Level { chan: k, mode: d.mark_mode(k), value: 1.0, span: Some((b, b + 9)) },
                     1 => MarkKind::moment(k, b),
                     2 => MarkKind::Text { at: d.end_at(k, b), frame: true, arrow: Some(b + 3) },
                     _ => MarkKind::area(k, if d.takes_marks(a) { a } else { k }, b, b + 9),
@@ -547,7 +548,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
             }
             45 | 46 if !d.marks.is_empty() => {
                 let (i, to, how, level) = (r.n(d.marks.len()), r.n(300), r.n(4), d.takes_marks(k) && !matches!(k, Digital(_)));
-                let under = crate::marks::Under { chan: k, mode: ValueMode::Instant, value: Some(7.0) };
+                let under = crate::marks::Under { chan: k, mode: d.mark_mode(k), value: Some(7.0) };
                 app.docs[di].mark_step(|m| match how {
                     0 => _ = m.remove(i),
                     1 => m[i].text = m[i].with_words(&format!("words {to}")),
