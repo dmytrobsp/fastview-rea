@@ -6,6 +6,8 @@ use crate::testkit::{event, next_input};
 use egui::{Event, Key, PointerButton};
 
 type Cmd = (&'static str, f64);
+/// A panel's rows, by the one number that the tests change.
+type Rows = fn(Option<f64>) -> Vec<PanelRow<Cmd>>;
 
 const SCREEN: Vec2 = Vec2::new(900.0, 600.0);
 
@@ -60,7 +62,7 @@ struct Rig {
     open: Option<Open>,
     size: Vec2,
     harmonic: Option<f64>,
-    rows: fn(Option<f64>) -> Vec<PanelRow<Cmd>>,
+    rows: Rows,
     got: Vec<Cmd>,
     eaten: bool,
     /// The keyboard events that went past the panel in the last frame.
@@ -73,7 +75,7 @@ impl Rig {
         Rig::on(SCREEN, 1.0, at, rows)
     }
 
-    fn on(size: Vec2, ppp: f32, at: Pos2, rows: fn(Option<f64>) -> Vec<PanelRow<Cmd>>) -> Rig {
+    fn on(size: Vec2, ppp: f32, at: Pos2, rows: Rows) -> Rig {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         ctx.set_pixels_per_point(ppp);
@@ -792,7 +794,7 @@ fn a_button_shows_a_face_or_an_image_alone() {
 fn random_steps_keep_a_panel_sound() {
     let number = |name: &str, or: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
     let (steps, seeds) = (number("FV_PANEL_STEPS", 150), number("FV_PANEL_SEEDS", 24));
-    let kinds: [(fn(Option<f64>) -> Vec<PanelRow<Cmd>>, Option<f32>); 6] = [(rows, None), (steep, None), (long, None), (steps_and_rows, None), (records, None), (scales, Some(80.0))];
+    let kinds: [(Rows, Option<f32>); 6] = [(rows, None), (steep, None), (long, None), (steps_and_rows, None), (records, None), (scales, Some(80.0))];
     for seed in 0..seeds {
         let (kind, narrow) = kinds[seed as usize % kinds.len()];
         let mut state = seed * 7919 + 1;
